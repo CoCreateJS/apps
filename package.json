@@ -1,7 +1,7 @@
 {
-  "name": "@cocreate/device",
+  "name": "@cocreate/apps",
   "version": "2.0.0",
-  "description": "A shared device capability API and envelope bridge for CoCreate apps.",
+  "description": "Build native apps from CoCreate websites for Android, iOS, and Windows, with a shared browser-to-native capability bridge.",
   "keywords": [
     "device-api",
     "device-bridge",
@@ -16,34 +16,34 @@
     "start": "webpack --config webpack.config.js",
     "build": "webpack --mode=production --config webpack.config.js",
     "dev": "webpack --config webpack.config.js --watch",
-    "device:android:setup": "bash scripts/android/setup-linux.sh",
-    "device:android:build": "bash scripts/android/build.sh release",
-    "device:android:build:debug": "bash scripts/android/build.sh debug",
-    "device:ios:setup": "bash scripts/ios/setup.sh",
-    "device:ios:build": "bash scripts/ios/build.sh archive",
-    "device:ios:build:simulator": "bash scripts/ios/build.sh simulator",
-    "device:ios:export": "bash scripts/ios/build.sh export",
-    "device:windows:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/setup.ps1",
-    "device:windows:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Package",
-    "device:windows:build:debug": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Run -Configuration Debug",
+    "apps:android:setup": "bash scripts/android/setup-linux.sh",
+    "apps:android:build": "bash scripts/android/build.sh release",
+    "apps:android:build:debug": "bash scripts/android/build.sh debug",
+    "apps:ios:setup": "bash scripts/ios/setup.sh",
+    "apps:ios:build": "bash scripts/ios/build.sh archive",
+    "apps:ios:build:simulator": "bash scripts/ios/build.sh simulator",
+    "apps:ios:export": "bash scripts/ios/build.sh export",
+    "apps:windows:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/setup.ps1",
+    "apps:windows:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Package",
+    "apps:windows:build:debug": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Run -Configuration Debug",
     "test": "node --test test/*.test.mjs",
     "build:native": "webpack --mode=production --config webpack.config.js --env native=true",
-    "device:prepare": "npm run build:native && node scripts/prepare.mjs",
-    "device:prepare:assets": "node scripts/prepare.mjs",
-    "device:android:doctor": "node scripts/doctor.mjs android",
-    "device:ios:doctor": "node scripts/doctor.mjs ios",
-    "device:windows:doctor": "node scripts/doctor.mjs windows"
+    "apps:prepare": "npm run build:native && node scripts/prepare.mjs",
+    "apps:prepare:assets": "node scripts/prepare.mjs",
+    "apps:android:doctor": "node scripts/doctor.mjs android",
+    "apps:ios:doctor": "node scripts/doctor.mjs ios",
+    "apps:windows:doctor": "node scripts/doctor.mjs windows"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/CoCreateJS/device.git"
+    "url": "git+https://github.com/CoCreateJS/apps.git"
   },
   "author": "CoCreate LLC",
   "license": "AGPL-3.0",
   "bugs": {
-    "url": "https://github.com/CoCreateJS/device/issues"
+    "url": "https://github.com/CoCreateJS/apps/issues"
   },
-  "homepage": "https://CoCreateJS.com/docs/device",
+  "homepage": "https://CoCreateJS.com/docs/apps",
   "main": "./src/index.js",
   "devDependencies": {
     "@cocreate/webpack": "^1.9.0",

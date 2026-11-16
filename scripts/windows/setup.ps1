@@ -9,7 +9,7 @@ if ([System.Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 }
 
 if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-	throw "WinGet is required. Install or update App Installer from Microsoft Store, then rerun device:windows:setup."
+	throw "WinGet is required. Install or update App Installer from Microsoft Store, then rerun apps:windows:setup."
 }
 
 function Install-WingetPackageIfMissing {
@@ -44,7 +44,7 @@ $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $env:Path = "$machinePath;$userPath;$env:Path"
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue) -or -not (Get-Command winapp -ErrorAction SilentlyContinue)) {
-	throw "Tool installation completed, but this terminal cannot see dotnet or winapp yet. Open a new PowerShell terminal and rerun device:windows:setup."
+	throw "Tool installation completed, but this terminal cannot see dotnet or winapp yet. Open a new PowerShell terminal and rerun apps:windows:setup."
 }
 
 $versionText = (& winapp --version | Out-String).Trim()

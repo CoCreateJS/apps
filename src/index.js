@@ -7,7 +7,7 @@ import { createEnvelope, createError, isRecord, PROTOCOL_VERSION } from "./bridg
  * @public
  * @environment client
  */
-function createDevice({ navigatorObject = globalThis.navigator, globalObject = globalThis, bridge = createBridgeClient({ globalObject }) } = {}) {
+function createApps({ navigatorObject = globalThis.navigator, globalObject = globalThis, bridge = createBridgeClient({ globalObject }) } = {}) {
 	const browser = createBrowserProvider(navigatorObject);
 	let providerOrder = ["native", "browser"];
 	let context = {};
@@ -66,7 +66,7 @@ function createDevice({ navigatorObject = globalThis.navigator, globalObject = g
 			if (!isRecord(request)) throw new TypeError("A device request must be an envelope object.");
 			envelope = createEnvelope({ ...context, ...request });
 		} catch (error) { return Promise.reject(error); }
-		if (options.signal?.aborted) return Promise.reject(createError("AbortError", "Device request aborted."));
+		if (options.signal?.aborted) return Promise.reject(createError("AbortError", "Apps request aborted."));
 		for (const provider of providerOrder) {
 			if (provider === "browser" && browser.isSupported(envelope.method)) return browser.send(envelope);
 			if (provider === "native" && bridge.isSupported(envelope.method)) {
@@ -121,10 +121,10 @@ function createDevice({ navigatorObject = globalThis.navigator, globalObject = g
 	};
 }
 
-const Device = createDevice();
-export { createDevice, createEnvelope };
-export const { configure, disconnect, dispose, isNativeSupported, isSupported, receive, registerBrowserProvider, send, setNativeTransport } = Device;
-export default Device;
+const Apps = createApps();
+export { createApps, createEnvelope };
+export const { configure, disconnect, dispose, isNativeSupported, isSupported, receive, registerBrowserProvider, send, setNativeTransport } = Apps;
+export default Apps;
 
 /**
  *
@@ -137,6 +137,6 @@ export default Device;
 /**
  * A shared device capability API and envelope bridge for CoCreate apps.
  *
- * @module device
+ * @module apps
  * @environment client
  */

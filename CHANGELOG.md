@@ -1,9 +1,9 @@
-# [2.0.0](https://github.com/CoCreateJS/device/compare/v1.0.0...v2.0.0) (2026-11-02)
+# [2.0.0](https://github.com/CoCreateJS/apps/compare/v1.0.0...v2.0.0) (2026-11-02)
 
 
 ### Features
 
-* align CoCreate repository and package naming ([1e56d0c](https://github.com/CoCreateJS/device/commit/1e56d0c91c77751dc9f097e2738a67b6696d6fbe))
+* align CoCreate repository and package naming ([1e56d0c](https://github.com/CoCreateJS/apps/commit/1e56d0c91c77751dc9f097e2738a67b6696d6fbe))
 
 
 ### BREAKING CHANGES
@@ -15,19 +15,19 @@
 
 ### Bug Fixes
 
-* **ci:** enable automated device releases ([e98657c](https://github.com/CoCreateJS/CoCreate-device/commit/e98657c31c048c6d6237e74cdd28305d084a9b47))
-* **ci:** keep device builds out of automated workflow ([1a2246f](https://github.com/CoCreateJS/CoCreate-device/commit/1a2246f337152323bd94b5cd5b5780b792ec7c98))
+* **ci:** enable automated device releases ([e98657c](https://github.com/CoCreateJS/CoCreate-apps/commit/e98657c31c048c6d6237e74cdd28305d084a9b47))
+* **ci:** keep device builds out of automated workflow ([1a2246f](https://github.com/CoCreateJS/CoCreate-apps/commit/1a2246f337152323bd94b5cd5b5780b792ec7c98))
 
 
 ### Features
 
-* initialize CoCreate Device bridge ([1745073](https://github.com/CoCreateJS/CoCreate-device/commit/1745073030971218cbdfd38ed128ea26dbebf8f8))
+* initialize CoCreate Apps bridge ([1745073](https://github.com/CoCreateJS/CoCreate-apps/commit/1745073030971218cbdfd38ed128ea26dbebf8f8))
 
 # Changelog
 
 ## Unreleased
 
-- Create the CoCreate Device shared API and device envelope bridge scaffold.
+- Create the CoCreate Apps shared API and device envelope bridge scaffold.
 
 - Harden response correlation, transport errors, navigator installation, feature detection, and Contacts/Badging API adapters.
 - Add explicit native bundles, app asset staging, environment diagnostics, and regression validation.

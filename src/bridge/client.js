@@ -7,7 +7,7 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 	let closed = false;
 
 	function transport() {
-		return injected || globalObject.CoCreateDeviceBridge;
+		return injected || globalObject.CoCreateAppsBridge;
 	}
 
 	function compatible(value) {
@@ -42,7 +42,7 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 		try { Promise.resolve(entry.transport.cancel(entry.envelope)).catch(() => {}); } catch {}
 	}
 
-	function disconnect(reason = createError("AbortError", "Device host disconnected.")) {
+	function disconnect(reason = createError("AbortError", "Apps host disconnected.")) {
 		for (const entry of [...pending.values()]) {
 			settle(entry, reason);
 			cancelHost(entry);
@@ -64,11 +64,11 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 		if (!isSupported(envelope.method))
 			return Promise.reject(createError("NotSupportedError", "Native capability unavailable: " + envelope.method, "UNSUPPORTED_CAPABILITY"));
 		if (pending.has(envelope.uuid))
-			return Promise.reject(createError("InvalidStateError", "Device uuid is already in flight: " + envelope.uuid, "DUPLICATE_REQUEST"));
+			return Promise.reject(createError("InvalidStateError", "Apps uuid is already in flight: " + envelope.uuid, "DUPLICATE_REQUEST"));
 		if (options.signal !== undefined && (!options.signal || typeof options.signal.addEventListener !== "function" || typeof options.signal.removeEventListener !== "function"))
 			return Promise.reject(new TypeError("signal must be an AbortSignal."));
 		if (options.signal?.aborted)
-			return Promise.reject(createError("AbortError", "Device request aborted."));
+			return Promise.reject(createError("AbortError", "Apps request aborted."));
 		const timeout = options.timeout ?? defaultTimeout;
 		if (!Number.isFinite(timeout) || timeout < 0)
 			return Promise.reject(new TypeError("Request timeout must be a nonnegative number; 0 disables it."));
@@ -76,13 +76,13 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 		return new Promise((resolve, reject) => {
 			const entry = { envelope, transport: value, resolve, reject, signal: options.signal };
 			entry.abort = () => {
-				settle(entry, createError("AbortError", "Device request aborted."));
+				settle(entry, createError("AbortError", "Apps request aborted."));
 				cancelHost(entry);
 			};
 			pending.set(envelope.uuid, entry);
 			entry.signal?.addEventListener("abort", entry.abort, { once: true });
 			if (timeout > 0) entry.timer = setTimeout(() => {
-				settle(entry, createError("TimeoutError", "Device request timed out: " + envelope.method));
+				settle(entry, createError("TimeoutError", "Apps request timed out: " + envelope.method));
 				cancelHost(entry);
 			}, timeout);
 			try {

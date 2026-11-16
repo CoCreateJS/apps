@@ -6,7 +6,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const platform = process.argv[2];
 const tools = { android: [['java', '-version'], ['adb', '--version']], ios: [['xcodebuild', '-version']], windows: [['dotnet', '--version'], ['winapp', '--version']] };
 if (!tools[platform]) { console.error('Usage: node scripts/doctor.mjs android|ios|windows'); process.exit(2); }
-const report = { target: platform, host: process.platform, projectDirectory: path.join(root, 'src/native', platform), nativeBundle: fs.existsSync(path.join(root, 'dist/native/CoCreate-device.native.min.js')), appConfiguration: fs.existsSync(process.env.COCREATE_DEVICE_CONFIG || path.join(root, 'device.config.json')), tools: {} };
+const report = { target: platform, host: process.platform, projectDirectory: path.join(root, 'src/native', platform), nativeBundle: fs.existsSync(path.join(root, 'dist/native/CoCreate-apps.native.min.js')), appConfiguration: fs.existsSync(process.env.COCREATE_APPS_CONFIG || path.join(root, 'apps.config.json')), tools: {} };
 for (const [command, ...args] of tools[platform]) {
  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 10000 });
  report.tools[command] = result.error ? result.error.code : (result.stdout + result.stderr).trim().split('\n')[0];

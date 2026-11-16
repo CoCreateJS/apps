@@ -8,11 +8,11 @@ module.exports = {
             object: {
                 _id: "98c1c138762376c3cc8eaadd",
                 name: "index.html",
-                path: "/docs/device",
-                pathname: "/docs/device/index.html",
+                path: "/docs/apps",
+                pathname: "/docs/apps/index.html",
                 src: "{{./docs/index.html}}",
                 host: ["CoCreateJS.com", "general.CoCreateJS.com"],
-                directory: "device",
+                directory: "apps",
                 "content-type": "{{content-type}}",
                 public: "true"
             }

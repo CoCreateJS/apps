@@ -1,4 +1,4 @@
-# Device architecture
+# Apps architecture
 
 This document separates the agreed direction from proposed work. The shared runtime and asset preparation are implemented; platform hosts and native packaging remain pending. See [review.md](review.md) for remediation status and [roadmap.md](roadmap.md) for implementation order.
 
@@ -11,7 +11,7 @@ A native build installs one navigator controller before application modules init
 ```text
 HTML declarations and existing CoCreate components
   → navigator facade
-    → supported native shim → Device.send(envelope) → WebView host → OS API
+    → supported native shim → Apps.send(envelope) → WebView host → OS API
     → captured browser API
 ```
 
@@ -97,7 +97,7 @@ References: [Android WebView bridge](https://developer.android.com/develop/ui/vi
 
 The framework needs an app description: application ID, name, version, web asset directory and entry, enabled capabilities, allowed origins, and platform build settings. A hosted URL can be a separate explicit input mode. Credentials should be referenced from the build host environment.
 
-`device.config.example.json` defines app identity, webDir, entry, enabled capabilities, and origins. `device:prepare` builds the native bootstrap and stages the web app. Platform-specific SDK/signing configuration remains to be added with the native projects. `CoCreate.config.js` continues to describe documentation uploads.
+`apps.config.example.json` defines app identity, webDir, entry, enabled capabilities, and origins. `apps:prepare` builds the native bootstrap and stages the web app. Platform-specific SDK/signing configuration remains to be added with the native projects. `CoCreate.config.js` continues to describe documentation uploads.
 
 Reusable host sources stay under `src/native/<platform>`. Web preparation creates a per-app staged directory and content digest under ignored `build/`; native project workspace generation remains pending, so the same framework can build multiple app identities without editing its shared host sources.
 

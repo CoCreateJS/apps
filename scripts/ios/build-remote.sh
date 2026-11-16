@@ -2,7 +2,7 @@
 set -euo pipefail
 REMOTE_REPO="${1:?Remote repository path is required}"
 ACTION="${2:-archive}"
-SCHEME="${3:-CoCreateDevice}"
+SCHEME="${3:-CoCreateApps}"
 ARCHIVE_PATH="${4:-}"
 EXPORT_OPTIONS="${5:-}"
 EXPORT_PATH="${6:-}"
@@ -20,4 +20,4 @@ for output in "$ARCHIVE_PATH" "$EXPORT_PATH"; do
 done
 COCREATE_IOS_SCHEME="$SCHEME" COCREATE_IOS_ARCHIVE_PATH="$ARCHIVE_PATH" \
  COCREATE_IOS_EXPORT_OPTIONS="$EXPORT_OPTIONS" COCREATE_IOS_EXPORT_PATH="$EXPORT_PATH" \
- COCREATE_DEVICE_ASSETS="$ASSETS" bash scripts/ios/build-local.sh "$ACTION"
+ COCREATE_APPS_ASSETS="$ASSETS" bash scripts/ios/build-local.sh "$ACTION"

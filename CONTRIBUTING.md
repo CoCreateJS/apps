@@ -1,6 +1,6 @@
-# Contributing to CoCreate Device
+# Contributing to CoCreate Apps
 
-Contributions are welcome. Please open an issue or pull request in the CoCreate Device repository and document user-facing behavior in the README.
+Contributions are welcome. Please open an issue or pull request in the CoCreate Apps repository and document user-facing behavior in the README.
 
 ## Development
 

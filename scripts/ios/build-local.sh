@@ -5,14 +5,14 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 IOS_PROJECT="$REPO_ROOT/src/native/ios"
 ACTION="${1:-archive}"
-SCHEME="${COCREATE_IOS_SCHEME:-CoCreateDevice}"
+SCHEME="${COCREATE_IOS_SCHEME:-CoCreateApps}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
 	echo "iOS builds require macOS and Xcode." >&2
 	exit 1
 fi
 if ! command -v xcodebuild >/dev/null 2>&1; then
-	echo "xcodebuild is unavailable. Run device:ios:setup on this Mac first." >&2
+	echo "xcodebuild is unavailable. Run apps:ios:setup on this Mac first." >&2
 	exit 1
 fi
 if [[ ! -d "$IOS_PROJECT" ]]; then
@@ -25,7 +25,7 @@ if [[ "$ACTION" != "export" ]]; then
  source "$SCRIPT_DIR/project.sh"
  select_ios_project "$IOS_PROJECT"
 fi
-ARCHIVE_PATH="${COCREATE_IOS_ARCHIVE_PATH:-$REPO_ROOT/build/ios/CoCreateDevice.xcarchive}"
+ARCHIVE_PATH="${COCREATE_IOS_ARCHIVE_PATH:-$REPO_ROOT/build/ios/CoCreateApps.xcarchive}"
 
 case "$ACTION" in
 	simulator)

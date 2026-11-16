@@ -19,7 +19,7 @@ fi
 
 if [[ ! -x "$ANDROID_PROJECT/gradlew" ]]; then
 	echo "Android host project is not scaffolded yet: expected executable $ANDROID_PROJECT/gradlew." >&2
-	echo "Run device:android:setup for toolchain setup; add the Gradle host project before building." >&2
+	echo "Run apps:android:setup for toolchain setup; add the Gradle host project before building." >&2
 	exit 1
 fi
 

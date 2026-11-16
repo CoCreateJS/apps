@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ACTION="${1:-archive}"
-SCHEME="${COCREATE_IOS_SCHEME:-CoCreateDevice}"
+SCHEME="${COCREATE_IOS_SCHEME:-CoCreateApps}"
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
 	exec bash "$SCRIPT_DIR/build-local.sh" "$ACTION"
@@ -14,7 +14,7 @@ if [[ -z "${COCREATE_IOS_SSH_HOST:-}" ]]; then
 	exit 1
 fi
 if [[ -z "${COCREATE_IOS_REMOTE_DIR:-}" ]]; then
-	echo "Set COCREATE_IOS_REMOTE_DIR to the CoCreate-device checkout path on the Mac build host." >&2
+	echo "Set COCREATE_IOS_REMOTE_DIR to the CoCreate-apps checkout path on the Mac build host." >&2
 	exit 1
 fi
 
@@ -24,12 +24,12 @@ if ! REVISION="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null)" || [[ -n "$(gi
  echo "Remote builds require committed source and a clean local checkout." >&2; exit 1
 fi
 REMOTE_ASSETS=""
-if [[ -n "${COCREATE_DEVICE_ASSETS:-}" ]]; then
- if [[ ! -f "$COCREATE_DEVICE_ASSETS/device-app.json" ]]; then echo "Prepared app assets are missing device-app.json." >&2; exit 1; fi
+if [[ -n "${COCREATE_APPS_ASSETS:-}" ]]; then
+ if [[ ! -f "$COCREATE_APPS_ASSETS/app.json" ]]; then echo "Prepared app assets are missing app.json." >&2; exit 1; fi
  REMOTE_ASSETS="$COCREATE_IOS_REMOTE_DIR/build/ios-input/web"
  printf -v CREATE_ASSETS 'mkdir -p -- %q' "$REMOTE_ASSETS"
  ssh "$COCREATE_IOS_SSH_HOST" "$CREATE_ASSETS"
- rsync -a --delete --protect-args -- "$COCREATE_DEVICE_ASSETS/" "$COCREATE_IOS_SSH_HOST:$REMOTE_ASSETS/"
+ rsync -a --delete --protect-args -- "$COCREATE_APPS_ASSETS/" "$COCREATE_IOS_SSH_HOST:$REMOTE_ASSETS/"
 fi
 printf -v REMOTE_COMMAND 'bash -s -- %q %q %q %q %q %q %q %q' \
  "$COCREATE_IOS_REMOTE_DIR" "$ACTION" "$SCHEME" \

@@ -1,7 +1,7 @@
 import { createNavigatorFacade } from "../navigator.js";
 import { createError } from "../../bridge/protocol.js";
 
-function createContactsShim({ navigatorObject, device }) {
+function createContactsShim({ navigatorObject, apps }) {
 	const original = navigatorObject?.contacts;
 	let selecting = false;
 	const fields = new Set(["address", "email", "icon", "name", "tel"]);
@@ -18,24 +18,24 @@ function createContactsShim({ navigatorObject, device }) {
 			if (options !== null && typeof options !== "object") throw new TypeError("Contact picker options must be an object.");
 		} catch (error) { return Promise.reject(error); }
 		selecting = true;
-		return device.send({
+		return apps.send({
 			method: "device.contacts.select", device: { properties: values, options: { multiple: Boolean(options?.multiple) } }
 		}).then(response => {
 			if (!Array.isArray(response.device?.contacts)) throw createError("DataError", "Native contacts response must contain a contacts array.");
 			return response.device.contacts;
 		}).finally(() => { selecting = false; });
 	};
-	const getProperties = () => device.send({ method: "device.contacts.getProperties", device: {} }).then(response => {
+	const getProperties = () => apps.send({ method: "device.contacts.getProperties", device: {} }).then(response => {
 		if (!Array.isArray(response.device?.properties) || response.device.properties.some(value => typeof value !== "string"))
 			throw createError("DataError", "Native contacts properties response must contain a string array.");
 		return response.device.properties;
 	});
 	const overrides = Object.defineProperties({}, {
-		select: { enumerable: true, get: () => device.isNativeSupported("device.contacts.select") ? select : undefined },
-		getProperties: { enumerable: true, get: () => device.isNativeSupported("device.contacts.getProperties") ? getProperties : undefined }
+		select: { enumerable: true, get: () => apps.isNativeSupported("device.contacts.select") ? select : undefined },
+		getProperties: { enumerable: true, get: () => apps.isNativeSupported("device.contacts.getProperties") ? getProperties : undefined }
 	});
 	const facade = createNavigatorFacade(original || {}, overrides);
-	return () => original || device.isNativeSupported("device.contacts.select") || device.isNativeSupported("device.contacts.getProperties") ? facade : undefined;
+	return () => original || apps.isNativeSupported("device.contacts.select") || apps.isNativeSupported("device.contacts.getProperties") ? facade : undefined;
 }
 
 export { createContactsShim };

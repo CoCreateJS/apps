@@ -18,7 +18,7 @@ use_android_jdk() {
 		fi
 	done
 	if ! command -v java >/dev/null 2>&1; then
-		echo "Java is missing. Run device:android:setup first." >&2
+		echo "Java is missing. Run apps:android:setup first." >&2
 		return 1
 	fi
 }

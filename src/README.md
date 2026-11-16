@@ -5,11 +5,11 @@ src/
   browser/      Captured browser implementations and custom handler registry
   bridge/       Envelope validation, native transport, and request lifecycle
   native/       Navigator facade, shims, bootstrap, and platform host source
-  index.js      Public Device API and isolated runtime factory
+  index.js      Public Apps API and isolated runtime factory
   package.json  ES module scope; repository build configs remain CommonJS
 ```
 
-`browser/index.js` captures Contacts and Badging methods against the original navigator. The normal Device entry can call them without installing a facade.
+`browser/index.js` captures Contacts and Badging methods against the original navigator. The normal Apps entry can call them without installing a facade.
 
 `bridge/protocol.js` validates request envelopes. `bridge/client.js` creates isolated clients, requires protocol/capability agreement, validates response identity, and manages failure, timeout, abort, and disconnect cleanup.
 

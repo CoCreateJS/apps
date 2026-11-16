@@ -26,7 +26,7 @@ if ($env:COCREATE_WINDOWS_PROJECT) {
     throw "Windows host project is not scaffolded yet under $windowsProject."
 }
 if (-not (Get-Command winapp -ErrorAction SilentlyContinue)) {
-    throw "winapp is missing. Run device:windows:setup first."
+    throw "winapp is missing. Run apps:windows:setup first."
 }
 
 if ($Action -eq "Run") {
@@ -34,7 +34,7 @@ if ($Action -eq "Run") {
 } else {
 	$outputDir = Join-Path $repoRoot "build/windows"
 	New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
-	$outputPath = Join-Path $outputDir "CoCreateDevice-$Architecture.msix"
+	$outputPath = Join-Path $outputDir "CoCreateApps-$Architecture.msix"
 	# Store or external-signing workflows should sign the generated package separately.
 	& winapp pack $project.FullName -c $Configuration --arch $Architecture --no-sign --output $outputPath
 }

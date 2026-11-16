@@ -5,9 +5,9 @@ The planned Windows host is a packaged WinUI 3 app using WebView2. It will load 
 Setup and package commands:
 
 ```powershell
-yarn device:windows:setup
-yarn device:windows:build:debug
-yarn device:windows:build
+yarn apps:windows:setup
+yarn apps:windows:build:debug
+yarn apps:windows:build
 ```
 
 Setup uses WinGet to install .NET 10 and validates Windows App Development CLI 0.6 or newer. It does not initialize or change app sources; SDK references will be restored from the future project. The build scripts expect a WinUI `.csproj` in this directory; that host project has not been scaffolded yet.

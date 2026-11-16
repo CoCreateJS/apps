@@ -7,7 +7,7 @@ function isRecord(value) {
 
 function validateMethod(method) {
 	if (typeof method !== "string" || !/^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(method))
-		throw new TypeError("Device method must be a nonempty device.* operation.");
+		throw new TypeError("Invalid Apps method: expected a device.* capability operation.");
 	return method;
 }
 
@@ -28,9 +28,9 @@ function createEnvelope(request = {}) {
 	validateMethod(request.method);
 	if (request.response === true) throw new TypeError("Cannot send a response as a device request.");
 	if (request.uuid !== undefined && (typeof request.uuid !== "string" || !request.uuid.trim()))
-		throw new TypeError("Device uuid must be a nonempty string.");
+		throw new TypeError("Request uuid must be a nonempty string.");
 	if (request.device !== undefined && !isRecord(request.device))
-		throw new TypeError("Device payload must be an object.");
+		throw new TypeError("Device capability payload must be an object.");
 	return {
 		...request,
 		uuid: request.uuid || globalThis.crypto?.randomUUID?.() || (Date.now().toString(36) + "-" + (++sequence)),

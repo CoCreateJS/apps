@@ -1,4 +1,4 @@
-function createBadgingShim({ device }) {
+function createBadgingShim({ apps }) {
 	const set = count => {
 		let value;
 		try {
@@ -8,12 +8,12 @@ function createBadgingShim({ device }) {
 					throw new TypeError("Badge count is outside the unsigned 64-bit range.");
 			}
 		} catch (error) { return Promise.reject(error); }
-		return device.send({ method: "device.badging.set", device: count === undefined ? {} : { count: value } }).then(() => undefined);
+		return apps.send({ method: "device.badging.set", device: count === undefined ? {} : { count: value } }).then(() => undefined);
 	};
-	const clear = () => device.send({ method: "device.badging.clear", device: {} }).then(() => undefined);
+	const clear = () => apps.send({ method: "device.badging.clear", device: {} }).then(() => undefined);
 	return Object.defineProperties({}, {
-		setAppBadge: { enumerable: true, get: () => device.isNativeSupported("device.badging.set") ? set : undefined },
-		clearAppBadge: { enumerable: true, get: () => device.isNativeSupported("device.badging.clear") ? clear : undefined }
+		setAppBadge: { enumerable: true, get: () => apps.isNativeSupported("device.badging.set") ? set : undefined },
+		clearAppBadge: { enumerable: true, get: () => apps.isNativeSupported("device.badging.clear") ? clear : undefined }
 	});
 }
 

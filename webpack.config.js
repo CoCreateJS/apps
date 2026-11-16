@@ -7,13 +7,13 @@ module.exports = async (env, argv) => {
 	const isNative = env && (env.native === true || env.native === "true");
 	const config = {
 		entry: {
-			[isNative ? "CoCreate-device.native" : "CoCreate-device"]: isNative ? "./src/native/index.js" : "./src/index.js"
+			[isNative ? "CoCreate-apps.native" : "CoCreate-apps"]: isNative ? "./src/native/index.js" : "./src/index.js"
 		},
 		output: {
 			path: path.resolve(__dirname, "dist", isNative ? "native" : ""),
 			filename: isProduction ? "[name].min.js" : "[name].js",
 			libraryExport: "default",
-			library: ["CoCreate", "device"],
+			library: ["CoCreate", "apps"],
 			clean: isNative ? true : { keep: /^native(?:[\\/]|$)/ }
 		},
 		plugins: [

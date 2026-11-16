@@ -13,7 +13,7 @@ The confirmed JavaScript defects identified in the initial scaffold review have 
 | Forwarded methods changed identity on every access | Bound functions are cached while their backing methods remain unchanged. Constructors, getters, and ordinary writes retain their backing object behavior. |
 | Unsupported capabilities appeared available | Native routes require protocol version 1 plus advertised methods or synchronous affirmative support. Unavailable overrides fall through to the original browser object. |
 | Picker requests timed out while the user was choosing | Contact selection disables automatic timeout; callers can set a method/request deadline or abort explicitly. |
-| Browser routing existed only after native shim installation | The normal Device API now initializes its own captured browser implementations. Browser route invocation happens before an asynchronous boundary. |
+| Browser routing existed only after native shim installation | The normal Apps API now initializes its own captured browser implementations. Browser route invocation happens before an asynchronous boundary. |
 | Generic unsupported errors caused unsafe retry | Only the explicit unsupported-capability code permits noninteractive fallback. Contact selection never retries a native operation through the browser. |
 | Native entry metadata had no build effect | `build:native` explicitly selects the native entry and separate output directory. Local builds upload only with an explicit flag. |
 | App assets had no preparation step | An app configuration example and preparation command copy assets, prepend the native bootstrap, and record app identity and content digest. |
