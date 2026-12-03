@@ -30,9 +30,9 @@ function createApps({ navigatorObject = globalThis.navigator, globalObject = glo
 			}
 			context = { ...options.context };
 		}
-		if (options.timeouts) for (const [method, value] of Object.entries(options.timeouts)) {
-			if (!Number.isFinite(value) || value < 0) throw new TypeError("Invalid method timeout.");
-			timeouts.set(method, value);
+		if (options.timeouts) for (const [execute, value] of Object.entries(options.timeouts)) {
+			if (!Number.isFinite(value) || value < 0) throw new TypeError("Invalid execute timeout.");
+			timeouts.set(execute, value);
 		}
 		bridge.configure(options);
 	}
@@ -42,8 +42,8 @@ function createApps({ navigatorObject = globalThis.navigator, globalObject = glo
  * @public
  * @environment client
  */
-	function isNativeSupported(method) {
-		return providerOrder.includes("native") && bridge.isSupported(method);
+	function isNativeSupported(execute) {
+		return providerOrder.includes("native") && bridge.isSupported(execute);
 	}
 
 	/**
@@ -51,8 +51,8 @@ function createApps({ navigatorObject = globalThis.navigator, globalObject = glo
  * @public
  * @environment client
  */
-	function isSupported(method) {
-		return isNativeSupported(method) || (providerOrder.includes("browser") && browser.isSupported(method));
+	function isSupported(execute) {
+		return isNativeSupported(execute) || (providerOrder.includes("browser") && browser.isSupported(execute));
 	}
 
 	/**
@@ -68,18 +68,18 @@ function createApps({ navigatorObject = globalThis.navigator, globalObject = glo
 		} catch (error) { return Promise.reject(error); }
 		if (options.signal?.aborted) return Promise.reject(createError("AbortError", "Apps request aborted."));
 		for (const provider of providerOrder) {
-			if (provider === "browser" && browser.isSupported(envelope.method)) return browser.send(envelope);
-			if (provider === "native" && bridge.isSupported(envelope.method)) {
-				return bridge.send(envelope, { ...options, timeout: options.timeout ?? timeouts.get(envelope.method) }).catch(error => {
+			if (provider === "browser" && browser.isSupported(envelope.execute)) return browser.send(envelope);
+			if (provider === "native" && bridge.isSupported(envelope.execute)) {
+				return bridge.send(envelope, { ...options, timeout: options.timeout ?? timeouts.get(envelope.execute) }).catch(error => {
 					// Interactive APIs choose a route up front; a delayed browser retry can lose user activation.
-					const mayFallback = envelope.method !== "device.contacts.select" && options.fallback !== false;
-					if (mayFallback && error.deviceCode === "UNSUPPORTED_CAPABILITY" && providerOrder.includes("browser") && browser.isSupported(envelope.method))
+					const mayFallback = envelope.execute !== "device.contacts.select" && options.fallback !== false;
+					if (mayFallback && error.deviceCode === "UNSUPPORTED_CAPABILITY" && providerOrder.includes("browser") && browser.isSupported(envelope.execute))
 						return browser.send(envelope);
 					throw error;
 				});
 			}
 		}
-		return Promise.reject(createError("NotSupportedError", "No provider is available for " + envelope.method, "UNSUPPORTED_CAPABILITY"));
+		return Promise.reject(createError("NotSupportedError", "No provider is available for " + envelope.execute, "UNSUPPORTED_CAPABILITY"));
 	}
 
 	return {

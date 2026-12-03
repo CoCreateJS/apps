@@ -20,7 +20,7 @@ The normal entry captures the original browser implementations for Contacts and 
 import Apps from "@cocreate/apps";
 
 const response = await Apps.send({
-  method: "device.contacts.select",
+  execute: "contacts.select",
   device: {
     properties: ["name", "email", "tel"],
     options: { multiple: true }
@@ -51,26 +51,26 @@ The host returns a matching envelope through `Apps.receive()`:
 
 ```js
 Apps.receive({
-  method: "device.contacts.select",
+  execute: "contacts.select",
   uuid: request.uuid,
   response: true,
   device: { contacts: [] }
 });
 ```
 
-Echo `clientId` and `frameId` when supplied. An injected `send` receives an object. A global `CoCreateAppsBridge` may instead expose `postMessage`: it receives JSON text by default, or an object with `encoding: "object"`. That global also requires `protocolVersion: 1` and advertised `capabilities` or a synchronous `supports(method)` returning `true`.
+Echo `clientId` and `frameId` when supplied. An injected `send` receives an object. A global `CoCreateAppsBridge` may instead expose `postMessage`: it receives JSON text by default, or an object with `encoding: "object"`. That global also requires `protocolVersion: 1` and advertised `capabilities` or a synchronous `supports(execute)` returning `true`.
 
-`isSupported(method)` and `isNativeSupported(method)` report available routes. Hosts must validate origin and method access on their side. `initializationError` on the native distribution reports a runtime that prevents replacing navigator; ordinary browser APIs remain available in that case.
+`isSupported(execute)` and `isNativeSupported(execute)` report available routes. Hosts must validate origin and execute access on their side. `initializationError` on the native distribution reports a runtime that prevents replacing navigator; ordinary browser APIs remain available in that case.
 
 ## Request lifecycle
 
 `send(envelope, { signal, timeout })` supports native cancellation and per-request timeouts. The host can implement `cancel(envelope)` to receive abort, timeout, and disconnect notifications. Otherwise cancellation only releases the local request. `disconnect()` rejects pending native calls; `dispose()` also prevents further native requests until a transport is explicitly attached again.
 
-The default timeout is 30 seconds; contact selection disables automatic timeout because a user may leave the picker open. Configure method overrides with `configure({ timeouts: { "device.contacts.select": 120000 } })`.
+The default timeout is 30 seconds; contact selection disables automatic timeout because a user may leave the picker open. Configure execute-specific timeouts with `configure({ timeouts: { "device.contacts.select": 120000 } })`.
 
 Native cancellation, permission denial, and ordinary operation errors are returned without retry. Standard exception names map to DOMException or JavaScript error types; the transport code is available as `deviceCode` without overwriting DOMException.code. For noninteractive calls, an explicit `error.code: "UNSUPPORTED_CAPABILITY"` can take a browser fallback. Contacts selects its route up front and never retries after a native reply, preserving consent and browser user-activation behavior.
 
-Use the named `createApps({ navigatorObject, globalObject })` export for an isolated runtime. Browser handlers can be extended with `registerBrowserProvider(method, handler)`; its returned disposer removes only the registration it owns.
+Use the named `createApps({ navigatorObject, globalObject })` export for an isolated runtime. Browser handlers can be extended with `registerBrowserProvider(execute, handler)`; its returned disposer removes only the registration it owns.
 
 ## JavaScript and app assets
 

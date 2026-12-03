@@ -5,10 +5,10 @@ function isRecord(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function validateMethod(method) {
-	if (typeof method !== "string" || !/^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(method))
-		throw new TypeError("Invalid Apps method: expected a device.* capability operation.");
-	return method;
+function validateExecute(execute) {
+	if (typeof execute !== "string" || !/^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(execute))
+		throw new TypeError("Invalid Apps execute value: expected a device.* capability operation in execute.");
+	return execute;
 }
 
 function createError(name, message, code) {
@@ -25,7 +25,7 @@ function createError(name, message, code) {
 
 function createEnvelope(request = {}) {
 	if (!isRecord(request)) throw new TypeError("A device request must be an envelope object.");
-	validateMethod(request.method);
+	validateExecute(request.execute);
 	if (request.response === true) throw new TypeError("Cannot send a response as a device request.");
 	if (request.uuid !== undefined && (typeof request.uuid !== "string" || !request.uuid.trim()))
 		throw new TypeError("Request uuid must be a nonempty string.");

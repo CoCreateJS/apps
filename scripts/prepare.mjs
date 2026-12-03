@@ -10,7 +10,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  const config = JSON.parse(await fs.readFile(configPath, 'utf8'));
  if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '') || typeof config.name !== 'string' || !config.name.trim() || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(config.version || '')) throw new Error('App configuration requires appId, name, and semantic version.');
  if (typeof config.webDir !== 'string' || typeof config.entry !== 'string') throw new Error('App configuration requires webDir and entry.');
- if (config.capabilities !== undefined && (!Array.isArray(config.capabilities) || config.capabilities.some(value => typeof value !== 'string' || !/^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(value)))) throw new Error('Capabilities must be device.* method names.');
+ if (config.capabilities !== undefined && (!Array.isArray(config.capabilities) || config.capabilities.some(value => typeof value !== 'string' || !/^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(value)))) throw new Error('Capabilities must be device.* execute names.');
  if (config.allowedOrigins !== undefined && (!Array.isArray(config.allowedOrigins) || config.allowedOrigins.some(value => typeof value !== 'string' || !value || value === '*'))) throw new Error('Allowed origins must be explicit origin strings.');
  const source = await fs.realpath(path.resolve(path.dirname(configPath), config.webDir));
  const entry = path.normalize(config.entry);

@@ -19,13 +19,13 @@ function createContactsShim({ navigatorObject, apps }) {
 		} catch (error) { return Promise.reject(error); }
 		selecting = true;
 		return apps.send({
-			method: "device.contacts.select", device: { properties: values, options: { multiple: Boolean(options?.multiple) } }
+			execute: "contacts.select", device: { properties: values, options: { multiple: Boolean(options?.multiple) } }
 		}).then(response => {
 			if (!Array.isArray(response.device?.contacts)) throw createError("DataError", "Native contacts response must contain a contacts array.");
 			return response.device.contacts;
 		}).finally(() => { selecting = false; });
 	};
-	const getProperties = () => apps.send({ method: "device.contacts.getProperties", device: {} }).then(response => {
+	const getProperties = () => apps.send({ execute: "contacts.getProperties", device: {} }).then(response => {
 		if (!Array.isArray(response.device?.properties) || response.device.properties.some(value => typeof value !== "string"))
 			throw createError("DataError", "Native contacts properties response must contain a string array.");
 		return response.device.properties;

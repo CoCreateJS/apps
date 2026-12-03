@@ -5,7 +5,7 @@ Future Android WebView host implementation.
 Responsibilities to define:
 
 - Receive and validate the shared CoCreate device envelope.
-- Map `method` and the `device` payload to Android capabilities and permissions.
+- Map `execute` and the `device` payload to Android capabilities and permissions.
 - Return success, cancellation, denial, and failure through a response envelope preserving `uuid`.
 - Support operation lifecycle messages for capabilities such as location watches and wake locks.
 

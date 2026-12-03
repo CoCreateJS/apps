@@ -3,15 +3,15 @@ import { createError, validateMethod } from "../bridge/protocol.js";
 function createBrowserProvider(navigatorObject = globalThis.navigator) {
 	const handlers = new Map();
 
-	function register(method, handler) {
-		validateMethod(method);
+	function register(execute, handler) {
+		validateExecute(execute);
 		if (typeof handler !== "function") throw new TypeError("Browser provider must be a function.");
-		const previous = handlers.get(method);
-		handlers.set(method, handler);
+		const previous = handlers.get(execute);
+		handlers.set(execute, handler);
 		return () => {
-			if (handlers.get(method) !== handler) return false;
-			if (previous) handlers.set(method, previous);
-			else handlers.delete(method);
+			if (handlers.get(execute) !== handler) return false;
+			if (previous) handlers.set(execute, previous);
+			else handlers.delete(execute);
 			return true;
 		};
 	}
@@ -37,11 +37,11 @@ function createBrowserProvider(navigatorObject = globalThis.navigator) {
 		return {};
 	});
 
-	function isSupported(method) { return handlers.has(method); }
+	function isSupported(execute) { return handlers.has(execute); }
 
 	async function send(envelope) {
-		const handler = handlers.get(envelope.method);
-		if (!handler) throw createError("NotSupportedError", "Browser capability unavailable: " + envelope.method, "UNSUPPORTED_CAPABILITY");
+		const handler = handlers.get(envelope.execute);
+		if (!handler) throw createError("NotSupportedError", "Browser capability unavailable: " + envelope.execute, "UNSUPPORTED_CAPABILITY");
 		// Invoke before the first await so browser user activation is preserved.
 		const device = await handler(envelope.device, envelope);
 		return { ...envelope, response: true, device };

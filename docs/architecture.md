@@ -31,12 +31,12 @@ Support is capability-specific. A shim should expose a method when the host or b
 
 ## Shared envelope
 
-The device transport preserves CoCreate's `method`, `uuid`, and capability payload convention. Existing metadata can travel with the request; using the same envelope does not require opening a socket to call a local OS API.
+The device transport preserves CoCreate's `execute`, `uuid`, and capability payload convention. Existing metadata can travel with the request; using the same envelope does not require opening a socket to call a local OS API.
 
 ```js
 // Request
 {
-  method: "device.contacts.select",
+  execute: "contacts.select",
   uuid: "request-uuid",
   device: {
     properties: ["name", "email", "tel"],
@@ -46,18 +46,18 @@ The device transport preserves CoCreate's `method`, `uuid`, and capability paylo
 
 // Response
 {
-  method: "device.contacts.select",
+  execute: "contacts.select",
   uuid: "request-uuid",
   response: true,
   device: { contacts: [] }
 }
 ```
 
-These examples align with the current Contacts shim. Other capability schemas remain to be defined. The transport advertises `protocolVersion: 1` and `capabilities` or `supports(method)` before native routing is enabled. The envelope itself retains CoCreate method/uuid/device conventions.
+These examples align with the current Contacts shim. Other capability schemas remain to be defined. The transport advertises `protocolVersion: 1` and `capabilities` or `supports(execute)` before native routing is enabled. The envelope itself uses CoCreate execute/uuid/device fields.
 
 `uuid` identifies a request/response exchange. `clientId` and `frameId` can identify the caller where required. Socket, worker, and server identifiers retain their existing meaning when present; a local transport should not fabricate them. An envelope is routing data, not permission to invoke an OS capability.
 
-Responses must match an outstanding request, identify themselves as responses, and belong to the expected method and WebView context. Duplicate in-flight UUIDs must be rejected or explicitly coordinated. Unknown and late responses must not complete another request. Serialization, transport failure, cancellation, host disconnect, and timeout need defined outcomes.
+Responses must match an outstanding request, identify themselves as responses, and belong to the expected execute and WebView context. Duplicate in-flight UUIDs must be rejected or explicitly coordinated. Unknown and late responses must not complete another request. Serialization, transport failure, cancellation, host disconnect, and timeout need defined outcomes.
 
 ## Browser API compatibility
 
@@ -89,7 +89,7 @@ Hosts adapt their platform messaging channel to the same JavaScript bridge contr
 
 All three are currently planning placeholders. Define object versus string encoding once at the transport boundary. Keep binary transfers and streaming as explicit future contracts rather than assuming all browser values survive JSON serialization.
 
-The host selects the allowed app origin and method dispatch table. Frame identity comes from the WebView channel where possible. Native access should not be automatically granted to arbitrary inbound socket or mesh messages merely because their envelope has a device method.
+The host selects the allowed app origin and execute dispatch table. Frame identity comes from the WebView channel where possible. Native access should not be automatically granted to arbitrary inbound socket or mesh messages merely because their envelope has a device execute operation.
 
 References: [Android WebView bridge](https://developer.android.com/develop/ui/views/layout/webapps/native-api-access-jsbridge), [WKScriptMessageHandler](https://developer.apple.com/documentation/webkit/wkscriptmessagehandler), [WebView2 messaging](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/communicate-btwn-web-native).
 

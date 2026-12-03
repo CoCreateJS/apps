@@ -11,13 +11,13 @@
 		<p>A shared capability API and envelope bridge for browser and native WebView providers.</p>
 		<h2>Request envelope</h2>
 		<pre><code>{
-  method: "device.contacts.select",
+  execute: "contacts.select",
   uuid: "request-id",
   device: { properties: ["name", "email", "tel"], options: { multiple: true } }
 }</code></pre>
 		<h2>Runtime API</h2>
 		<pre><code>const response = await CoCreate.apps.send({
-  method: "device.contacts.select",
+  execute: "contacts.select",
   device: { properties: ["name", "email", "tel"], options: { multiple: true } }
 });</code></pre>
 		<p>The runtime and build scripts are a scaffold; native host projects are pending.</p>

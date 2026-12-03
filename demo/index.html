@@ -18,7 +18,7 @@
 			const result = document.querySelector("#result");
 			try {
 				const response = await CoCreate.apps.send({
-					method: "device.contacts.select",
+					execute: "contacts.select",
 					device: { properties: ["name", "email", "tel"], options: { multiple: true } }
 				});
 				result.textContent = JSON.stringify(response, null, 2);

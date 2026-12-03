@@ -11,6 +11,6 @@ yarn install
 yarn build
 ```
 
-Keep the envelope contract consistent across browser providers and native hosts. Requests use `method`, `uuid`, and a capability-specific `device` object; responses preserve the request UUID.
+Keep the envelope contract consistent across browser providers and native hosts. Requests use `execute`, `uuid`, and a capability-specific `device` object; responses preserve the request UUID.
 
 Use semantic commit messages so releases can be generated consistently.

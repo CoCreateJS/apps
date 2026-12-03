@@ -15,14 +15,14 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 			(typeof value.send === "function" || typeof value.postMessage === "function");
 	}
 
-	function isSupported(method) {
+	function isSupported(execute) {
 		const value = transport();
 		if (closed || !compatible(value)) return false;
-		if (Array.isArray(value.capabilities)) return value.capabilities.includes(method);
+		if (Array.isArray(value.capabilities)) return value.capabilities.includes(execute);
 		// Support checks must be synchronous: a Promise is not evidence of support.
 		if (typeof value.supports !== "function") return false;
 		try {
-			const supported = value.supports(method);
+			const supported = value.supports(execute);
 			if (supported && typeof supported.then === "function") Promise.resolve(supported).catch(() => {});
 			return supported === true;
 		} catch { return false; }
@@ -61,8 +61,8 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 		let envelope;
 		try { envelope = createEnvelope(request); } catch (error) { return Promise.reject(error); }
 		const value = transport();
-		if (!isSupported(envelope.method))
-			return Promise.reject(createError("NotSupportedError", "Native capability unavailable: " + envelope.method, "UNSUPPORTED_CAPABILITY"));
+		if (!isSupported(envelope.execute))
+			return Promise.reject(createError("NotSupportedError", "Native capability unavailable: " + envelope.execute, "UNSUPPORTED_CAPABILITY"));
 		if (pending.has(envelope.uuid))
 			return Promise.reject(createError("InvalidStateError", "Apps uuid is already in flight: " + envelope.uuid, "DUPLICATE_REQUEST"));
 		if (options.signal !== undefined && (!options.signal || typeof options.signal.addEventListener !== "function" || typeof options.signal.removeEventListener !== "function"))
@@ -82,7 +82,7 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 			pending.set(envelope.uuid, entry);
 			entry.signal?.addEventListener("abort", entry.abort, { once: true });
 			if (timeout > 0) entry.timer = setTimeout(() => {
-				settle(entry, createError("TimeoutError", "Apps request timed out: " + envelope.method));
+				settle(entry, createError("TimeoutError", "Apps request timed out: " + envelope.execute));
 				cancelHost(entry);
 			}, timeout);
 			try {
@@ -96,7 +96,7 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 		const envelope = decodeEnvelope(raw);
 		if (!envelope || envelope.response !== true || typeof envelope.uuid !== "string") return false;
 		const entry = pending.get(envelope.uuid);
-		if (!entry || entry.transport !== transport() || envelope.method !== entry.envelope.method) return false;
+		if (!entry || entry.transport !== transport() || envelope.execute !== entry.envelope.execute) return false;
 		for (const field of ["clientId", "frameId"]) {
 			if (entry.envelope[field] !== undefined && envelope[field] !== entry.envelope[field]) return false;
 		}
