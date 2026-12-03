@@ -20,14 +20,14 @@ The source layout remains `src/browser`, `src/bridge`, and `src/native`. Platfor
 ## Startup and capability discovery
 
 1. The host loads the configured app entry and establishes the local WebView message channel.
-2. It supplies its supported methods and protocol compatibility before application capability checks run.
+2. It supplies its supported execute operations and protocol compatibility before application capability checks run.
 3. The native bootstrap captures the original navigator once, installs supported shims once, and registers browser fallbacks against the originals.
 4. Existing CoCreate components initialize and the HTML app runs.
 5. Host shutdown or page replacement disposes outstanding requests and active operations.
 
-`build:native` explicitly selects the native Webpack entry. Protocol version 1 and a supported-method manifest (or a synchronous affirmative support check) are required before native methods appear. Hosts can attach a transport later; facade getters read current availability. The host must still establish its channel before app initialization when consumers cache feature checks.
+`build:native` explicitly selects the native Webpack entry. Protocol version 1 and a supported capability manifest (or a synchronous affirmative support check) are required before native methods appear. Hosts can attach a transport later; facade getters read current availability. The host must still establish its channel before app initialization when consumers cache feature checks.
 
-Support is capability-specific. A shim should expose a method when the host or browser can implement it. Build target, device identity, API availability, and permission state are separate facts. Permission denial does not mean that a capability is absent.
+Support is capability-specific. A shim should expose a method when the host or browser can implement the capability. Build target, device identity, API availability, and permission state are separate facts. Permission denial does not mean that a capability is absent.
 
 ## Shared envelope
 

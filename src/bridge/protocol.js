@@ -45,5 +45,5 @@ function decodeEnvelope(value) {
 	return isRecord(value) ? value : null;
 }
 
-export { PROTOCOL_VERSION, createEnvelope, createError, decodeEnvelope, isRecord, validateMethod };
+export { PROTOCOL_VERSION, createEnvelope, createError, decodeEnvelope, isRecord, validateExecute };
 export default createEnvelope;

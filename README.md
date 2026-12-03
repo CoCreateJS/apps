@@ -34,7 +34,7 @@ The envelope preserves caller metadata. `uuid` correlates the response, and the 
 
 Use `@cocreate/apps/native` or the native distribution before other CoCreate modules initialize. It captures the navigator once, forwards unchanged members, and exposes shims only for advertised native methods. When the browser route is chosen, the original method runs immediately with its original receiver.
 
-The host must establish protocol compatibility and supported methods before application feature checks. For an injected transport:
+The host must establish protocol compatibility and supported execute operations before application feature checks. For an injected transport:
 
 ```js
 Apps.setNativeTransport({

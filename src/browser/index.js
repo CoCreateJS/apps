@@ -1,4 +1,4 @@
-import { createError, validateMethod } from "../bridge/protocol.js";
+import { createError, validateExecute } from "../bridge/protocol.js";
 
 function createBrowserProvider(navigatorObject = globalThis.navigator) {
 	const handlers = new Map();
