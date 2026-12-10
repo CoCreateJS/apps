@@ -1,6 +1,6 @@
 {
   "name": "@cocreate/apps",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Build native apps from CoCreate websites for Android, iOS, and Windows, with a shared browser-to-native capability bridge.",
   "keywords": [
     "device-api",
