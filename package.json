@@ -46,7 +46,7 @@
   "homepage": "https://CoCreateJS.com/docs/apps",
   "main": "./src/index.js",
   "devDependencies": {
-    "@cocreate/webpack": "^1.9.0",
+    "@cocreate/webpack": "^3.0.0",
     "css-loader": "^7.1.4",
     "esbuild-loader": "^4.5.0",
     "mini-css-extract-plugin": "^1.6.2",
