@@ -111,3 +111,12 @@ iOS setup checks full Xcode on a Mac. From Linux, set `COCREATE_IOS_SSH_HOST` an
 Windows setup installs .NET 10 and validates winapp CLI 0.6 or newer. It prepares tools without initializing files in shared sources. The future project will pin and restore its SDK references. The CLI remains a preview dependency; final Windows distribution packaging requires platform validation. `apps:windows:build:debug` uses Debug, and the package command creates unsigned MSIX output. `COCREATE_WINDOWS_PROJECT` selects a specific app project.
 
 Signing credentials stay on the build host. Native builds, signing, WebView compatibility, and platform Store submission have not been validated. See [scripts/README.md](scripts/README.md) and [src/README.md](src/README.md).
+
+
+### Remote application runtime
+
+A remote application uses an HTTPS URL as `apps.entry` and explicitly lists its origin in `apps.allowedOrigins`. The web server delivers the native JavaScript runtime as part of the application, before application code that consumes native capabilities. Unlike packaged HTML, remote HTML is not rewritten during preparation.
+
+The runtime can be updated with the web application independently of the installed native host. The host remains responsible for the protocol version, capability authorization and native permissions. A remote document must establish an authorized native transport before relying on native capability availability; loading the JavaScript runtime alone does not grant native access.
+
+The Android transport must bind communication to an authorized main-frame document, use an exact target origin and invalidate the connection when the document changes. Navigation allowlists alone are not bridge authorization. Remote runtime initialization and transport establishment are pending native bridge implementation.
