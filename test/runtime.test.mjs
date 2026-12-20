@@ -75,14 +75,14 @@ test('browser API is invoked synchronously and retains its receiver', async () =
  let called = false;
  const contacts = { select() { assert.equal(this, contacts); called = true; return Promise.resolve([]); } };
  const d = createApps({ navigatorObject: { contacts }, globalObject: {} });
- const promise = d.send({ execute: execute, device: { properties: ['name'], options: {} } });
+ const promise = d.execute({ execute: execute, device: { properties: ['name'], options: {} } });
  assert.equal(called, true); assert.deepEqual((await promise).device.contacts, []); d.dispose();
 });
 test('browser registry cleanup cannot remove a newer registration', async () => {
  const b = createBrowserProvider({}); const first = b.register('device.custom', () => ({ value: 1 }));
  const second = b.register('device.custom', () => ({ value: 2 })); assert.equal(first(), false);
- assert.equal((await b.send({ execute: 'custom', device: {} })).device.value, 2);
- second(); assert.equal((await b.send({ execute: 'custom', device: {} })).device.value, 1);
+ assert.equal((await b.execute({ execute: 'custom', device: {} })).device.value, 2);
+ second(); assert.equal((await b.execute({ execute: 'custom', device: {} })).device.value, 1);
 });
 test('native operation errors never retry interactive browser APIs', async () => {
  let browserCalls = 0;
@@ -90,7 +90,7 @@ test('native operation errors never retry interactive browser APIs', async () =>
  const d = createApps({ navigatorObject: { contacts: { select() { browserCalls++; } } }, bridge: b });
  for (const error of [{ name: 'NotAllowedError', message: 'denied' }, { name: 'AbortError', message: 'cancelled' }, { name: 'NotSupportedError', code: 'UNSUPPORTED_CAPABILITY' }]) {
   host(b, [execute], request => b.receive({ ...request, response: true, error }));
-  await assert.rejects(d.send({ execute: execute, device: {} }));
+  await assert.rejects(d.execute({ execute: execute, device: {} }));
  }
  assert.equal(browserCalls, 0); d.dispose();
 });
@@ -98,7 +98,7 @@ test('explicit unsupported capability can fallback for noninteractive badging', 
  let count = 0; const b = createBridgeClient({ globalObject: {} });
  const d = createApps({ navigatorObject: { setAppBadge() { count++; } }, bridge: b });
  host(b, ['device.badging.set'], request => b.receive({ ...request, response: true, error: { code: 'UNSUPPORTED_CAPABILITY' } }));
- await d.send({ execute: 'badging.set', device: { count: 3 } }); assert.equal(count, 1); d.dispose();
+ await d.execute({ execute: 'badging.set', device: { count: 3 } }); assert.equal(count, 1); d.dispose();
 });
 test('facade preserves stable functions, receivers, constructor, accessors, and writes', () => {
  class Original { method() { return this; } get field() { return this.value; } }
@@ -172,7 +172,7 @@ test('a long-running picker has no automatic timeout and can be disposed', async
  const bridge = createBridgeClient({ globalObject: {} }); bridge.configure({ timeout: 1 });
  host(bridge, [execute], () => {});
  const apps = createApps({ bridge, navigatorObject: {} });
- const promise = apps.send({ execute: execute, device: {} });
+ const promise = apps.execute({ execute: execute, device: {} });
  await new Promise(resolve => setTimeout(resolve, 10));
  apps.disconnect(); await assert.rejects(promise, { name: 'AbortError' }); apps.dispose();
 });
@@ -199,7 +199,7 @@ test('pagehide disposes pending native calls and restore removes its listener', 
  const bridge = createBridgeClient({ globalObject: {} }); host(bridge, [execute], () => {});
  const apps = createApps({ navigatorObject: target.navigator, bridge });
  installNativeApps({ target, apps });
- const call = apps.send({ execute: execute, device: {} }); listeners.get('pagehide')();
+ const call = apps.execute({ execute: execute, device: {} }); listeners.get('pagehide')();
  await assert.rejects(call, { name: 'AbortError' }); restoreNavigator(target); assert.equal(listeners.size, 0); apps.dispose();
 });
 test('native entry imports in Node without modifying its navigator', async () => {
