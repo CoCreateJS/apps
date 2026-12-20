@@ -9,16 +9,15 @@ module.exports = {
         "webDir": "./your-app/dist",
         "entry": "index.html",
         "capabilities": [
-            "device.contacts.select",
-            "device.contacts.getProperties"
+            "apps.android"
         ],
         "allowedOrigins": [
             "https://appassets.androidplatform.net"
         ],
         "platforms": {
             "android": { "enabled": true },
-            "ios": { "enabled": false },
-            "windows": { "enabled": false }
+            "windows": { "enabled": false },
+            "ios": { "enabled": false }
         }
     },
     sources: [
