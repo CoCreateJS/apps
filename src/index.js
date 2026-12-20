@@ -60,7 +60,7 @@ function createApps({ navigatorObject = globalThis.navigator, globalObject = glo
  * @public
  * @environment client
  */
-	function send(request, options = {}) {
+	function execute(request, options = {}) {
 		let envelope;
 		try {
 			if (!isRecord(request)) throw new TypeError("A device request must be an envelope object.");
@@ -88,7 +88,7 @@ function createApps({ navigatorObject = globalThis.navigator, globalObject = glo
  * @public
  * @environment client
  */
-		configure, createEnvelope, isNativeSupported, isSupported, send,
+		configure, createEnvelope, isNativeSupported, isSupported, execute,
 		/**
 		 *
  * @public
@@ -123,7 +123,7 @@ function createApps({ navigatorObject = globalThis.navigator, globalObject = glo
 
 const Apps = createApps();
 export { createApps, createEnvelope };
-export const { configure, disconnect, dispose, isNativeSupported, isSupported, receive, registerBrowserProvider, send, setNativeTransport } = Apps;
+export const { configure, disconnect, dispose, isNativeSupported, isSupported, receive, registerBrowserProvider, execute, setNativeTransport } = Apps;
 export default Apps;
 
 /**
