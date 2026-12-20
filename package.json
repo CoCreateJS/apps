@@ -50,6 +50,7 @@
   "main": "./src/index.js",
   "devDependencies": {
     "@cocreate/config": "^3.0.2",
+    "@cocreate/utils": "^3.2.0",
     "@cocreate/webpack": "^3.0.2",
     "css-loader": "^7.1.4",
     "esbuild-loader": "^4.5.0",
