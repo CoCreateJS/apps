@@ -1,6 +1,9 @@
 package com.cocreate.apps;
 
 import java.math.BigDecimal;
+import java.lang.reflect.Array;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 final class NativeTypes {
@@ -12,6 +15,19 @@ final class NativeTypes {
             return null;
         }
         if (target.isInstance(value)) return value;
+        if (target.isArray() && value instanceof JSONArray) {
+            JSONArray source = (JSONArray) value;
+            Class<?> component = target.getComponentType();
+            Object result = Array.newInstance(component, source.length());
+            try {
+                for (int i = 0; i < source.length(); i++) {
+                    Array.set(result, i, convert(source.get(i), component));
+                }
+            } catch (JSONException exception) {
+                throw incompatible(target);
+            }
+            return result;
+        }
         if (target == boolean.class && value instanceof Boolean) return value;
         if ((target == char.class || target == Character.class)
                 && value instanceof String && ((String) value).length() == 1) {
