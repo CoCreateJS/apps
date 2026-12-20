@@ -26,4 +26,4 @@ iOS project selection excludes internal project workspaces and rejects multiple 
 
 Windows source and platform SDK references will live in the app project. Tool installation is separate from app initialization. The CLI is in preview and its version is checked. Final signing and Store packaging need a real Windows project and runner.
 
-[App configuration example](../apps.config.example.json), [review status](../docs/review.md), [roadmap](../docs/roadmap.md).
+[App configuration (`apps` property)](../CoCreate.config.js), [review status](../docs/review.md), [roadmap](../docs/roadmap.md).
