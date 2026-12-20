@@ -17,9 +17,11 @@ final class AssetClient extends WebViewClient {
     static final String ORIGIN = "https://" + HOST;
     private final AssetManager assets;
     private final Map<String, String> mimeTypes;
+    private final AppConfig config;
 
     AssetClient(AssetManager assets, AppConfig config) {
         this.assets = assets;
+        this.config = config;
         this.mimeTypes = config.mimeTypes;
     }
 
@@ -30,14 +32,20 @@ final class AssetClient extends WebViewClient {
                 && (uri.getPort() == -1 || uri.getPort() == 443);
     }
 
+    private boolean isAllowedNavigation(Uri uri) {
+        if (isAppOrigin(uri)) return true;
+        String origin = AppConfig.httpsOrigin(uri.toString());
+        return origin != null && config.allowedOrigins.contains(origin);
+    }
+
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-        return !isAppOrigin(request.getUrl());
+        return !isAllowedNavigation(request.getUrl());
     }
 
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, String url) {
-        return !isAppOrigin(Uri.parse(url));
+        return !isAllowedNavigation(Uri.parse(url));
     }
 
     @Override
