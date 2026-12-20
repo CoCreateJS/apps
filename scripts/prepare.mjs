@@ -9,11 +9,11 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  repoRoot ??= path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  configPath = path.resolve(configPath || path.join(repoRoot, 'CoCreate.config.js'));
  const { apps: config } = await Config.prompt({
-  'apps.appId': { prompt: 'Application ID: ' },
-  'apps.name': { prompt: 'Application name: ' },
-  'apps.version': { prompt: 'Application version: ' },
-  'apps.webDir': { prompt: 'Web assets directory: ' },
-  'apps.entry': { prompt: 'Application entry file: ' },
+  'apps.appId': '',
+  'apps.name': '',
+  'apps.version': '',
+  'apps.webDir': '',
+  'apps.entry': '',
   'apps.capabilities': {},
   'apps.allowedOrigins': {}
  }, true, true, configPath);
