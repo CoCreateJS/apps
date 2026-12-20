@@ -68,13 +68,13 @@ function createApps({ navigatorObject = globalThis.navigator, globalObject = glo
 		} catch (error) { return Promise.reject(error); }
 		if (options.signal?.aborted) return Promise.reject(createError("AbortError", "Apps request aborted."));
 		for (const provider of providerOrder) {
-			if (provider === "browser" && browser.isSupported(envelope.execute)) return browser.send(envelope);
+			if (provider === "browser" && browser.isSupported(envelope.execute)) return browser.execute(envelope);
 			if (provider === "native" && bridge.isSupported(envelope.execute)) {
 				return bridge.send(envelope, { ...options, timeout: options.timeout ?? timeouts.get(envelope.execute) }).catch(error => {
 					// Interactive APIs choose a route up front; a delayed browser retry can lose user activation.
 					const mayFallback = envelope.execute !== "device.contacts.select" && options.fallback !== false;
 					if (mayFallback && error.deviceCode === "UNSUPPORTED_CAPABILITY" && providerOrder.includes("browser") && browser.isSupported(envelope.execute))
-						return browser.send(envelope);
+						return browser.execute(envelope);
 					throw error;
 				});
 			}
