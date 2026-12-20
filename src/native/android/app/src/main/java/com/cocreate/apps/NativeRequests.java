@@ -1,0 +1,75 @@
+package com.cocreate.apps;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.util.Log;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+final class NativeRequests implements NativeTransport.Receiver {
+    private final NativeDispatcher dispatcher;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Map<WebMessagePort, Map<String, Object>> pending = new WeakHashMap<>();
+
+    NativeRequests(NativeDispatcher dispatcher) {
+        this.dispatcher = dispatcher;
+    }
+
+    @Override
+    public void receive(String message, WebMessagePort reply) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> receive(message, reply));
+            return;
+        }
+        final JSONObject request;
+        try {
+            request = new JSONObject(message);
+        } catch (JSONException exception) {
+            return;
+        }
+        Object id = request.opt("uuid");
+        if (!(id instanceof String) || ((String) id).trim().isEmpty()) return;
+        String uuid = (String) id;
+        Map<String, Object> active = pending.get(reply);
+        if (active == null) {
+            active = new HashMap<>();
+            pending.put(reply, active);
+        }
+        // A duplicate must not settle the original request's promise.
+        if (active.containsKey(uuid)) return;
+        Object token = new Object();
+        active.put(uuid, token);
+        dispatcher.execute(request, new NativeDispatcher.Completion() {
+            @Override
+            public void resolve(JSONObject device) {
+                main.post(() -> finish(reply, uuid, token, request, device, null, null, null));
+            }
+
+            @Override
+            public void reject(String name, String message, String code) {
+                main.post(() -> finish(reply, uuid, token, request, null, name, message, code));
+            }
+        });
+    }
+
+    private void finish(WebMessagePort reply, String uuid, Object token, JSONObject request,
+            JSONObject device, String name, String message, String code) {
+        Map<String, Object> active = pending.get(reply);
+        if (active == null || active.get(uuid) != token) return;
+        active.remove(uuid);
+        if (active.isEmpty()) pending.remove(reply);
+        try {
+            JSONObject response = name == null
+                    ? NativeResponse.resolve(request, device)
+                    : NativeResponse.reject(request, name, message, code);
+            reply.postMessage(new WebMessage(response.toString()));
+        } catch (JSONException | RuntimeException exception) {
+            Log.w("CoCreateApps", "Native response delivery failed", exception);
+        }
+    }
+}
