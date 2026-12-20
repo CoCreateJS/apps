@@ -97,7 +97,7 @@ References: [Android WebView bridge](https://developer.android.com/develop/ui/vi
 
 The framework needs an app description: application ID, name, version, web asset directory and entry, enabled capabilities, allowed origins, and platform build settings. A hosted URL can be a separate explicit input mode. Credentials should be referenced from the build host environment.
 
-`apps.config.example.json` defines app identity, webDir, entry, enabled capabilities, and origins. `apps:prepare` builds the native bootstrap and stages the web app. Platform-specific SDK/signing configuration remains to be added with the native projects. `CoCreate.config.js` continues to describe documentation uploads.
+The `apps` property in `CoCreate.config.js` defines app identity, version, webDir, entry, enabled capabilities, and origins alongside the existing documentation upload configuration. `apps:prepare` builds the native bootstrap and stages the web app, generating `app.json` as the native application manifest. Platform-specific SDK/signing configuration remains to be added with the native projects.
 
 Reusable host sources stay under `src/native/<platform>`. Web preparation creates a per-app staged directory and content digest under ignored `build/`; native project workspace generation remains pending, so the same framework can build multiple app identities without editing its shared host sources.
 
