@@ -41,3 +41,9 @@ use_android_jdk() {
 	fi
 	export PATH="$JAVA_HOME/bin:$PATH"
 }
+
+use_android_sdk() {
+	export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+	export ANDROID_HOME="$ANDROID_SDK_ROOT"
+	export PATH="$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$PATH"
+}
