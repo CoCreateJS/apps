@@ -4,6 +4,9 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 
 | Command | Purpose |
 | --- | --- |
+| `apps:setup` | Set up enabled native platforms. |
+| `apps:doctor` | Diagnose enabled native platforms. |
+| `apps:build` | Build enabled native platforms. |
 | `apps:prepare` | Build the native JS bundle and stage the configured app assets. |
 | `apps:prepare:assets` | Stage app assets with an existing native bundle. |
 | `apps:android:doctor` | Report local tools, configuration, and project status without installing. |
@@ -17,6 +20,8 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 | `apps:windows:setup` | Provision .NET 10 and validate winapp CLI without modifying app sources. |
 | `apps:windows:build:debug` | Build and launch the future Windows app in Debug. |
 | `apps:windows:build` | Package the future app as unsigned MSIX. |
+
+Application settings are resolved through `@cocreate/config` using the `apps` property in `CoCreate.config.js`, global configuration and environment values. Preparation and platform dispatch request required settings through Config's prompting interface. Configure `apps.platforms` with per-platform `enabled` flags. Pass an explicit target (for example, `npm run apps:setup -- android`) to override platform selection.
 
 The host projects remain to be implemented under `src/native/<platform>`. Build commands identify missing projects rather than claiming setup has made an app build possible.
 
