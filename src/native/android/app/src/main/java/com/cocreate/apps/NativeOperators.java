@@ -18,4 +18,12 @@ final class NativeOperators {
         authorization.require(path);
         return path;
     }
+    Class<?> resolveClass(String className) throws ClassNotFoundException {
+        String path = resolve("$" + className);
+        Class<?> type = Class.forName(path, false, NativeOperators.class.getClassLoader());
+        if (!java.lang.reflect.Modifier.isPublic(type.getModifiers())) {
+            throw new SecurityException("Native class is not public");
+        }
+        return type;
+    }
 }
