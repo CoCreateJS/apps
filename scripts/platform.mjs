@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const platforms = ['android', 'ios', 'windows'];
@@ -11,7 +13,21 @@ if (!actions.includes(action) || (target && !platforms.includes(target)) || extr
 	process.exit(2);
 }
 
-const selected = target ? [target] : platforms;
+let selected = [target];
+if (!target) {
+	const require = createRequire(import.meta.url);
+	const configPath = path.resolve(process.env.COCREATE_APPS_CONFIG || path.join(root, 'CoCreate.config.js'));
+	const configured = require(configPath).apps?.platforms;
+	if (!configured || typeof configured !== 'object' || Array.isArray(configured)) {
+		console.error('CoCreate configuration requires an apps.platforms object.');
+		process.exit(2);
+	}
+	selected = platforms.filter(platform => configured[platform]?.enabled === true);
+	if (!selected.length) {
+		console.error('No native platforms enabled in apps.platforms.');
+		process.exit(2);
+	}
+}
 const npm = process.env.npm_execpath;
 if (!npm) {
 	console.error('Run this dispatcher through npm or yarn.');
