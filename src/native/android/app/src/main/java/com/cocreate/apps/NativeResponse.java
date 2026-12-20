@@ -6,9 +6,9 @@ import org.json.JSONObject;
 final class NativeResponse {
     private NativeResponse() {}
 
-    static JSONObject resolve(JSONObject request, JSONObject device) throws JSONException {
+    static JSONObject resolve(JSONObject request, Object result) throws JSONException {
         JSONObject response = envelope(request);
-        response.put("device", device == null ? new JSONObject() : device);
+        response.put("android", result == null ? JSONObject.NULL : result);
         return response;
     }
 
