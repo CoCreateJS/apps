@@ -5,9 +5,38 @@ import org.json.JSONObject;
 import org.json.JSONException;
 
 final class NativeEvaluate implements NativeDispatcher.Handler {
+    private final NativeOperators operators;
+
+    NativeEvaluate() {
+        this(new NativeOperators(new NativeAuthorization(java.util.Collections.emptySet())));
+    }
+
+    NativeEvaluate(NativeOperators operators) {
+        this.operators = operators;
+    }
+
     @Override
     public void execute(Object ast, NativeDispatcher.Completion completion) throws JSONException {
         completion.resolve(evaluate(ast));
+    }
+
+    private Object evaluateOperator(String operator, Object argument) throws JSONException {
+        operators.resolve(operator);
+        Object[] arguments = evaluateArguments(argument);
+        // Invocation remains disabled until native type and overload resolution are available.
+        throw new UnsupportedOperationException("Native invocation is not enabled");
+    }
+
+    Object[] evaluateArguments(Object argument) throws JSONException {
+        if (argument instanceof JSONArray) {
+            JSONArray source = (JSONArray) argument;
+            Object[] arguments = new Object[source.length()];
+            for (int i = 0; i < source.length(); i++) {
+                arguments[i] = evaluate(source.get(i));
+            }
+            return arguments;
+        }
+        return new Object[] { evaluate(argument) };
     }
 
     Object evaluate(Object ast) throws JSONException {
@@ -19,7 +48,10 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
             while (keys.hasNext()) {
                 String key = keys.next();
                 if (key.startsWith("$")) {
-                    throw new UnsupportedOperationException("Native operators are not enabled");
+                    if (source.length() != 1) {
+                        throw new IllegalArgumentException("Native operator must be a single-entry expression");
+                    }
+                    return evaluateOperator(key, source.get(key));
                 }
                 result.put(key, evaluate(source.get(key)));
             }
