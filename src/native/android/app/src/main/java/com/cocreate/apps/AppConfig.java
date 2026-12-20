@@ -38,6 +38,12 @@ final class AppConfig {
             throw new JSONException("Unsupported app protocol version");
         }
         capabilities = readSet(config.getJSONArray("capabilities"));
+        for (String execute : capabilities) {
+            if (!"apps.android".equals(execute) && !"apps.windows".equals(execute)
+                    && !"apps.ios".equals(execute)) {
+                throw new JSONException("Invalid platform execution destination: " + execute);
+            }
+        }
         allowedOrigins = readSet(config.getJSONArray("allowedOrigins"));
         remote = entry.regionMatches(true, 0, "https://", 0, 8);
         if (remote) {
