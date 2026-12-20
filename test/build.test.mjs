@@ -33,14 +33,14 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  await fs.mkdir(path.join(temp, 'app')); await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head><script src="app.js"></script></head></html>');
  await fs.writeFile(path.join(temp, 'app/app.js'), 'app'); await fs.writeFile(path.join(temp, 'native.js'), 'native bootstrap');
  const config = { appId: 'app.cocreate.test', name: 'Test', version: '1.0.0', webDir: './app', entry: 'index.html' };
- const configPath = path.join(temp, 'apps.config.json'); await fs.writeFile(configPath, JSON.stringify(config));
+ const configPath = path.join(temp, 'CoCreate.config.js'); await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  const a = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  const html = await fs.readFile(path.join(a.output, 'index.html'), 'utf8');
  assert(html.indexOf('data-cocreate-apps') < html.indexOf('src="app.js"'));
  assert.equal(await fs.readFile(path.join(a.output, '_cocreate/apps.js'), 'utf8'), 'native bootstrap');
  const b = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  assert.equal(a.manifest.assetsSha256, b.manifest.assetsSha256);
- config.entry = '../outside.html'; await fs.writeFile(configPath, JSON.stringify(config));
+ config.entry = '../outside.html'; await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /within webDir/);
 });
 test('project discovery ignores internal Xcode workspaces and rejects ambiguity', { skip: process.platform === 'win32' }, async t => {
