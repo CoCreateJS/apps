@@ -33,7 +33,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
 use_android_jdk
 
-SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+use_android_sdk
+SDK_ROOT="$ANDROID_SDK_ROOT"
 CMDLINE_TOOLS="$SDK_ROOT/cmdline-tools/latest"
 SDKMANAGER="$CMDLINE_TOOLS/bin/sdkmanager"
 TOOLS_VERSION="15859902"
@@ -57,10 +58,6 @@ if [[ ! -x "$SDKMANAGER" ]]; then
 	unzip -q "$TMP_DIR/android-command-line-tools.zip" -d "$TMP_DIR"
 	mv "$TMP_DIR/cmdline-tools" "$CMDLINE_TOOLS"
 fi
-
-export ANDROID_HOME="$SDK_ROOT"
-export ANDROID_SDK_ROOT="$SDK_ROOT"
-export PATH="$SDK_ROOT/platform-tools:$CMDLINE_TOOLS/bin:$PATH"
 
 echo "Review and accept the Android SDK license agreements when prompted."
 "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
