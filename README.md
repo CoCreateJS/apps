@@ -82,7 +82,7 @@ npm test                   # regression tests; no SDK installation
 
 Local bundles do not upload files. Upload integration requires explicit `--env upload=true`.
 
-Copy `apps.config.example.json` to `apps.config.json` and point `webDir` at your app's built HTML/CSS/JS:
+Configure the `apps` property in `CoCreate.config.js` with your application identity, version, entry, capabilities, and allowed origins. Point `apps.webDir` at your app's built HTML/CSS/JS (relative to the configuration file), then run:
 
 ```sh
 npm run apps:prepare
@@ -90,7 +90,7 @@ npm run apps:prepare
 
 This builds the native JavaScript bundle, copies the app into `build/<appId>/web`, inserts the bootstrap before app scripts, and writes `app.json` with the app identity, source revision when available, and an asset digest. Shared host sources remain under `src/native/`. The future host projects must consume this prepared directory; that platform integration remains pending. The app's content security policy must permit its local bootstrap script.
 
-`COCREATE_APPS_CONFIG` selects a different configuration file. `apps:prepare:assets` stages assets using an existing native bundle.
+`COCREATE_APPS_CONFIG` selects a different CommonJS configuration file exporting an `apps` object. By default, preparation loads the repository's `CoCreate.config.js`. `apps:prepare:assets` stages assets using an existing native bundle.
 
 ## Platform environment commands
 
