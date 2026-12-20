@@ -1,0 +1,69 @@
+package com.cocreate.apps;
+
+import android.content.res.AssetManager;
+import android.net.Uri;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
+final class AppConfig {
+    final String appId;
+    final String name;
+    final String version;
+    final String entry;
+    final Set<String> capabilities;
+    final Set<String> allowedOrigins;
+
+    private AppConfig(JSONObject config) throws JSONException {
+        appId = config.getString("appId");
+        name = config.getString("name");
+        version = config.getString("version");
+        entry = config.getString("entry");
+        if (config.getInt("protocolVersion") != 1) {
+            throw new JSONException("Unsupported app protocol version");
+        }
+        for (String segment : entry.split("/", -1)) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)
+                    || segment.indexOf('\\') >= 0 || segment.indexOf(0) >= 0) {
+                throw new JSONException("Invalid application entry");
+            }
+        }
+        capabilities = readSet(config.getJSONArray("capabilities"));
+        allowedOrigins = readSet(config.getJSONArray("allowedOrigins"));
+    }
+
+    static AppConfig load(AssetManager assets) throws IOException, JSONException {
+        try (InputStream input = assets.open("app.json");
+                ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int length;
+            while ((length = input.read(buffer)) != -1) {
+                output.write(buffer, 0, length);
+            }
+            return new AppConfig(new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8)));
+        }
+    }
+
+    String entryUrl() {
+        return Uri.parse(AssetClient.ORIGIN).buildUpon().path("/" + entry).build().toString();
+    }
+
+    private static Set<String> readSet(JSONArray array) throws JSONException {
+        Set<String> values = new HashSet<>();
+        for (int i = 0; i < array.length(); i++) {
+            Object value = array.get(i);
+            if (!(value instanceof String) || ((String) value).isEmpty()) {
+                throw new JSONException("Expected nonempty string in application configuration");
+            }
+            values.add((String) value);
+        }
+        return Collections.unmodifiableSet(values);
+    }
+}
