@@ -1,15 +1,15 @@
 param()
 
 $ErrorActionPreference = "Stop"
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
-$windowsProject = Join-Path $repoRoot "src/native/windows"
 
 if ([System.Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
 	throw "Windows setup must run on Windows. Use the Windows host to install Windows SDK tools and prepare this app."
 }
 
-if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-	throw "WinGet is required. Install or update App Installer from Microsoft Store, then rerun apps:windows:setup."
+function Require-Winget {
+	if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+		throw "WinGet is required to install missing tools. Install or update App Installer from Microsoft Store, then rerun apps:windows:setup."
+	}
 }
 
 function Install-WingetPackageIfMissing {
@@ -21,6 +21,7 @@ function Install-WingetPackageIfMissing {
 		Write-Host "$CommandName is already available."
 		return
 	}
+	Require-Winget
 	Write-Host "Installing $PackageId with WinGet."
 	& winget install --id $PackageId --exact --source winget --accept-source-agreements --accept-package-agreements
 	if ($LASTEXITCODE -ne 0) {
@@ -29,6 +30,7 @@ function Install-WingetPackageIfMissing {
 }
 
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue) -or -not ((& dotnet --list-sdks 2>$null) -match "^10\.")) {
+	Require-Winget
 	Write-Host "Installing the .NET 10 SDK with WinGet."
 	& winget install --id Microsoft.DotNet.SDK.10 --exact --source winget --accept-source-agreements --accept-package-agreements
 	if ($LASTEXITCODE -ne 0) {
@@ -45,6 +47,11 @@ $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 $env:Path = "$machinePath;$userPath;$env:Path"
 if (-not (Get-Command dotnet -ErrorAction SilentlyContinue) -or -not (Get-Command winapp -ErrorAction SilentlyContinue)) {
 	throw "Tool installation completed, but this terminal cannot see dotnet or winapp yet. Open a new PowerShell terminal and rerun apps:windows:setup."
+}
+
+$sdks = & dotnet --list-sdks
+if ($LASTEXITCODE -ne 0 -or -not ($sdks -match "^10\.")) {
+	throw ".NET 10 SDK is not available after setup. Check the installation and PATH."
 }
 
 $versionText = (& winapp --version | Out-String).Trim()
