@@ -14,6 +14,9 @@ import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.Locale;
 import java.util.Set;
 
 final class AppConfig {
@@ -21,6 +24,7 @@ final class AppConfig {
     final String name;
     final String version;
     final String entry;
+    final boolean remote;
     final Set<String> capabilities;
     final Set<String> allowedOrigins;
     final Map<String, String> mimeTypes;
@@ -33,14 +37,23 @@ final class AppConfig {
         if (config.getInt("protocolVersion") != 1) {
             throw new JSONException("Unsupported app protocol version");
         }
-        for (String segment : entry.split("/", -1)) {
-            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)
-                    || segment.indexOf('\\') >= 0 || segment.indexOf(0) >= 0) {
-                throw new JSONException("Invalid application entry");
-            }
-        }
         capabilities = readSet(config.getJSONArray("capabilities"));
         allowedOrigins = readSet(config.getJSONArray("allowedOrigins"));
+        remote = entry.regionMatches(true, 0, "https://", 0, 8);
+        if (remote) {
+            String origin = httpsOrigin(entry);
+            if (origin == null || !allowedOrigins.contains(origin)) {
+                throw new JSONException("Remote entry requires an explicitly allowed HTTPS origin");
+            }
+        } else {
+            for (String segment : entry.split("/", -1)) {
+                if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)
+                        || segment.indexOf('\\') >= 0 || segment.indexOf(0) >= 0
+                        || segment.indexOf(':') >= 0) {
+                    throw new JSONException("Invalid application entry");
+                }
+            }
+        }
         mimeTypes = readMimeTypes(config.getJSONObject("mimeTypes"));
     }
 
@@ -57,7 +70,21 @@ final class AppConfig {
     }
 
     String entryUrl() {
+        if (remote) return entry;
         return Uri.parse(AssetClient.ORIGIN).buildUpon().path("/" + entry).build().toString();
+    }
+
+    static String httpsOrigin(String url) {
+        try {
+            URI uri = new URI(url);
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+                    || uri.getRawUserInfo() != null || uri.getPort() > 65535) return null;
+            int port = uri.getPort();
+            return "https://" + uri.getHost().toLowerCase(Locale.ROOT)
+                    + (port == -1 || port == 443 ? "" : ":" + port);
+        } catch (URISyntaxException exception) {
+            return null;
+        }
     }
 
     private static Map<String, String> readMimeTypes(JSONObject object) throws JSONException {
@@ -67,7 +94,7 @@ final class AppConfig {
             String extension = keys.next();
             Object value = object.get(extension);
             if (!extension.startsWith(".") || extension.length() < 2
-                    || !(value instanceof String) || !((String) value).matches("[a-zA-Z0-9!#    private static Set<String> readSet^_.+-]+/[a-zA-Z0-9!#    private static Set<String> readSet^_.+-]+")) {
+                    || !(value instanceof String) || !((String) value).matches("[a-zA-Z0-9!#$&^_.+-]+/[a-zA-Z0-9!#$&^_.+-]+")) {
                 throw new JSONException("Invalid MIME mapping: " + extension);
             }
             values.put(extension, (String) value);
