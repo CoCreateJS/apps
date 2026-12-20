@@ -51,8 +51,8 @@ final class NativeRequests implements NativeTransport.Receiver {
         active.put(uuid, token);
         dispatcher.execute(request, new NativeDispatcher.Completion() {
             @Override
-            public void resolve(JSONObject device) {
-                main.post(() -> finish(reply, uuid, token, request, device, null, null, null));
+            public void resolve(Object result) {
+                main.post(() -> finish(reply, uuid, token, request, result, null, null, null));
             }
 
             @Override
@@ -73,14 +73,14 @@ final class NativeRequests implements NativeTransport.Receiver {
     }
 
     private void finish(WebMessagePort reply, String uuid, Object token, JSONObject request,
-            JSONObject device, String name, String message, String code) {
+            Object result, String name, String message, String code) {
         Map<String, Object> active = pending.get(reply);
         if (active == null || active.get(uuid) != token) return;
         active.remove(uuid);
         if (active.isEmpty()) pending.remove(reply);
         try {
             JSONObject response = name == null
-                    ? NativeResponse.resolve(request, device)
+                    ? NativeResponse.resolve(request, result)
                     : NativeResponse.reject(request, name, message, code);
             reply.postMessage(new WebMessage(response.toString()));
         } catch (JSONException | RuntimeException exception) {
