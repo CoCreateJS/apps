@@ -6,8 +6,8 @@ function isRecord(value) {
 }
 
 function validateExecute(execute) {
-	if (typeof execute !== "string" || !/^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(execute))
-		throw new TypeError("Invalid Apps execute value: expected a device.* capability operation in execute.");
+	if (typeof execute !== "string" || !/^apps\.(android|windows|ios)$/.test(execute))
+		throw new TypeError("Invalid Apps execute value: expected apps.android, apps.windows or apps.ios.");
 	return execute;
 }
 
@@ -24,17 +24,17 @@ function createError(name, message, code) {
 }
 
 function createEnvelope(request = {}) {
-	if (!isRecord(request)) throw new TypeError("A device request must be an envelope object.");
-	validateExecute(request.execute);
-	if (request.response === true) throw new TypeError("Cannot send a response as a device request.");
+	if (!isRecord(request)) throw new TypeError("An Apps request must be an envelope object.");
+	const execute = validateExecute(request.execute);
+	const platform = execute.split(".")[1];
+	if (request.response === true) throw new TypeError("Cannot send a response as an Apps request.");
 	if (request.uuid !== undefined && (typeof request.uuid !== "string" || !request.uuid.trim()))
 		throw new TypeError("Request uuid must be a nonempty string.");
-	if (request.device !== undefined && !isRecord(request.device))
-		throw new TypeError("Device capability payload must be an object.");
+	if (!Object.hasOwn(request, platform) || request[platform] === undefined)
+		throw new TypeError("Apps request must include its platform AST payload.");
 	return {
 		...request,
-		uuid: request.uuid || globalThis.crypto?.randomUUID?.() || (Date.now().toString(36) + "-" + (++sequence)),
-		device: request.device ?? {}
+		uuid: request.uuid || globalThis.crypto?.randomUUID?.() || (Date.now().toString(36) + "-" + (++sequence))
 	};
 }
 
