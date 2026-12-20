@@ -14,7 +14,12 @@ module.exports = {
         ],
         "allowedOrigins": [
             "https://appassets.androidplatform.net"
-        ]
+        ],
+        "platforms": {
+            "android": { "enabled": true },
+            "ios": { "enabled": false },
+            "windows": { "enabled": false }
+        }
     },
     sources: [
         {
