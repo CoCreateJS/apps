@@ -12,6 +12,7 @@ import java.util.Set;
 final class NativeTransport {
     interface Receiver {
         void receive(String message, WebMessagePort reply);
+        default void close(WebMessagePort reply) {}
     }
 
     private WebMessagePort port;
@@ -61,6 +62,12 @@ final class NativeTransport {
     void close() {
         WebMessagePort previous = port;
         port = null;
-        if (previous != null) previous.close();
+        if (previous != null) {
+            try {
+                receiver.close(previous);
+            } finally {
+                previous.close();
+            }
+        }
     }
 }
