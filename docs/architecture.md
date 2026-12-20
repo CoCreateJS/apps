@@ -11,7 +11,7 @@ A native build installs one navigator controller before application modules init
 ```text
 HTML declarations and existing CoCreate components
   → navigator facade
-    → supported native shim → Apps.send(envelope) → WebView host → OS API
+    → supported native shim → Apps.execute(envelope) → WebView host → OS API
     → captured browser API
 ```
 
