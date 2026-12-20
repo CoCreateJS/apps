@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  repoRoot ??= path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  configPath = path.resolve(configPath || process.env.COCREATE_APPS_CONFIG || path.join(repoRoot, 'CoCreate.config.js'));
+ delete require.cache[require.resolve(configPath)];
  const config = require(configPath).apps;
  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('CoCreate configuration requires an apps object.');
  if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '') || typeof config.name !== 'string' || !config.name.trim() || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(config.version || '')) throw new Error('App configuration requires appId, name, and semantic version.');
