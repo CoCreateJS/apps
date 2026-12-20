@@ -10,11 +10,15 @@ import org.json.JSONObject;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.Collections;
+import java.util.Set;
 
 final class NativeRequests implements NativeTransport.Receiver {
     private final NativeDispatcher dispatcher;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<WebMessagePort, Map<String, Object>> pending = new WeakHashMap<>();
+
+    private final Set<WebMessagePort> closed = Collections.newSetFromMap(new WeakHashMap<>());
 
     NativeRequests(NativeDispatcher dispatcher) {
         this.dispatcher = dispatcher;
@@ -26,6 +30,7 @@ final class NativeRequests implements NativeTransport.Receiver {
             main.post(() -> receive(message, reply));
             return;
         }
+        if (closed.contains(reply)) return;
         final JSONObject request;
         try {
             request = new JSONObject(message);
@@ -55,6 +60,16 @@ final class NativeRequests implements NativeTransport.Receiver {
                 main.post(() -> finish(reply, uuid, token, request, null, name, message, code));
             }
         });
+    }
+
+    @Override
+    public void close(WebMessagePort reply) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post(() -> close(reply));
+            return;
+        }
+        closed.add(reply);
+        pending.remove(reply);
     }
 
     private void finish(WebMessagePort reply, String uuid, Object token, JSONObject request,
