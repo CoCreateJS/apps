@@ -69,4 +69,26 @@ fi
 
 echo "Android command-line tools are ready at $SDK_ROOT."
 echo "Build scripts will use ANDROID_SDK_ROOT for this process."
-echo "Gradle wrapper will be added with the Android host project under src/native/android."
+ANDROID_PROJECT="$(cd "$SCRIPT_DIR/../../src/native/android" && pwd)"
+WRAPPER_JAR="$ANDROID_PROJECT/gradle/wrapper/gradle-wrapper.jar"
+GRADLE_VERSION="8.11.1"
+WRAPPER_URL="https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-wrapper.jar"
+WRAPPER_TMP="$(mktemp -d)"
+trap 'rm -rf -- "$WRAPPER_TMP"; if [[ -n "${TMP_DIR:-}" ]]; then rm -rf -- "$TMP_DIR"; fi' EXIT
+
+curl --fail --location --retry 3 "$WRAPPER_URL.sha256" --output "$WRAPPER_TMP/checksum"
+WRAPPER_SHA256="$(tr -d '[:space:]' < "$WRAPPER_TMP/checksum")"
+if [[ ! "$WRAPPER_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
+	echo "Invalid Gradle wrapper checksum." >&2
+	exit 1
+fi
+if [[ ! -f "$WRAPPER_JAR" ]] || ! printf '%s  %s\n' "$WRAPPER_SHA256" "$WRAPPER_JAR" | sha256sum --check --status; then
+	curl --fail --location --retry 3 "https://raw.githubusercontent.com/gradle/gradle/v${GRADLE_VERSION}/gradle/wrapper/gradle-wrapper.jar" --output "$WRAPPER_TMP/gradle-wrapper.jar"
+	printf '%s  %s\n' "$WRAPPER_SHA256" "$WRAPPER_TMP/gradle-wrapper.jar" | sha256sum --check --status || {
+		echo "Gradle wrapper checksum verification failed." >&2
+		exit 1
+	}
+	mv "$WRAPPER_TMP/gradle-wrapper.jar" "$WRAPPER_JAR"
+fi
+chmod +x "$ANDROID_PROJECT/gradlew"
+echo "Gradle wrapper is ready."
