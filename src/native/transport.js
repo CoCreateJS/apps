@@ -10,7 +10,7 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 		previous.close();
 	}
 	function connect(event) {
-		if (event.source !== null || event.origin !== "" || event.ports?.length !== 1) return;
+		if (event.isTrusted !== true || event.source !== null || event.origin !== "" || event.ports?.length !== 1) return;
 		let handshake;
 		try { handshake = JSON.parse(event.data); } catch { return; }
 		if (handshake?.protocolVersion !== apps.protocolVersion ||
