@@ -26,9 +26,7 @@ fi
 source "$SCRIPT_DIR/env.sh"
 use_android_jdk
 
-SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
-export ANDROID_HOME="$SDK_ROOT"
-export ANDROID_SDK_ROOT="$SDK_ROOT"
+use_android_sdk
 
 cd "$ANDROID_PROJECT"
 ./gradlew --no-daemon :app:"$TASK"
