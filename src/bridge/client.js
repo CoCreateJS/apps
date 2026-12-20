@@ -62,7 +62,7 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 		try { envelope = createEnvelope(request); } catch (error) { return Promise.reject(error); }
 		const value = transport();
 		if (!isSupported(envelope.execute))
-			return Promise.reject(createError("NotSupportedError", "Native capability unavailable: " + envelope.execute, "UNSUPPORTED_CAPABILITY"));
+			return Promise.reject(createError("NotSupportedError", "Native platform unavailable: " + envelope.execute, "UNSUPPORTED_PLATFORM"));
 		if (pending.has(envelope.uuid))
 			return Promise.reject(createError("InvalidStateError", "Apps uuid is already in flight: " + envelope.uuid, "DUPLICATE_REQUEST"));
 		if (options.signal !== undefined && (!options.signal || typeof options.signal.addEventListener !== "function" || typeof options.signal.removeEventListener !== "function"))
@@ -103,11 +103,12 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 		if (envelope.error) {
 			const detail = envelope.error;
 			const error = createError(typeof detail.name === "string" ? detail.name : "Error",
-				typeof detail === "string" ? detail : (detail.message || "Native device request failed."), detail.code);
+				typeof detail === "string" ? detail : (detail.message || "Native Apps request failed."), detail.code);
 			error.envelope = envelope;
 			settle(entry, error);
 		} else {
-			if (envelope.device === null || typeof envelope.device !== "object" || Array.isArray(envelope.device)) return false;
+			const platform = entry.envelope.execute.split(".")[1];
+			if (!Object.hasOwn(envelope, platform) || envelope[platform] === undefined) return false;
 			settle(entry, null, envelope);
 		}
 		return true;
@@ -115,7 +116,7 @@ function createBridgeClient({ globalObject = globalThis } = {}) {
 
 	function configure(options = {}) {
 		if (options.timeout !== undefined) {
-			if (!Number.isFinite(options.timeout) || options.timeout < 0) throw new TypeError("Invalid device timeout.");
+			if (!Number.isFinite(options.timeout) || options.timeout < 0) throw new TypeError("Invalid Apps timeout.");
 			defaultTimeout = options.timeout;
 		}
 	}
