@@ -5,7 +5,6 @@ import android.os.Bundle;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import java.io.IOException;
-import java.util.Collections;
 import org.json.JSONException;
 
 public final class MainActivity extends Activity {
@@ -31,10 +30,9 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         assetClient = new AssetClient(getAssets(), config);
-        NativeTransport transport = new NativeTransport(config, (message, reply) -> {
-            // No native operations are registered until the request dispatcher is installed.
-        });
-        assetClient.setTransport(transport, Collections.emptySet());
+        NativeDispatcher dispatcher = new NativeDispatcher(config);
+        NativeTransport transport = new NativeTransport(config, new NativeRequests(dispatcher));
+        assetClient.setTransport(transport, dispatcher.capabilities());
         webView.setWebViewClient(assetClient);
         setContentView(webView);
         webView.loadUrl(config.entryUrl());
