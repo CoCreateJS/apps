@@ -16,10 +16,7 @@ if (!actions.includes(action) || (target && !platforms.includes(target)) || extr
 let selected = [target];
 if (!target) {
 	const { apps } = await Config.prompt({
-		'apps.platforms': {
-			prompt: 'Native platforms (JSON object with enabled flags): ',
-			parse: value => typeof value === 'string' ? JSON.parse(value) : value
-		}
+		'apps.platforms': ''
 	}, true, true, path.join(root, 'CoCreate.config.js'));
 	const configured = apps?.platforms;
 	if (!configured || typeof configured !== 'object' || Array.isArray(configured)) {
