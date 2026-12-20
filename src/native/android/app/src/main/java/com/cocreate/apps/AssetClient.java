@@ -2,6 +2,10 @@ package com.cocreate.apps;
 
 import android.content.res.AssetManager;
 import android.net.Uri;
+import android.graphics.Bitmap;
+import android.util.Log;
+import org.json.JSONException;
+import java.util.Set;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -18,11 +22,48 @@ final class AssetClient extends WebViewClient {
     private final AssetManager assets;
     private final Map<String, String> mimeTypes;
     private final AppConfig config;
+    private NativeTransport transport;
+    private Set<String> capabilities = Collections.emptySet();
+    private String pendingUrl;
 
     AssetClient(AssetManager assets, AppConfig config) {
         this.assets = assets;
         this.config = config;
         this.mimeTypes = config.mimeTypes;
+    }
+
+    void setTransport(NativeTransport transport, Set<String> capabilities) {
+        closeTransport();
+        this.transport = transport;
+        this.capabilities = Collections.unmodifiableSet(new java.util.HashSet<>(capabilities));
+    }
+
+    void closeTransport() {
+        pendingUrl = null;
+        if (transport != null) transport.close();
+    }
+
+    @Override
+    public void onPageStarted(WebView view, String url, Bitmap favicon) {
+        closeTransport();
+        if (!isAllowedNavigation(Uri.parse(url))) {
+            view.stopLoading();
+            return;
+        }
+        pendingUrl = url;
+    }
+
+    @Override
+    public void onPageFinished(WebView view, String url) {
+        if (transport == null || !url.equals(pendingUrl) || !url.equals(view.getUrl())
+                || !isAllowedNavigation(Uri.parse(url))) return;
+        pendingUrl = null;
+        try {
+            transport.connect(view, url, capabilities);
+        } catch (JSONException | RuntimeException exception) {
+            closeTransport();
+            Log.e("CoCreateApps", "Native transport connection failed", exception);
+        }
     }
 
     static boolean isAppOrigin(Uri uri) {
