@@ -1,0 +1,41 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+def assetsPath = providers.gradleProperty('appsAssets').orNull
+if (!assetsPath) {
+    throw new GradleException('Provide the prepared web directory with -PappsAssets=<path>.')
+}
+def webAssets = rootProject.file(assetsPath)
+def manifestFile = new File(webAssets, 'app.json')
+if (!manifestFile.isFile()) {
+    throw new GradleException('Prepared app.json missing: ' + manifestFile)
+}
+def appConfig = new JsonSlurper().parse(manifestFile)
+
+android {
+    namespace 'com.cocreate.apps'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId appConfig.appId
+        minSdk 23
+        targetSdk 35
+        versionCode providers.gradleProperty('appsVersionCode').orElse('1').get().toInteger()
+        versionName appConfig.version
+        manifestPlaceholders = [appName: appConfig.name]
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs = [webAssets]
+        }
+    }
+}
