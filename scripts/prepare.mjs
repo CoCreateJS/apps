@@ -3,15 +3,20 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
-
-const require = createRequire(import.meta.url);
+import Config from '@cocreate/config';
 
 export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  repoRoot ??= path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
- configPath = path.resolve(configPath || process.env.COCREATE_APPS_CONFIG || path.join(repoRoot, 'CoCreate.config.js'));
- delete require.cache[require.resolve(configPath)];
- const config = require(configPath).apps;
+ configPath = path.resolve(configPath || path.join(repoRoot, 'CoCreate.config.js'));
+ const { apps: config } = await Config.prompt({
+  'apps.appId': { prompt: 'Application ID: ' },
+  'apps.name': { prompt: 'Application name: ' },
+  'apps.version': { prompt: 'Application version: ' },
+  'apps.webDir': { prompt: 'Web assets directory: ' },
+  'apps.entry': { prompt: 'Application entry file: ' },
+  'apps.capabilities': {},
+  'apps.allowedOrigins': {}
+ }, true, true, configPath);
  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('CoCreate configuration requires an apps object.');
  if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '') || typeof config.name !== 'string' || !config.name.trim() || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(config.version || '')) throw new Error('App configuration requires appId, name, and semantic version.');
  if (typeof config.webDir !== 'string' || typeof config.entry !== 'string') throw new Error('App configuration requires webDir and entry.');
