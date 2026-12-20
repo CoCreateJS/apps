@@ -90,9 +90,11 @@ npm run apps:prepare
 
 This builds the native JavaScript bundle, copies the app into `build/<appId>/web`, inserts the bootstrap before app scripts, and writes `app.json` with the app identity, source revision when available, and an asset digest. Shared host sources remain under `src/native/`. The future host projects must consume this prepared directory; that platform integration remains pending. The app's content security policy must permit its local bootstrap script.
 
-`COCREATE_APPS_CONFIG` selects a different CommonJS configuration file exporting an `apps` object. By default, preparation loads the repository's `CoCreate.config.js`. `apps:prepare:assets` stages assets using an existing native bundle.
+Preparation uses `@cocreate/config` to resolve application settings from the repository's `CoCreate.config.js`, global configuration and environment values. Required settings are requested through Config's prompting interface; supply them in advance for automated builds. `apps:prepare:assets` stages assets using an existing native bundle.
 
 ## Platform environment commands
+
+Use `npm run apps:setup`, `npm run apps:doctor` or `npm run apps:build` to execute the platforms enabled in `apps.platforms`. An explicit target, such as `npm run apps:setup -- android`, selects that platform regardless of its enabled flag.
 
 | Platform | Check environment | Setup | Build |
 | --- | --- | --- | --- |
