@@ -1,3 +1,4 @@
+import { validateExecute } from "../bridge/protocol.js";
 import Apps from "../index.js";
 
 function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
@@ -14,8 +15,10 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 		let handshake;
 		try { handshake = JSON.parse(event.data); } catch { return; }
 		if (handshake?.protocolVersion !== apps.protocolVersion ||
-			!Array.isArray(handshake.capabilities) ||
-			!handshake.capabilities.every(value => typeof value === "string" && /^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(value))) return;
+			!Array.isArray(handshake.capabilities)) return;
+		try {
+			for (const execute of handshake.capabilities) validateExecute(execute);
+		} catch { return; }
 		disconnect();
 		const channel = event.ports[0];
 		port = channel;
