@@ -23,14 +23,30 @@ final class AssetClient extends WebViewClient {
         this.mimeTypes = config.mimeTypes;
     }
 
+    static boolean isAppOrigin(Uri uri) {
+        return uri != null && "https".equalsIgnoreCase(uri.getScheme())
+                && HOST.equalsIgnoreCase(uri.getHost())
+                && uri.getUserInfo() == null
+                && (uri.getPort() == -1 || uri.getPort() == 443);
+    }
+
+    @Override
+    public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+        return !isAppOrigin(request.getUrl());
+    }
+
+    @Override
+    public boolean shouldOverrideUrlLoading(WebView view, String url) {
+        return !isAppOrigin(Uri.parse(url));
+    }
+
     @Override
     public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
         Uri uri = request.getUrl();
         if (!HOST.equalsIgnoreCase(uri.getHost())) {
             return null;
         }
-        if (!"https".equals(uri.getScheme()) || (uri.getPort() != -1 && uri.getPort() != 443)
-                || !"GET".equals(request.getMethod())) {
+        if (!isAppOrigin(uri) || !"GET".equals(request.getMethod())) {
             return error(403, "Forbidden");
         }
 
