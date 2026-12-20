@@ -16,9 +16,18 @@ if ! command -v apt-get >/dev/null 2>&1; then
 	exit 1
 fi
 
-echo "Installing JDK 17 and Android SDK download utilities (sudo may prompt for your password)."
-sudo apt-get update
-sudo apt-get install -y openjdk-17-jdk curl unzip zip
+PACKAGES=()
+for package in openjdk-17-jdk curl unzip zip; do
+	if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)" != "install ok installed" ]]; then
+		PACKAGES+=("$package")
+	fi
+done
+
+if (( ${#PACKAGES[@]} )); then
+	echo "Installing missing Android setup dependencies: ${PACKAGES[*]}"
+	sudo apt-get update
+	sudo apt-get install -y "${PACKAGES[@]}"
+fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
