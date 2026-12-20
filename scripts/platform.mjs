@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createRequire } from 'node:module';
+import Config from '@cocreate/config';
 import path from 'node:path';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -15,9 +15,13 @@ if (!actions.includes(action) || (target && !platforms.includes(target)) || extr
 
 let selected = [target];
 if (!target) {
-	const require = createRequire(import.meta.url);
-	const configPath = path.resolve(process.env.COCREATE_APPS_CONFIG || path.join(root, 'CoCreate.config.js'));
-	const configured = require(configPath).apps?.platforms;
+	const { apps } = await Config.prompt({
+		'apps.platforms': {
+			prompt: 'Native platforms (JSON object with enabled flags): ',
+			parse: value => typeof value === 'string' ? JSON.parse(value) : value
+		}
+	}, true, true, path.join(root, 'CoCreate.config.js'));
+	const configured = apps?.platforms;
 	if (!configured || typeof configured !== 'object' || Array.isArray(configured)) {
 		console.error('CoCreate configuration requires an apps.platforms object.');
 		process.exit(2);
