@@ -39,7 +39,7 @@ function createBrowserProvider(navigatorObject = globalThis.navigator) {
 
 	function isSupported(execute) { return handlers.has(execute); }
 
-	async function send(envelope) {
+	async function execute(envelope) {
 		const handler = handlers.get(envelope.execute);
 		if (!handler) throw createError("NotSupportedError", "Browser capability unavailable: " + envelope.execute, "UNSUPPORTED_CAPABILITY");
 		// Invoke before the first await so browser user activation is preserved.
@@ -47,7 +47,7 @@ function createBrowserProvider(navigatorObject = globalThis.navigator) {
 		return { ...envelope, response: true, device };
 	}
 
-	return { register, isSupported, send };
+	return { register, isSupported, execute };
 }
 
 export { createBrowserProvider };
