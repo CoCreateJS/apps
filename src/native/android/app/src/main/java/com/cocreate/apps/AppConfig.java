@@ -11,6 +11,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
 
 final class AppConfig {
@@ -20,6 +23,7 @@ final class AppConfig {
     final String entry;
     final Set<String> capabilities;
     final Set<String> allowedOrigins;
+    final Map<String, String> mimeTypes;
 
     private AppConfig(JSONObject config) throws JSONException {
         appId = config.getString("appId");
@@ -37,6 +41,7 @@ final class AppConfig {
         }
         capabilities = readSet(config.getJSONArray("capabilities"));
         allowedOrigins = readSet(config.getJSONArray("allowedOrigins"));
+        mimeTypes = readMimeTypes(config.getJSONObject("mimeTypes"));
     }
 
     static AppConfig load(AssetManager assets) throws IOException, JSONException {
@@ -53,6 +58,21 @@ final class AppConfig {
 
     String entryUrl() {
         return Uri.parse(AssetClient.ORIGIN).buildUpon().path("/" + entry).build().toString();
+    }
+
+    private static Map<String, String> readMimeTypes(JSONObject object) throws JSONException {
+        Map<String, String> values = new HashMap<>();
+        Iterator<String> keys = object.keys();
+        while (keys.hasNext()) {
+            String extension = keys.next();
+            Object value = object.get(extension);
+            if (!extension.startsWith(".") || extension.length() < 2
+                    || !(value instanceof String) || !((String) value).matches("[a-zA-Z0-9!#    private static Set<String> readSet^_.+-]+/[a-zA-Z0-9!#    private static Set<String> readSet^_.+-]+")) {
+                throw new JSONException("Invalid MIME mapping: " + extension);
+            }
+            values.put(extension, (String) value);
+        }
+        return Collections.unmodifiableMap(values);
     }
 
     private static Set<String> readSet(JSONArray array) throws JSONException {
