@@ -25,7 +25,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  const remoteUrl = remote ? new URL(config.entry) : null;
  if (remote && (remoteUrl.username || remoteUrl.password || !(config.allowedOrigins || []).includes(remoteUrl.origin))) throw new Error('Remote entry requires an explicitly allowed HTTPS origin without credentials.');
  if (!remote && typeof config.webDir !== 'string') throw new Error('Packaged entry requires webDir.');
- if (config.capabilities !== undefined && (!Array.isArray(config.capabilities) || config.capabilities.some(value => typeof value !== 'string' || !/^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(value)))) throw new Error('Capabilities must be device.* execute names.');
+ if (config.capabilities !== undefined && (!Array.isArray(config.capabilities) || config.capabilities.some(value => typeof value !== 'string' || !/^apps\.(android|windows|ios)$/.test(value)))) throw new Error('Capabilities must be platform execute names: apps.android, apps.windows or apps.ios.');
  if (config.allowedOrigins !== undefined && (!Array.isArray(config.allowedOrigins) || config.allowedOrigins.some(value => typeof value !== 'string' || !value || value === '*'))) throw new Error('Allowed origins must be explicit origin strings.');
  const source = !remote || config.webDir ? await fs.realpath(path.resolve(path.dirname(configPath), config.webDir)) : null;
  const entry = remote ? remoteUrl.href : path.normalize(config.entry);
