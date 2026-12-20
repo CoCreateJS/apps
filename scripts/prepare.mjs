@@ -20,17 +20,21 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  }, true, true, configPath);
  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('CoCreate configuration requires an apps object.');
  if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '') || typeof config.name !== 'string' || !config.name.trim() || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(config.version || '')) throw new Error('App configuration requires appId, name, and semantic version.');
- if (typeof config.webDir !== 'string' || typeof config.entry !== 'string') throw new Error('App configuration requires webDir and entry.');
+ if (typeof config.entry !== 'string' || !config.entry) throw new Error('App configuration requires entry.');
+ const remote = /^https:\/\//i.test(config.entry);
+ const remoteUrl = remote ? new URL(config.entry) : null;
+ if (remote && (remoteUrl.username || remoteUrl.password || !(config.allowedOrigins || []).includes(remoteUrl.origin))) throw new Error('Remote entry requires an explicitly allowed HTTPS origin without credentials.');
+ if (!remote && typeof config.webDir !== 'string') throw new Error('Packaged entry requires webDir.');
  if (config.capabilities !== undefined && (!Array.isArray(config.capabilities) || config.capabilities.some(value => typeof value !== 'string' || !/^device\.[A-Za-z]\w*(?:\.[A-Za-z]\w*)*$/.test(value)))) throw new Error('Capabilities must be device.* execute names.');
  if (config.allowedOrigins !== undefined && (!Array.isArray(config.allowedOrigins) || config.allowedOrigins.some(value => typeof value !== 'string' || !value || value === '*'))) throw new Error('Allowed origins must be explicit origin strings.');
- const source = await fs.realpath(path.resolve(path.dirname(configPath), config.webDir));
- const entry = path.normalize(config.entry);
- if (path.isAbsolute(entry) || entry === '..' || entry.startsWith('..' + path.sep)) throw new Error('App entry must stay within webDir.');
+ const source = !remote || config.webDir ? await fs.realpath(path.resolve(path.dirname(configPath), config.webDir)) : null;
+ const entry = remote ? remoteUrl.href : path.normalize(config.entry);
+ if (!remote && (path.isAbsolute(entry) || entry === '..' || entry.startsWith('..' + path.sep))) throw new Error('App entry must stay within webDir.');
  bundlePath ??= path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js');
  const bootstrap = await fs.readFile(bundlePath);
  const output = path.join(repoRoot, 'build', config.appId, 'web');
- const relativeOutput = path.relative(source, output);
- if (!relativeOutput.startsWith('..' + path.sep) && relativeOutput !== '..' && !path.isAbsolute(relativeOutput)) throw new Error('Generated output must be outside webDir.');
+ const relativeOutput = source ? path.relative(source, output) : null;
+ if (source && !relativeOutput.startsWith('..' + path.sep) && relativeOutput !== '..' && !path.isAbsolute(relativeOutput)) throw new Error('Generated output must be outside webDir.');
  const paths = [];
  async function walk(dir, prefix = '') {
   for (const item of await fs.readdir(dir, { withFileTypes: true })) {
@@ -41,23 +45,25 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
    else if (item.isFile()) paths.push(name);
   }
  }
- await walk(source);
- const html = await fs.readFile(path.join(source, entry), 'utf8');
- if (!/<head(?:\s[^>]*)?>/i.test(html)) throw new Error('App entry must contain a head element for the native bootstrap.');
+ if (source) await walk(source);
+ const html = remote ? null : await fs.readFile(path.join(source, entry), 'utf8');
+ if (!remote && !/<head(?:\s[^>]*)?>/i.test(html)) throw new Error('App entry must contain a head element for the native bootstrap.');
  const staging = path.join(repoRoot, 'build', config.appId, '.web-' + randomUUID());
  await fs.mkdir(staging, { recursive: true });
  try {
-  await fs.cp(source, staging, { recursive: true });
+  if (source) await fs.cp(source, staging, { recursive: true });
   await fs.mkdir(path.join(staging, '_cocreate'), { recursive: true });
   await fs.writeFile(path.join(staging, '_cocreate/apps.js'), bootstrap);
+  if (!remote) {
   const scriptPath = path.relative(path.dirname(entry), '_cocreate/apps.js').split(path.sep).join('/');
   const updated = html.replace(/<head(?:\s[^>]*)?>/i, tag => tag + '\n<script data-cocreate-apps src="' + scriptPath + '"></script>');
   await fs.writeFile(path.join(staging, entry), updated);
+  }
   const hash = createHash('sha256');
   for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-  const manifest = { appId: config.appId, name: config.name, version: config.version, entry: config.entry, protocolVersion: 1, capabilities: config.capabilities || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
+  const manifest = { appId: config.appId, name: config.name, version: config.version, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
   await fs.writeFile(path.join(staging, 'app.json'), JSON.stringify(manifest, null, 2) + '\n');
   await fs.rm(output, { recursive: true, force: true });
   await fs.rename(staging, output);
