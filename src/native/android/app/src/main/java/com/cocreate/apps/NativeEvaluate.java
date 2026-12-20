@@ -1,5 +1,6 @@
 package com.cocreate.apps;
 
+import java.lang.reflect.Method;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONException;
@@ -16,18 +17,22 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
     }
 
     @Override
-    public void execute(Object ast, NativeDispatcher.Completion completion) throws JSONException {
+    public void execute(Object ast, NativeDispatcher.Completion completion) throws ReflectiveOperationException, JSONException {
         completion.resolve(evaluate(ast));
     }
 
-    private Object evaluateOperator(String operator, Object argument) throws JSONException {
-        operators.resolve(operator);
+    private Object evaluateOperator(String operator, Object argument) throws ReflectiveOperationException, JSONException {
+        Method[] methods = operators.resolveStaticMethods(operator);
+        if (methods.length == 0) {
+            throw new IllegalArgumentException("No authorized native static method");
+        }
         Object[] arguments = evaluateArguments(argument);
-        // Invocation remains disabled until native type and overload resolution are available.
-        throw new UnsupportedOperationException("Native invocation is not enabled");
+        NativeOverloads.Match<Method> match = NativeOverloads.resolve(methods, arguments);
+        Object result = match.executable.invoke(null, match.arguments);
+        return result == null ? JSONObject.NULL : result;
     }
 
-    Object[] evaluateArguments(Object argument) throws JSONException {
+    Object[] evaluateArguments(Object argument) throws ReflectiveOperationException, JSONException {
         if (argument instanceof JSONArray) {
             JSONArray source = (JSONArray) argument;
             Object[] arguments = new Object[source.length()];
@@ -39,7 +44,7 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
         return new Object[] { evaluate(argument) };
     }
 
-    Object evaluate(Object ast) throws JSONException {
+    Object evaluate(Object ast) throws ReflectiveOperationException, JSONException {
         if (ast == null || ast == JSONObject.NULL) return JSONObject.NULL;
         if (ast instanceof JSONObject) {
             JSONObject source = (JSONObject) ast;
