@@ -8,16 +8,19 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.net.URLConnection;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Collections;
 
 final class AssetClient extends WebViewClient {
     static final String HOST = "appassets.androidplatform.net";
     static final String ORIGIN = "https://" + HOST;
     private final AssetManager assets;
+    private final Map<String, String> mimeTypes;
 
-    AssetClient(AssetManager assets) {
+    AssetClient(AssetManager assets, AppConfig config) {
         this.assets = assets;
+        this.mimeTypes = config.mimeTypes;
     }
 
     @Override
@@ -43,12 +46,9 @@ final class AssetClient extends WebViewClient {
             }
         }
 
-        String mime = URLConnection.guessContentTypeFromName(path);
-        if (path.endsWith(".js") || path.endsWith(".mjs")) mime = "text/javascript";
-        else if (path.endsWith(".css")) mime = "text/css";
-        else if (path.endsWith(".json")) mime = "application/json";
-        else if (path.endsWith(".wasm")) mime = "application/wasm";
-        else if (path.endsWith(".svg")) mime = "image/svg+xml";
+        int dot = path.lastIndexOf('.');
+        String extension = dot > path.lastIndexOf('/') ? path.substring(dot).toLowerCase(Locale.ROOT) : "";
+        String mime = mimeTypes.get(extension);
         if (mime == null) mime = "application/octet-stream";
 
         try {
