@@ -19,7 +19,7 @@ The normal entry captures the original browser implementations for Contacts and 
 ```js
 import Apps from "@cocreate/apps";
 
-const response = await Apps.send({
+const response = await Apps.execute({
   execute: "contacts.select",
   device: {
     properties: ["name", "email", "tel"],
@@ -64,7 +64,7 @@ Echo `clientId` and `frameId` when supplied. An injected `send` receives an obje
 
 ## Request lifecycle
 
-`send(envelope, { signal, timeout })` supports native cancellation and per-request timeouts. The host can implement `cancel(envelope)` to receive abort, timeout, and disconnect notifications. Otherwise cancellation only releases the local request. `disconnect()` rejects pending native calls; `dispose()` also prevents further native requests until a transport is explicitly attached again.
+`execute(envelope, { signal, timeout })` supports native cancellation and per-request timeouts. The host can implement `cancel(envelope)` to receive abort, timeout, and disconnect notifications. Otherwise cancellation only releases the local request. `disconnect()` rejects pending native calls; `dispose()` also prevents further native requests until a transport is explicitly attached again.
 
 The default timeout is 30 seconds; contact selection disables automatic timeout because a user may leave the picker open. Configure execute-specific timeouts with `configure({ timeouts: { "device.contacts.select": 120000 } })`.
 
