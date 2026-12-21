@@ -30,7 +30,7 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         assetClient = new AssetClient(getAssets(), config);
-        NativeDispatcher dispatcher = new NativeDispatcher(config);
+        NativeDispatcher dispatcher = new NativeDispatcher(config, this);
         dispatcher.register(new NativeEvaluate(config.nativeAuthorization));
         NativeTransport transport = new NativeTransport(config, new NativeRequests(dispatcher));
         assetClient.setTransport(transport, dispatcher.capabilities());

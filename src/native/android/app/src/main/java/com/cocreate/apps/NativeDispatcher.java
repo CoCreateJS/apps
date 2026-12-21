@@ -1,10 +1,13 @@
 package com.cocreate.apps;
 
+import android.app.Activity;
+import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,10 +23,14 @@ final class NativeDispatcher {
     }
 
     private final AppConfig config;
+    private final Activity activity;
+    private final Context context;
     private NativeEvaluate evaluator;
 
-    NativeDispatcher(AppConfig config) {
+    NativeDispatcher(AppConfig config, Activity activity) {
         this.config = config;
+        this.activity = activity;
+        this.context = activity.getApplicationContext();
     }
 
     void register(NativeEvaluate evaluator) {
@@ -57,7 +64,10 @@ final class NativeDispatcher {
         }
         try {
             Object decodedAst = decode(request.opt("android"));
-            completion.resolve(evaluator.evaluate(decodedAst));
+            Map<String, Object> bindings = new HashMap<>();
+            bindings.put("activity", activity);
+            bindings.put("context", context);
+            completion.resolve(evaluator.evaluate(decodedAst, bindings));
         } catch (Exception exception) {
             completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
         }

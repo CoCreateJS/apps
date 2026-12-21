@@ -14,7 +14,14 @@ public final class NativeEvaluate {
     }
 
     public Object evaluate(Object ast) throws ReflectiveOperationException {
-        return eval(ast, new Scope(null));
+        return evaluate(ast, Collections.emptyMap());
+    }
+
+    public Object evaluate(Object ast, Map<String, ?> initialBindings) throws ReflectiveOperationException {
+        Objects.requireNonNull(initialBindings, "initialBindings");
+        Scope root = new Scope(null);
+        root.values.putAll(initialBindings);
+        return eval(ast, root);
     }
 
     private static final class Scope {
