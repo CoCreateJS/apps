@@ -31,9 +31,9 @@ public final class NativeEvaluate {
     private static final class ReturnControl extends RuntimeException {
         final Object value;
         ReturnControl(Object value) {
-            super(null, null, false, false);
             this.value = value;
         }
+        @Override public Throwable fillInStackTrace() { return this; }
     }
 
     private static final class Scope {
