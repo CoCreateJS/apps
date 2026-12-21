@@ -21,7 +21,19 @@ public final class NativeEvaluate {
         Objects.requireNonNull(initialBindings, "initialBindings");
         Scope root = new Scope(null);
         root.values.putAll(initialBindings);
-        return eval(ast, root);
+        try {
+            return eval(ast, root);
+        } catch (ReturnControl control) {
+            return control.value;
+        }
+    }
+
+    private static final class ReturnControl extends RuntimeException {
+        final Object value;
+        ReturnControl(Object value) {
+            super(null, null, false, false);
+            this.value = value;
+        }
     }
 
     private static final class Scope {
@@ -113,6 +125,7 @@ public final class NativeEvaluate {
                 if (!(entry.getKey() instanceof String))
                     throw new IllegalArgumentException("AST map keys must be strings");
                 String key = (String) entry.getKey();
+                if ("$return".equals(key)) throw new ReturnControl(eval(entry.getValue(), local));
                 if (key.startsWith("$")) {
                     Object value = operation(key.substring(1), entry.getValue(), local);
                     if (map.size() == 1) return value;
