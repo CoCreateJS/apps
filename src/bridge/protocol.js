@@ -30,6 +30,10 @@ function createEnvelope(request = {}) {
 	if (request.response === true) throw new TypeError("Cannot send a response as an Apps request.");
 	if (request.uuid !== undefined && (typeof request.uuid !== "string" || !request.uuid.trim()))
 		throw new TypeError("Request uuid must be a nonempty string.");
+	for (const field of ["clientId", "frameId"]) {
+		if (request[field] !== undefined && typeof request[field] !== "string")
+			throw new TypeError(`Request ${field} must be a string.`);
+	}
 	if (!Object.hasOwn(request, platform) || request[platform] === undefined)
 		throw new TypeError("Apps request must include its platform AST payload.");
 	return {
