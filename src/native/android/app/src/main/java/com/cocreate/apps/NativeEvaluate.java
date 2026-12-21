@@ -167,7 +167,7 @@ public final class NativeEvaluate {
                 else unauthorizedMethod = true;
             }
         }
-        if (!methods.isEmpty()) return invoke(methods.toArray(Method[]::new),t.receiver,args(arg,scope));
+        if (!methods.isEmpty()) return invoke(methods.toArray(new Method[methods.size()]),t.receiver,args(arg,scope));
         Field f;
         try { f = field(t); }
         catch (NoSuchFieldException e) {
