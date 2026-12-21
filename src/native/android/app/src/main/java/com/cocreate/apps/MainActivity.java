@@ -31,7 +31,7 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         assetClient = new AssetClient(getAssets(), config);
         NativeDispatcher dispatcher = new NativeDispatcher(config);
-        dispatcher.register(new NativeEvaluate());
+        dispatcher.register(new NativeEvaluate(java.util.Collections.emptySet()));
         NativeTransport transport = new NativeTransport(config, new NativeRequests(dispatcher));
         assetClient.setTransport(transport, dispatcher.capabilities());
         webView.setWebViewClient(assetClient);

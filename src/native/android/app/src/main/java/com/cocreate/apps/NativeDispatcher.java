@@ -1,7 +1,14 @@
 package com.cocreate.apps;
 
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 final class NativeDispatcher {
@@ -12,18 +19,14 @@ final class NativeDispatcher {
         void reject(String name, String message, String code);
     }
 
-    interface Handler {
-        void execute(Object ast, Completion completion) throws Exception;
-    }
-
     private final AppConfig config;
-    private Handler evaluator;
+    private NativeEvaluate evaluator;
 
     NativeDispatcher(AppConfig config) {
         this.config = config;
     }
 
-    void register(Handler evaluator) {
+    void register(NativeEvaluate evaluator) {
         if (evaluator == null || this.evaluator != null) {
             throw new IllegalArgumentException("Invalid or duplicate Android evaluator");
         }
@@ -53,9 +56,35 @@ final class NativeDispatcher {
             return;
         }
         try {
-            evaluator.execute(request.opt("android"), completion);
+            Object decodedAst = decode(request.opt("android"));
+            completion.resolve(evaluator.evaluate(decodedAst));
         } catch (Exception exception) {
             completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
         }
+    }
+
+    private static Object decode(Object value) throws JSONException {
+        if (value == null || value == JSONObject.NULL) {
+            return null;
+        }
+        if (value instanceof JSONObject) {
+            JSONObject object = (JSONObject) value;
+            Map<String, Object> decoded = new LinkedHashMap<>();
+            Iterator<String> keys = object.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                decoded.put(key, decode(object.get(key)));
+            }
+            return decoded;
+        }
+        if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            List<Object> decoded = new ArrayList<>(array.length());
+            for (int i = 0; i < array.length(); i++) {
+                decoded.add(decode(array.get(i)));
+            }
+            return decoded;
+        }
+        return value;
     }
 }
