@@ -11,6 +11,7 @@ module.exports = {
         "capabilities": [
             "apps.android"
         ],
+        "nativeAuthorization": [],
         "allowedOrigins": [
             "https://appassets.androidplatform.net"
         ],

@@ -16,11 +16,13 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
   'apps.webDir': '',
   'apps.entry': '',
   'apps.capabilities': {},
+  'apps.nativeAuthorization': [],
   'apps.allowedOrigins': {}
  }, true, true, configPath);
  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('CoCreate configuration requires an apps object.');
  if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '') || typeof config.name !== 'string' || !config.name.trim() || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(config.version || '')) throw new Error('App configuration requires appId, name, and semantic version.');
  if (typeof config.entry !== 'string' || !config.entry) throw new Error('App configuration requires entry.');
+ if (config.nativeAuthorization !== undefined && (!Array.isArray(config.nativeAuthorization) || config.nativeAuthorization.some(value => typeof value !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/.test(value)))) throw new Error('Native authorization entries must be exact fully qualified Java class or member names.');
  const remote = /^https:\/\//i.test(config.entry);
  const remoteUrl = remote ? new URL(config.entry) : null;
  if (remote && (remoteUrl.username || remoteUrl.password || !(config.allowedOrigins || []).includes(remoteUrl.origin))) throw new Error('Remote entry requires an explicitly allowed HTTPS origin without credentials.');
@@ -63,7 +65,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
   for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-  const manifest = { appId: config.appId, name: config.name, version: config.version, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
+  const manifest = { appId: config.appId, name: config.name, version: config.version, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
   await fs.writeFile(path.join(staging, 'app.json'), JSON.stringify(manifest, null, 2) + '\n');
   await fs.rm(output, { recursive: true, force: true });
   await fs.rename(staging, output);

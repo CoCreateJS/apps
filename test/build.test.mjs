@@ -6,6 +6,7 @@ import os from 'node:os';
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -63,6 +64,29 @@ test('iOS remote runner rejects a mismatched source revision before invoking a b
  // Empty repository has no matching HEAD; no xcodebuild or remote connection is involved.
  const result = spawnSync('bash', ['scripts/ios/build-remote.sh', temp, 'archive', 'CoCreateApps', '', '', '', 'different-revision'], { cwd: root, encoding: 'utf8' });
  assert.notEqual(result.status, 0); assert.match(result.stderr, /must be clean and match revision/);
+});
+test('app preparation preserves exact native authorization entries and defaults to deny', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-auth-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ await fs.mkdir(path.join(temp, 'app')); await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head></head></html>');
+ await fs.writeFile(path.join(temp, 'native.js'), 'native bootstrap');
+ const config = { appId: 'app.cocreate.auth', name: 'Test', version: '1.0.0', webDir: './app', entry: 'index.html', nativeAuthorization: ['com.example.NativeFixture', 'com.example.NativeFixture.run'] };
+ const configPath = path.join(temp, 'CoCreate.config.js');
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+ Config.clear();
+ const prepared = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
+ const written = JSON.parse(await fs.readFile(path.join(prepared.output, 'app.json'), 'utf8'));
+ assert.deepEqual(written.nativeAuthorization, config.nativeAuthorization);
+ config.nativeAuthorization = ['com.example.NativeFixture.*'];
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+ Config.clear();
+ Config.delete('apps.nativeAuthorization');
+ await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /exact fully qualified Java class or member names/);
+ delete config.nativeAuthorization;
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+ Config.clear();
+ Config.delete('apps.nativeAuthorization');
+ const deniedByDefault = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
+ assert.deepEqual(deniedByDefault.manifest.nativeAuthorization, []);
 });
 test('a browser bootstrap that cannot replace navigator exposes its error and preserves the original', () => {
  const code = `

@@ -82,7 +82,7 @@ npm test                   # regression tests; no SDK installation
 
 Local bundles do not upload files. Upload integration requires explicit `--env upload=true`.
 
-Configure the `apps` property in `CoCreate.config.js` with your application identity, version, entry, capabilities, and allowed origins. Point `apps.webDir` at your app's built HTML/CSS/JS (relative to the configuration file), then run:
+Configure the `apps` property in `CoCreate.config.js` with your application identity, version, entry, capabilities, allowed origins, and optional `nativeAuthorization` entries. Native authorization entries are exact fully qualified Java class or member names, for example `com.cocreate.apps.NativeExample` and `com.cocreate.apps.NativeExample.run`. Wildcards are not accepted. The set defaults to empty, so native evaluator operations remain denied until explicitly listed. Point `apps.webDir` at your app's built HTML/CSS/JS (relative to the configuration file), then run:
 
 ```sh
 npm run apps:prepare

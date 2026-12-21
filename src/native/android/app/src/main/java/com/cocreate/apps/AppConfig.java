@@ -18,6 +18,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 final class AppConfig {
     final String appId;
@@ -26,8 +27,11 @@ final class AppConfig {
     final String entry;
     final boolean remote;
     final Set<String> capabilities;
+    final Set<String> nativeAuthorization;
     final Set<String> allowedOrigins;
     final Map<String, String> mimeTypes;
+    private static final Pattern NATIVE_AUTHORIZATION_NAME = Pattern.compile(
+            "[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)+");
 
     private AppConfig(JSONObject config) throws JSONException {
         appId = config.getString("appId");
@@ -44,6 +48,7 @@ final class AppConfig {
                 throw new JSONException("Invalid platform execution destination: " + execute);
             }
         }
+        nativeAuthorization = readNativeAuthorization(config);
         allowedOrigins = readSet(config.getJSONArray("allowedOrigins"));
         remote = entry.regionMatches(true, 0, "https://", 0, 8);
         if (remote) {
@@ -118,5 +123,20 @@ final class AppConfig {
             values.add((String) value);
         }
         return Collections.unmodifiableSet(values);
+    }
+
+    private static Set<String> readNativeAuthorization(JSONObject config) throws JSONException {
+        if (!config.has("nativeAuthorization")) return Collections.emptySet();
+        Object value = config.get("nativeAuthorization");
+        if (!(value instanceof JSONArray)) {
+            throw new JSONException("Native authorization must be an array");
+        }
+        Set<String> values = readSet((JSONArray) value);
+        for (String entry : values) {
+            if (!NATIVE_AUTHORIZATION_NAME.matcher(entry).matches()) {
+                throw new JSONException("Invalid native authorization entry: " + entry);
+            }
+        }
+        return values;
     }
 }
