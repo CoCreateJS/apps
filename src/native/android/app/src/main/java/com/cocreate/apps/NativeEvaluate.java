@@ -1,6 +1,8 @@
 package com.cocreate.apps;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Executable;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONException;
@@ -22,13 +24,20 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
     }
 
     private Object evaluateOperator(String operator, Object argument) throws ReflectiveOperationException, JSONException {
-        Method[] methods = operators.resolveStaticMethods(operator);
-        if (methods.length == 0) {
-            throw new IllegalArgumentException("No authorized native static method");
+        Executable[] candidates;
+        try {
+            candidates = operators.resolveConstructors(operator);
+        } catch (ClassNotFoundException exception) {
+            candidates = operators.resolveStaticMethods(operator);
+        }
+        if (candidates.length == 0) {
+            throw new IllegalArgumentException("No authorized native executable");
         }
         Object[] arguments = evaluateArguments(argument);
-        NativeOverloads.Match<Method> match = NativeOverloads.resolve(methods, arguments);
-        Object result = match.executable.invoke(null, match.arguments);
+        NativeOverloads.Match<Executable> match = NativeOverloads.resolve(candidates, arguments);
+        Object result = match.executable instanceof Constructor
+                ? ((Constructor<?>) match.executable).newInstance(match.arguments)
+                : ((Method) match.executable).invoke(null, match.arguments);
         return result == null ? JSONObject.NULL : result;
     }
 
