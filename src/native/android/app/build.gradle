@@ -16,6 +16,10 @@ if (!manifestFile.isFile()) {
 def appConfig = new JsonSlurper().parse(manifestFile)
 
 android {
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
+
     namespace 'com.cocreate.apps'
     compileSdk 35
 
