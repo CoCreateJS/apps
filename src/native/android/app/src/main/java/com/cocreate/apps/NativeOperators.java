@@ -60,4 +60,27 @@ final class NativeOperators {
         }
         return methods.toArray(new java.lang.reflect.Method[0]);
     }
+    java.lang.reflect.Method[] resolveInstanceMethods(Object receiver, String name) {
+        if (receiver == null || receiver == org.json.JSONObject.NULL
+                || name == null || !name.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+            throw new IllegalArgumentException("Invalid native instance method");
+        }
+        Class<?> type = receiver.getClass();
+        authorization.require(type.getName());
+        authorization.require(type.getName() + "." + name);
+        java.util.List<java.lang.reflect.Method> methods = new java.util.ArrayList<>();
+        for (java.lang.reflect.Method method : type.getMethods()) {
+            int modifiers = method.getModifiers();
+            if (method.getName().equals(name)
+                    && java.lang.reflect.Modifier.isPublic(modifiers)
+                    && !java.lang.reflect.Modifier.isStatic(modifiers)
+                    && java.lang.reflect.Modifier.isPublic(method.getDeclaringClass().getModifiers())
+                    && !method.isBridge() && !method.isSynthetic()) {
+                authorization.require(method.getDeclaringClass().getName());
+                authorization.require(method.getDeclaringClass().getName() + "." + name);
+                methods.add(method);
+            }
+        }
+        return methods.toArray(new java.lang.reflect.Method[0]);
+    }
 }
