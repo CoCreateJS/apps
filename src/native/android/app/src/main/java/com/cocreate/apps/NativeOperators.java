@@ -83,4 +83,44 @@ final class NativeOperators {
         }
         return methods.toArray(new java.lang.reflect.Method[0]);
     }
+    java.lang.reflect.Field resolveStaticField(String operator)
+            throws ReflectiveOperationException {
+        String path = resolve(operator);
+        int separator = path.lastIndexOf('.');
+        Class<?> type = resolveClass(path.substring(0, separator));
+        return resolveField(type, path.substring(separator + 1), true);
+    }
+
+    java.lang.reflect.Field resolveInstanceField(Object receiver, String name)
+            throws NoSuchFieldException {
+        if (receiver == null || receiver == org.json.JSONObject.NULL) {
+            throw new IllegalArgumentException("Invalid native field receiver");
+        }
+        return resolveField(receiver.getClass(), name, false);
+    }
+
+    private java.lang.reflect.Field resolveField(Class<?> type, String name, boolean isStatic)
+            throws NoSuchFieldException {
+        if (name == null || !name.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+            throw new IllegalArgumentException("Invalid native field name");
+        }
+        authorization.require(type.getName());
+        authorization.require(type.getName() + "." + name);
+        java.lang.reflect.Field field = type.getField(name);
+        int modifiers = field.getModifiers();
+        Class<?> declaring = field.getDeclaringClass();
+        if (java.lang.reflect.Modifier.isStatic(modifiers) != isStatic
+                || !java.lang.reflect.Modifier.isPublic(modifiers)
+                || !java.lang.reflect.Modifier.isPublic(declaring.getModifiers())
+                || field.isSynthetic()) {
+            throw new NoSuchFieldException(name);
+        }
+        authorization.require(declaring.getName());
+        authorization.require(declaring.getName() + "." + name);
+        return field;
+    }
+
+    static boolean isWritable(java.lang.reflect.Field field) {
+        return !java.lang.reflect.Modifier.isFinal(field.getModifiers());
+    }
 }
