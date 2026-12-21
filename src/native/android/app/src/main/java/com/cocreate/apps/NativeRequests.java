@@ -79,12 +79,20 @@ final class NativeRequests implements NativeTransport.Receiver {
         active.remove(uuid);
         if (active.isEmpty()) pending.remove(reply);
         try {
-            JSONObject response = name == null
-                    ? NativeResponse.resolve(request, result)
-                    : NativeResponse.reject(request, name, message, code);
+            JSONObject response;
+            if (name == null) {
+                try {
+                    response = NativeResponse.resolve(request, result);
+                } catch (JSONException | RuntimeException exception) {
+                    response = NativeResponse.reject(request, "TypeError",
+                            "Native result is not JSON serializable", "INVALID_NATIVE_RESULT");
+                }
+            } else {
+                response = NativeResponse.reject(request, name, message, code);
+            }
             reply.postMessage(new WebMessage(response.toString()));
         } catch (JSONException | RuntimeException exception) {
-            Log.w("CoCreateApps", "Native response delivery failed", exception);
+            Log.w("CoCreateApps", "Native response delivery failed");
         }
     }
 }
