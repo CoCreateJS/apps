@@ -23,7 +23,7 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
         completion.resolve(evaluate(ast));
     }
 
-    private Object evaluateOperator(String operator, Object argument) throws ReflectiveOperationException, JSONException {
+    private Object evaluateOperator(String operator, Object argument, NativeScope scope) throws ReflectiveOperationException, JSONException {
         Executable[] candidates;
         try {
             candidates = operators.resolveConstructors(operator);
@@ -33,7 +33,7 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
         if (candidates.length == 0) {
             throw new IllegalArgumentException("No authorized native executable");
         }
-        Object[] arguments = evaluateArguments(argument);
+        Object[] arguments = evaluateArguments(argument, scope.child());
         NativeOverloads.Match<Executable> match = NativeOverloads.resolve(candidates, arguments);
         Object result = match.executable instanceof Constructor
                 ? ((Constructor<?>) match.executable).newInstance(match.arguments)
@@ -41,19 +41,23 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
         return result == null ? JSONObject.NULL : result;
     }
 
-    Object[] evaluateArguments(Object argument) throws ReflectiveOperationException, JSONException {
+    Object[] evaluateArguments(Object argument, NativeScope scope) throws ReflectiveOperationException, JSONException {
         if (argument instanceof JSONArray) {
             JSONArray source = (JSONArray) argument;
             Object[] arguments = new Object[source.length()];
             for (int i = 0; i < source.length(); i++) {
-                arguments[i] = evaluate(source.get(i));
+                arguments[i] = evaluate(source.get(i), scope);
             }
             return arguments;
         }
-        return new Object[] { evaluate(argument) };
+        return new Object[] { evaluate(argument, scope) };
     }
 
     Object evaluate(Object ast) throws ReflectiveOperationException, JSONException {
+        return evaluate(ast, new NativeScope());
+    }
+
+    private Object evaluate(Object ast, NativeScope scope) throws ReflectiveOperationException, JSONException {
         if (ast == null || ast == JSONObject.NULL) return JSONObject.NULL;
         if (ast instanceof JSONObject) {
             JSONObject source = (JSONObject) ast;
@@ -65,9 +69,11 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
                     if (source.length() != 1) {
                         throw new IllegalArgumentException("Native operator must be a single-entry expression");
                     }
-                    return evaluateOperator(key, source.get(key));
+                    return evaluateOperator(key, source.get(key), scope);
                 }
-                result.put(key, evaluate(source.get(key)));
+                Object value = evaluate(source.get(key), scope.child());
+                scope.set(key, value);
+                result.put(key, value);
             }
             return result;
         }
@@ -75,7 +81,7 @@ final class NativeEvaluate implements NativeDispatcher.Handler {
             JSONArray source = (JSONArray) ast;
             JSONArray result = new JSONArray();
             for (int i = 0; i < source.length(); i++) {
-                result.put(evaluate(source.get(i)));
+                result.put(evaluate(source.get(i), scope.child()));
             }
             return result;
         }
