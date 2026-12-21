@@ -26,6 +26,22 @@ final class NativeOperators {
         }
         return type;
     }
+    java.lang.reflect.Constructor<?>[] resolveConstructors(String operator)
+            throws ClassNotFoundException {
+        String path = resolve(operator);
+        Class<?> type = resolveClass(path);
+        int modifiers = type.getModifiers();
+        if (type.isInterface() || type.isEnum()
+                || java.lang.reflect.Modifier.isAbstract(modifiers)) {
+            throw new IllegalArgumentException("Native class cannot be constructed");
+        }
+        java.util.List<java.lang.reflect.Constructor<?>> constructors = new java.util.ArrayList<>();
+        for (java.lang.reflect.Constructor<?> constructor : type.getConstructors()) {
+            if (!constructor.isSynthetic()) constructors.add(constructor);
+        }
+        return constructors.toArray(new java.lang.reflect.Constructor<?>[0]);
+    }
+
     java.lang.reflect.Method[] resolveStaticMethods(String operator)
             throws ClassNotFoundException {
         String path = resolve(operator);
