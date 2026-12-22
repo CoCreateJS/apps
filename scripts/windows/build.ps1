@@ -36,6 +36,7 @@ try {
     $prepared = & node scripts/prepare.mjs
     if ($LASTEXITCODE -ne 0) { throw "App preparation failed." }
     $env:CoCreateWebDir = (Resolve-Path -LiteralPath ($prepared | Select-Object -Last 1)).Path
+    & "$PSScriptRoot/prepare-package.ps1" -WebDir $env:CoCreateWebDir -ProjectDir $project.DirectoryName
 } finally {
     Pop-Location
 }
