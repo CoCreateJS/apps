@@ -60,7 +60,7 @@ public final class NativeEvaluate {
     }
 
     static final class Tasks {
-        private final Set<FutureTask<?>> pending = new HashSet<>();
+        private final Set<Future<?>> pending = new HashSet<>();
         private boolean cancelled;
 
         synchronized void check() {
@@ -93,8 +93,21 @@ public final class NativeEvaluate {
             return task;
         }
 
+        <T> CompletableFuture<T> own(CompletableFuture<T> future) {
+            boolean reject;
+            synchronized (this) {
+                reject = cancelled;
+                if (!reject) pending.add(future);
+            }
+            if (reject) future.cancel(false);
+            else future.whenComplete((value, error) -> {
+                synchronized (Tasks.this) { pending.remove(future); }
+            });
+            return future;
+        }
+
         void cancel() {
-            List<FutureTask<?>> snapshot;
+            List<Future<?>> snapshot;
             synchronized (this) {
                 cancelled = true;
                 snapshot = new ArrayList<>(pending);
