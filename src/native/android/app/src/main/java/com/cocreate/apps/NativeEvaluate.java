@@ -262,10 +262,11 @@ public final class NativeEvaluate {
                 Method callback = null;
                 for (Method method : t.getMethods()) {
                     if (!Modifier.isAbstract(method.getModifiers())) continue;
-                    try {
-                        Object.class.getMethod(method.getName(), method.getParameterTypes());
-                        continue;
-                    } catch (NoSuchMethodException ignored) {}
+                    String name = method.getName();
+                    Class<?>[] parameters = method.getParameterTypes();
+                    if ((parameters.length == 0 && ("toString".equals(name) || "hashCode".equals(name)))
+                            || (parameters.length == 1 && "equals".equals(name)
+                                    && parameters[0] == Object.class)) continue;
                     if (callback != null && (!callback.getName().equals(method.getName())
                             || !Arrays.equals(callback.getParameterTypes(), method.getParameterTypes())))
                         throw new IllegalArgumentException("Expected a functional interface");
