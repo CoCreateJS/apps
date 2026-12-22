@@ -20,7 +20,14 @@ public sealed class MainWindow : Window
         webView.Loaded -= InitializeWebView;
         try
         {
+            var directory = Path.Combine(AppContext.BaseDirectory, "web");
+            var config = NativeConfig.Load(directory);
+            Title = config.Name;
             await webView.EnsureCoreWebView2Async();
+            webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                new Uri(NativeConfig.LocalOrigin).Host, directory,
+                Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.DenyCors);
+            webView.Source = config.EntryUri();
         }
         catch (Exception error)
         {
