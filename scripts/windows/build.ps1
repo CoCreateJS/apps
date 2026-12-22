@@ -36,7 +36,15 @@ try {
     $prepared = & node scripts/prepare.mjs
     if ($LASTEXITCODE -ne 0) { throw "App preparation failed." }
     $env:CoCreateWebDir = (Resolve-Path -LiteralPath ($prepared | Select-Object -Last 1)).Path
-    & "$PSScriptRoot/prepare-package.ps1" -WebDir $env:CoCreateWebDir -ProjectDir $project.DirectoryName
+    $packageDir = Join-Path (Split-Path -Parent $env:CoCreateWebDir) "windows/$Architecture/$Configuration"
+    $sourceDir = $project.DirectoryName
+    if (Test-Path -LiteralPath $packageDir) { Remove-Item -LiteralPath $packageDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $packageDir | Out-Null
+    Get-ChildItem -LiteralPath $sourceDir -Force | Where-Object { $_.Name -notin @("bin", "obj", ".vs") } | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $packageDir -Recurse -Force
+    }
+    $project = Get-Item -LiteralPath (Join-Path $packageDir $project.Name)
+    & "$PSScriptRoot/prepare-package.ps1" -WebDir $env:CoCreateWebDir -ProjectDir $packageDir
 } finally {
     Pop-Location
 }
