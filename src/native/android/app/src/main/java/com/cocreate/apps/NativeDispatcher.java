@@ -69,22 +69,13 @@ final class NativeDispatcher {
         NativeEvaluate.Tasks tasks = new NativeEvaluate.Tasks();
         try {
             Future<?> task = executor.submit(() -> {
-                Future<?> pending = null;
                 try {
                     Object decodedAst = decode(request.opt("android"));
                     Map<String, Object> bindings = new HashMap<>();
                     bindings.put("activity", activity);
                     bindings.put("context", context);
                     Object result = evaluator.evaluate(decodedAst, bindings, tasks);
-                    if (result instanceof Future<?> future) {
-                        pending = future;
-                        result = future.get();
-                    }
                     completion.resolve(result);
-                } catch (InterruptedException exception) {
-                    if (pending != null) pending.cancel(true);
-                    Thread.currentThread().interrupt();
-                    completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
                 } catch (Exception exception) {
                     completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
                 }

@@ -45,9 +45,9 @@ public final class NativeEvaluate {
         Scope root = new Scope(null, tasks);
         root.values.putAll(initialBindings);
         try {
-            return eval(ast, root);
+            return await(eval(ast, root), root);
         } catch (ReturnControl control) {
-            return control.value;
+            return await(control.value, root);
         }
     }
 
@@ -178,33 +178,30 @@ public final class NativeEvaluate {
         }
     }
 
-    private Object resolve(Object value, Scope scope) throws ReflectiveOperationException {
-        while (value instanceof Future<?>) value = await(value, scope);
-        return value;
-    }
-
     private Object await(Object value, Scope scope) throws ReflectiveOperationException {
-        if (!(value instanceof Future<?> future)) return value;
-        if (!future.isDone() && Thread.currentThread() == nonBlockingThread)
-            throw new IllegalStateException("Cannot await an incomplete Future on the nonblocking thread");
-        if (!scope.tasks.beginWait(future)) {
-            future.cancel(true);
-            throw new CancellationException();
+        while (value instanceof Future<?> future) {
+            if (!future.isDone() && Thread.currentThread() == nonBlockingThread)
+                throw new IllegalStateException("Cannot await an incomplete Future on the nonblocking thread");
+            if (!scope.tasks.beginWait(future)) {
+                future.cancel(true);
+                throw new CancellationException();
+            }
+            try {
+                value = future.get();
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new ReflectiveOperationException("Await interrupted", error);
+            } catch (ExecutionException error) {
+                Throwable cause = error.getCause();
+                if (cause instanceof ReflectiveOperationException reflection) throw reflection;
+                if (cause instanceof RuntimeException runtime) throw runtime;
+                if (cause instanceof Error fatal) throw fatal;
+                throw new ReflectiveOperationException("Async execution failed", cause);
+            } finally {
+                scope.tasks.endWait(future);
+            }
         }
-        try {
-            return future.get();
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
-            throw new ReflectiveOperationException("Await interrupted", error);
-        } catch (ExecutionException error) {
-            Throwable cause = error.getCause();
-            if (cause instanceof ReflectiveOperationException reflection) throw reflection;
-            if (cause instanceof RuntimeException runtime) throw runtime;
-            if (cause instanceof Error fatal) throw fatal;
-            throw new ReflectiveOperationException("Async execution failed", cause);
-        } finally {
-            scope.tasks.endWait(future);
-        }
+        return value;
     }
 
     private void require(String path) {
@@ -248,7 +245,7 @@ public final class NativeEvaluate {
         }
         for (; i < parts.length; i++) {
             if (owner == null) {
-                receiver = resolve(receiver, scope);
+                receiver = await(receiver, scope);
                 if (receiver == null) throw new IllegalArgumentException("Null receiver");
                 owner = receiver.getClass();
             }
@@ -298,9 +295,9 @@ public final class NativeEvaluate {
                 if (key.startsWith("$")) {
                     Object value = operation(key.substring(1), entry.getValue(), local);
                     if (map.size() == 1) return value;
-                    result.put(key,resolve(value, local));
+                    result.put(key,await(value, local));
                 } else {
-                    Object value = resolve(eval(entry.getValue(),local), local);
+                    Object value = await(eval(entry.getValue(),local), local);
                     local.values.put(key,value); result.put(key,value);
                 }
             }
@@ -309,7 +306,7 @@ public final class NativeEvaluate {
         if (ast instanceof List<?> list) {
             List<Object> result = new ArrayList<>();
             for (Object item : list) result.add(eval(item,scope));
-            for (int i = 0; i < result.size(); i++) result.set(i, resolve(result.get(i), scope));
+            for (int i = 0; i < result.size(); i++) result.set(i, await(result.get(i), scope));
             return result;
         }
         if (ast == null || ast instanceof String || ast instanceof Number || ast instanceof Boolean) return ast;
