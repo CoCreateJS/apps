@@ -37,7 +37,7 @@ public final class MainActivity extends Activity {
         executor = Executors.newCachedThreadPool();
         NativeDispatcher dispatcher = new NativeDispatcher(config, this, executor);
         dispatcher.register(new NativeEvaluate(config.nativeAuthorization, executor,
-                Looper.getMainLooper().getThread()));
+                Looper.getMainLooper().getThread(), this::runOnUiThread));
         NativeTransport transport = new NativeTransport(config, new NativeRequests(dispatcher));
         assetClient.setTransport(transport, dispatcher.capabilities());
         webView.setWebViewClient(assetClient);

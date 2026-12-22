@@ -10,6 +10,7 @@ public final class NativeEvaluate {
     private final Set<String> allowed;
     private final Executor executor;
     private final Thread nonBlockingThread;
+    private final Executor mainExecutor;
     public NativeEvaluate(Set<String> allowed) {
         this(allowed, null);
     }
@@ -19,8 +20,13 @@ public final class NativeEvaluate {
     }
 
     public NativeEvaluate(Set<String> allowed, Executor executor, Thread nonBlockingThread) {
+        this(allowed, executor, nonBlockingThread, null);
+    }
+
+    public NativeEvaluate(Set<String> allowed, Executor executor, Thread nonBlockingThread, Executor mainExecutor) {
         this.executor = executor;
         this.nonBlockingThread = nonBlockingThread;
+        this.mainExecutor = mainExecutor;
         Set<String> copy = new HashSet<>(allowed);
         if (copy.contains(null)) throw new NullPointerException("allowed contains null");
         this.allowed = Collections.unmodifiableSet(copy);
@@ -196,6 +202,13 @@ public final class NativeEvaluate {
             return path.contains(".") ? read(target(path,scope)) : scope.get(path);
         }
         if (ast instanceof Map<?,?> map) {
+            if (map.size() == 1 && map.containsKey("$main")) {
+                if (mainExecutor == null) throw new IllegalStateException("Main executor not configured");
+                FutureTask<Object> task = new FutureTask<>(() -> eval(map.get("$main"), scope));
+                if (Thread.currentThread() == nonBlockingThread) task.run();
+                else mainExecutor.execute(task);
+                return task;
+            }
             if (map.size() == 1 && map.containsKey("$await")) return await(eval(map.get("$await"), scope));
             if (map.size() == 1 && map.containsKey("$function")) return function(map.get("$function"), scope, false);
             if (map.size() == 1 && map.containsKey("$async")) {
