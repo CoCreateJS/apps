@@ -37,8 +37,12 @@ public final class NativeEvaluate {
     }
 
     public Object evaluate(Object ast, Map<String, ?> initialBindings) throws ReflectiveOperationException {
+        return evaluate(ast, initialBindings, new Tasks());
+    }
+
+    Object evaluate(Object ast, Map<String, ?> initialBindings, Tasks tasks) throws ReflectiveOperationException {
         Objects.requireNonNull(initialBindings, "initialBindings");
-        Scope root = new Scope(null);
+        Scope root = new Scope(null, tasks);
         root.values.putAll(initialBindings);
         try {
             return eval(ast, root);
@@ -55,10 +59,49 @@ public final class NativeEvaluate {
         @Override public Throwable fillInStackTrace() { return this; }
     }
 
+    static final class Tasks {
+        private final Set<FutureTask<?>> pending = new HashSet<>();
+        private boolean cancelled;
+
+        synchronized void check() {
+            if (cancelled) throw new CancellationException();
+        }
+
+        FutureTask<Object> submit(Callable<Object> action, Executor executor) {
+            FutureTask<Object> task = new FutureTask<>(action) {
+                @Override protected void done() {
+                    synchronized (Tasks.this) { pending.remove(this); }
+                }
+            };
+            synchronized (this) {
+                check();
+                pending.add(task);
+            }
+            try {
+                executor.execute(task);
+            } catch (RuntimeException | Error error) {
+                task.cancel(false);
+                throw error;
+            }
+            return task;
+        }
+
+        void cancel() {
+            List<FutureTask<?>> snapshot;
+            synchronized (this) {
+                cancelled = true;
+                snapshot = new ArrayList<>(pending);
+            }
+            for (FutureTask<?> task : snapshot) task.cancel(true);
+        }
+    }
+
     private static final class Scope {
         final Scope parent;
         final Map<String,Object> values = Collections.synchronizedMap(new HashMap<>());
-        Scope(Scope parent) { this.parent = parent; }
+        final Tasks tasks;
+        Scope(Scope parent) { this(parent, parent.tasks); }
+        Scope(Scope parent, Tasks tasks) { this.parent = parent; this.tasks = tasks; }
         Scope find(String key) {
             for (Scope scope = this; scope != null; scope = scope.parent)
                 if (scope.values.containsKey(key)) return scope;
@@ -94,9 +137,7 @@ public final class NativeEvaluate {
     private Object call(ASTFunction function, Object[] args) throws ReflectiveOperationException {
         if (!function.async) return execute(function, args);
         if (executor == null) throw new IllegalStateException("Async executor not configured");
-        FutureTask<Object> task = new FutureTask<>(() -> execute(function, args));
-        executor.execute(task);
-        return task;
+        return function.scope.tasks.submit(() -> execute(function, args), executor);
     }
 
     private Object execute(ASTFunction function, Object[] args) throws ReflectiveOperationException {
@@ -197,6 +238,7 @@ public final class NativeEvaluate {
     }
     private Object read(Target t) throws ReflectiveOperationException { return field(t).get(t.receiver); }
     private Object eval(Object ast, Scope scope) throws ReflectiveOperationException {
+        scope.tasks.check();
         if (ast instanceof String s && s.startsWith("$")) {
             String path = s.substring(1);
             return path.contains(".") ? read(target(path,scope)) : scope.get(path);
@@ -204,10 +246,8 @@ public final class NativeEvaluate {
         if (ast instanceof Map<?,?> map) {
             if (map.size() == 1 && map.containsKey("$main")) {
                 if (mainExecutor == null) throw new IllegalStateException("Main executor not configured");
-                FutureTask<Object> task = new FutureTask<>(() -> eval(map.get("$main"), scope));
-                if (Thread.currentThread() == nonBlockingThread) task.run();
-                else mainExecutor.execute(task);
-                return task;
+                return scope.tasks.submit(() -> eval(map.get("$main"), scope),
+                        Thread.currentThread() == nonBlockingThread ? Runnable::run : mainExecutor);
             }
             if (map.size() == 1 && map.containsKey("$await")) return await(eval(map.get("$await"), scope));
             if (map.size() == 1 && map.containsKey("$function")) return function(map.get("$function"), scope, false);

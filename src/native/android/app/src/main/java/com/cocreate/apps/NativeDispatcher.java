@@ -66,6 +66,7 @@ final class NativeDispatcher {
             completion.reject("NotSupportedError", "Android evaluator is unavailable", "UNSUPPORTED_PLATFORM");
             return () -> {};
         }
+        NativeEvaluate.Tasks tasks = new NativeEvaluate.Tasks();
         try {
             Future<?> task = executor.submit(() -> {
                 Future<?> pending = null;
@@ -74,7 +75,7 @@ final class NativeDispatcher {
                     Map<String, Object> bindings = new HashMap<>();
                     bindings.put("activity", activity);
                     bindings.put("context", context);
-                    Object result = evaluator.evaluate(decodedAst, bindings);
+                    Object result = evaluator.evaluate(decodedAst, bindings, tasks);
                     if (result instanceof Future<?> future) {
                         pending = future;
                         result = future.get();
@@ -88,7 +89,10 @@ final class NativeDispatcher {
                     completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
                 }
             });
-            return () -> task.cancel(true);
+            return () -> {
+                tasks.cancel();
+                task.cancel(true);
+            };
         } catch (RuntimeException exception) {
             completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
             return () -> {};
