@@ -19,12 +19,10 @@ public final class MainActivity extends Activity {
     private AppConfig config;
     private AssetClient assetClient;
     private ExecutorService executor;
-    private final Map<Integer, ActivityResult> activityResults = new HashMap<>();
+    private final Map<Integer, CompletableFuture<Result>> activityResults = new HashMap<>();
     private int nextRequestCode = 1;
 
-    interface ActivityResult {
-        void complete(int resultCode, Intent data);
-    }
+    private boolean destroying;
 
     public record Result(int resultCode, Intent data) {}
 
@@ -33,8 +31,15 @@ public final class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (future.isDone()) return;
             try {
-                launchForResult(intent, (resultCode, data) ->
-                        future.complete(new Result(resultCode, data)));
+                if (destroying || isFinishing() || isDestroyed())
+                    throw new IllegalStateException("Activity is unavailable");
+                if (nextRequestCode > 0xffff)
+                    throw new IllegalStateException("Activity request codes exhausted");
+                int requestCode = nextRequestCode++;
+                activityResults.put(requestCode, future);
+                future.whenComplete((result, error) ->
+                        runOnUiThread(() -> activityResults.remove(requestCode, future)));
+                if (!future.isDone()) startActivityForResult(intent, requestCode);
             } catch (RuntimeException exception) {
                 future.completeExceptionally(exception);
             }
@@ -42,28 +47,11 @@ public final class MainActivity extends Activity {
         return future;
     }
 
-    void launchForResult(Intent intent, ActivityResult callback) {
-        if (Looper.myLooper() != Looper.getMainLooper())
-            throw new IllegalStateException("Activity launch requires the main thread");
-        if (isFinishing() || isDestroyed())
-            throw new IllegalStateException("Activity is unavailable");
-        if (callback == null) throw new IllegalArgumentException("Missing result callback");
-        if (nextRequestCode > 0xffff) throw new IllegalStateException("Activity request codes exhausted");
-        int requestCode = nextRequestCode++;
-        activityResults.put(requestCode, callback);
-        try {
-            startActivityForResult(intent, requestCode);
-        } catch (RuntimeException exception) {
-            activityResults.remove(requestCode);
-            throw exception;
-        }
-    }
-
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        ActivityResult callback = activityResults.remove(requestCode);
-        if (callback != null) callback.complete(resultCode, data);
+        CompletableFuture<Result> future = activityResults.remove(requestCode);
+        if (future != null) future.complete(new Result(resultCode, data));
     }
 
     @Override
@@ -97,6 +85,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        destroying = true;
+        var pending = new java.util.ArrayList<>(activityResults.values());
+        activityResults.clear();
+        for (var future : pending) future.cancel(false);
         if (assetClient != null) {
             assetClient.closeTransport();
             assetClient = null;
