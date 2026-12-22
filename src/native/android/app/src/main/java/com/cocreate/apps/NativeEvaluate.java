@@ -61,20 +61,7 @@ public final class NativeEvaluate {
 
     static final class Tasks {
         private final Set<FutureTask<?>> pending = new HashSet<>();
-        private final Map<Future<?>, Integer> waiting = new IdentityHashMap<>();
         private boolean cancelled;
-
-        synchronized boolean beginWait(Future<?> future) {
-            if (cancelled) return false;
-            waiting.put(future, waiting.getOrDefault(future, 0) + 1);
-            return true;
-        }
-
-        synchronized void endWait(Future<?> future) {
-            int count = waiting.get(future);
-            if (count == 1) waiting.remove(future);
-            else waiting.put(future, count - 1);
-        }
 
         synchronized void check() {
             if (cancelled) throw new CancellationException();
@@ -107,11 +94,10 @@ public final class NativeEvaluate {
         }
 
         void cancel() {
-            Set<Future<?>> snapshot = Collections.newSetFromMap(new IdentityHashMap<>());
+            List<FutureTask<?>> snapshot;
             synchronized (this) {
                 cancelled = true;
-                snapshot.addAll(pending);
-                snapshot.addAll(waiting.keySet());
+                snapshot = new ArrayList<>(pending);
             }
             for (Future<?> task : snapshot) task.cancel(true);
         }
@@ -182,10 +168,7 @@ public final class NativeEvaluate {
         while (value instanceof Future<?> future) {
             if (!future.isDone() && Thread.currentThread() == nonBlockingThread)
                 throw new IllegalStateException("Cannot await an incomplete Future on the nonblocking thread");
-            if (!scope.tasks.beginWait(future)) {
-                future.cancel(true);
-                throw new CancellationException();
-            }
+            scope.tasks.check();
             try {
                 value = future.get();
             } catch (InterruptedException error) {
@@ -197,10 +180,9 @@ public final class NativeEvaluate {
                 if (cause instanceof RuntimeException runtime) throw runtime;
                 if (cause instanceof Error fatal) throw fatal;
                 throw new ReflectiveOperationException("Async execution failed", cause);
-            } finally {
-                scope.tasks.endWait(future);
             }
         }
+        scope.tasks.check();
         return value;
     }
 
