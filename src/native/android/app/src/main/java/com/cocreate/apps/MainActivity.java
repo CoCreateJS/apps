@@ -27,7 +27,7 @@ public final class MainActivity extends Activity {
     public record Result(int resultCode, Intent data) {}
 
     public CompletableFuture<Result> launchForResult(Intent intent) {
-        CompletableFuture<Result> future = new CompletableFuture<>();
+        CompletableFuture<Result> future = NativeEvaluate.ownCurrent(new CompletableFuture<>());
         runOnUiThread(() -> {
             if (future.isDone()) return;
             try {

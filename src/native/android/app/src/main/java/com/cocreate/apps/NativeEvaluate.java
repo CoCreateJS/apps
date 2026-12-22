@@ -59,6 +59,13 @@ public final class NativeEvaluate {
         @Override public Throwable fillInStackTrace() { return this; }
     }
 
+    private static final ThreadLocal<Tasks> currentTasks = new ThreadLocal<>();
+
+    static <T> CompletableFuture<T> ownCurrent(CompletableFuture<T> future) {
+        Tasks tasks = currentTasks.get();
+        return tasks == null ? future : tasks.own(future);
+    }
+
     static final class Tasks {
         private final Set<Future<?>> pending = new HashSet<>();
         private boolean cancelled;
@@ -333,7 +340,17 @@ public final class NativeEvaluate {
                 else unauthorizedMethod = true;
             }
         }
-        if (!methods.isEmpty()) return invoke(methods.toArray(new Method[methods.size()]),t.receiver,args(arg,scope));
+        if (!methods.isEmpty()) {
+            Object[] arguments = args(arg, scope);
+            Tasks previous = currentTasks.get();
+            currentTasks.set(scope.tasks);
+            try {
+                return invoke(methods.toArray(new Method[methods.size()]), t.receiver, arguments);
+            } finally {
+                if (previous == null) currentTasks.remove();
+                else currentTasks.set(previous);
+            }
+        }
         Field f;
         try { f = field(t); }
         catch (NoSuchFieldException e) {
