@@ -47,6 +47,23 @@ public final class MainActivity extends Activity {
         return future;
     }
 
+    public java.util.List<Map<String, Object>> selectedContactNames(Result result) {
+        if (result == null || result.resultCode() != RESULT_OK || result.data() == null)
+            return java.util.List.of();
+        android.net.Uri uri = result.data().getData();
+        if (uri == null || !"content".equals(uri.getScheme())
+                || !android.provider.ContactsContract.AUTHORITY.equals(uri.getAuthority()))
+            return java.util.List.of();
+        String column = android.provider.ContactsContract.Contacts.DISPLAY_NAME;
+        try (android.database.Cursor cursor = getContentResolver().query(
+                uri, new String[]{column}, null, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) return java.util.List.of();
+            String name = cursor.getString(0);
+            return java.util.List.of(Map.of("name",
+                    name == null ? java.util.List.of() : java.util.List.of(name)));
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
