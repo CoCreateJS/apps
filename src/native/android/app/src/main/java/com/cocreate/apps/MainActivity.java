@@ -34,8 +34,8 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         assetClient = new AssetClient(getAssets(), config);
-        NativeDispatcher dispatcher = new NativeDispatcher(config, this);
         executor = Executors.newCachedThreadPool();
+        NativeDispatcher dispatcher = new NativeDispatcher(config, this, executor);
         dispatcher.register(new NativeEvaluate(config.nativeAuthorization, executor,
                 Looper.getMainLooper().getThread()));
         NativeTransport transport = new NativeTransport(config, new NativeRequests(dispatcher));

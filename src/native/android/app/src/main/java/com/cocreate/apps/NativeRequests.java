@@ -16,7 +16,10 @@ import java.util.Set;
 final class NativeRequests implements NativeTransport.Receiver {
     private final NativeDispatcher dispatcher;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Map<WebMessagePort, Map<String, Object>> pending = new WeakHashMap<>();
+    private static final class Pending {
+        Runnable cancel = () -> {};
+    }
+    private final Map<WebMessagePort, Map<String, Pending>> pending = new WeakHashMap<>();
 
     private final Set<WebMessagePort> closed = Collections.newSetFromMap(new WeakHashMap<>());
 
@@ -40,16 +43,16 @@ final class NativeRequests implements NativeTransport.Receiver {
         Object id = request.opt("uuid");
         if (!(id instanceof String) || ((String) id).trim().isEmpty()) return;
         String uuid = (String) id;
-        Map<String, Object> active = pending.get(reply);
+        Map<String, Pending> active = pending.get(reply);
         if (active == null) {
             active = new HashMap<>();
             pending.put(reply, active);
         }
         // A duplicate must not settle the original request's promise.
         if (active.containsKey(uuid)) return;
-        Object token = new Object();
+        Pending token = new Pending();
         active.put(uuid, token);
-        dispatcher.execute(request, new NativeDispatcher.Completion() {
+        token.cancel = dispatcher.execute(request, new NativeDispatcher.Completion() {
             @Override
             public void resolve(Object result) {
                 main.post(() -> finish(reply, uuid, token, request, result, null, null, null));
@@ -69,12 +72,13 @@ final class NativeRequests implements NativeTransport.Receiver {
             return;
         }
         closed.add(reply);
-        pending.remove(reply);
+        Map<String, Pending> active = pending.remove(reply);
+        if (active != null) for (Pending token : active.values()) token.cancel.run();
     }
 
-    private void finish(WebMessagePort reply, String uuid, Object token, JSONObject request,
+    private void finish(WebMessagePort reply, String uuid, Pending token, JSONObject request,
             Object result, String name, String message, String code) {
-        Map<String, Object> active = pending.get(reply);
+        Map<String, Pending> active = pending.get(reply);
         if (active == null || active.get(uuid) != token) return;
         active.remove(uuid);
         if (active.isEmpty()) pending.remove(reply);

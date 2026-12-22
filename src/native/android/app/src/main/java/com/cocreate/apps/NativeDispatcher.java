@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Future;
+import java.util.concurrent.ExecutorService;
 
 final class NativeDispatcher {
     private static final String EXECUTE = "apps.android";
@@ -27,8 +28,10 @@ final class NativeDispatcher {
     private final Activity activity;
     private final Context context;
     private NativeEvaluate evaluator;
+    private final ExecutorService executor;
 
-    NativeDispatcher(AppConfig config, Activity activity) {
+    NativeDispatcher(AppConfig config, Activity activity, ExecutorService executor) {
+        this.executor = executor;
         this.config = config;
         this.activity = activity;
         this.context = activity.getApplicationContext();
@@ -46,22 +49,22 @@ final class NativeDispatcher {
                 ? Collections.singleton(EXECUTE) : Collections.emptySet();
     }
 
-    void execute(JSONObject request, Completion completion) {
+    Runnable execute(JSONObject request, Completion completion) {
         Object uuid = request.opt("uuid");
         if (!EXECUTE.equals(request.opt("execute"))
                 || !(uuid instanceof String) || ((String) uuid).trim().isEmpty()
                 || Boolean.TRUE.equals(request.opt("response"))
                 || !request.has("android")) {
             completion.reject("TypeError", "Invalid native request envelope", "INVALID_REQUEST");
-            return;
+            return () -> {};
         }
         if (!config.capabilities.contains(EXECUTE)) {
             completion.reject("NotAllowedError", "Android execution is not authorized", "CAPABILITY_DENIED");
-            return;
+            return () -> {};
         }
         if (evaluator == null) {
             completion.reject("NotSupportedError", "Android evaluator is unavailable", "UNSUPPORTED_PLATFORM");
-            return;
+            return () -> {};
         }
         try {
             Object decodedAst = decode(request.opt("android"));
@@ -71,7 +74,9 @@ final class NativeDispatcher {
             Object result = evaluator.evaluate(decodedAst, bindings);
             if (result instanceof Future<?> future) {
                 // Waiting must not occupy the Android main thread.
-                new Thread(() -> {
+                Future<?> waiter;
+                try {
+                    waiter = executor.submit(() -> {
                     try {
                         Object value = future.get();
                         completion.resolve(value);
@@ -81,13 +86,19 @@ final class NativeDispatcher {
                     } catch (Exception exception) {
                         completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
                     }
-                }, "CoCreate-native-result").start();
+                    });
+                } catch (RuntimeException exception) {
+                    future.cancel(true);
+                    throw exception;
+                }
+                return () -> { future.cancel(true); waiter.cancel(true); };
             } else {
                 completion.resolve(result);
             }
         } catch (Exception exception) {
             completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
         }
+        return () -> {};
     }
 
     private static Object decode(Object value) throws JSONException {
