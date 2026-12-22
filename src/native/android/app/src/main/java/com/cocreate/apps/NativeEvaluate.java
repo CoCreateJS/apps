@@ -9,12 +9,18 @@ import java.math.BigDecimal;
 public final class NativeEvaluate {
     private final Set<String> allowed;
     private final Executor executor;
+    private final Thread nonBlockingThread;
     public NativeEvaluate(Set<String> allowed) {
         this(allowed, null);
     }
 
     public NativeEvaluate(Set<String> allowed, Executor executor) {
+        this(allowed, executor, null);
+    }
+
+    public NativeEvaluate(Set<String> allowed, Executor executor, Thread nonBlockingThread) {
         this.executor = executor;
+        this.nonBlockingThread = nonBlockingThread;
         Set<String> copy = new HashSet<>(allowed);
         if (copy.contains(null)) throw new NullPointerException("allowed contains null");
         this.allowed = Collections.unmodifiableSet(copy);
@@ -104,6 +110,24 @@ public final class NativeEvaluate {
         }
     }
 
+    private Object await(Object value) throws ReflectiveOperationException {
+        if (!(value instanceof Future<?> future)) return value;
+        if (!future.isDone() && Thread.currentThread() == nonBlockingThread)
+            throw new IllegalStateException("Cannot await an incomplete Future on the nonblocking thread");
+        try {
+            return future.get();
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new ReflectiveOperationException("Await interrupted", error);
+        } catch (ExecutionException error) {
+            Throwable cause = error.getCause();
+            if (cause instanceof ReflectiveOperationException reflection) throw reflection;
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            if (cause instanceof Error fatal) throw fatal;
+            throw new ReflectiveOperationException("Async execution failed", cause);
+        }
+    }
+
     private void require(String path) {
         if (!allowed.contains(path)) throw new SecurityException("Unauthorized: " + path);
     }
@@ -171,6 +195,7 @@ public final class NativeEvaluate {
             return path.contains(".") ? read(target(path,scope)) : scope.get(path);
         }
         if (ast instanceof Map<?,?> map) {
+            if (map.size() == 1 && map.containsKey("$await")) return await(eval(map.get("$await"), scope));
             if (map.size() == 1 && map.containsKey("$function")) return function(map.get("$function"), scope, false);
             if (map.size() == 1 && map.containsKey("$async")) {
                 if (!(map.get("$async") instanceof Map<?,?> nested) || nested.size() != 1 || !nested.containsKey("$function"))
