@@ -69,7 +69,7 @@ public final class NativeEvaluate {
             }
         }
         Object receiver = map.containsKey("bind") ? eval(map.get("bind"), scope) : null;
-        return new ASTFunction(Collections.unmodifiableList(params), map.get("body"), scope, receiver);
+        return new ASTFunction(params, map.get("body"), scope, receiver);
     }
 
     private Object call(ASTFunction function, Object[] args) throws ReflectiveOperationException {
