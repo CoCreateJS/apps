@@ -9,6 +9,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import java.io.IOException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import android.os.Looper;
 import org.json.JSONException;
@@ -23,6 +24,22 @@ public final class MainActivity extends Activity {
 
     interface ActivityResult {
         void complete(int resultCode, Intent data);
+    }
+
+    public record Result(int resultCode, Intent data) {}
+
+    public CompletableFuture<Result> launchForResult(Intent intent) {
+        CompletableFuture<Result> future = new CompletableFuture<>();
+        runOnUiThread(() -> {
+            if (future.isDone()) return;
+            try {
+                launchForResult(intent, (resultCode, data) ->
+                        future.complete(new Result(resultCode, data)));
+            } catch (RuntimeException exception) {
+                future.completeExceptionally(exception);
+            }
+        });
+        return future;
     }
 
     void launchForResult(Intent intent, ActivityResult callback) {
