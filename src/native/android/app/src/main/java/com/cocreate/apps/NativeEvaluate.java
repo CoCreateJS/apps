@@ -72,6 +72,23 @@ public final class NativeEvaluate {
         return new ASTFunction(Collections.unmodifiableList(params), map.get("body"), scope, receiver);
     }
 
+    private Object call(ASTFunction function, Object[] args) throws ReflectiveOperationException {
+        Scope local = new Scope(function.scope);
+        local.values.put("this", function.receiver);
+        local.values.put("$this", function.receiver);
+        for (int i = 0; i < function.params.size(); i++) {
+            String name = function.params.get(i);
+            Object value = i < args.length ? args[i] : null;
+            local.values.put(name, value);
+            local.values.put("$" + name, value);
+        }
+        try {
+            return eval(function.body, local);
+        } catch (ReturnControl control) {
+            return control.value;
+        }
+    }
+
     private void require(String path) {
         if (!allowed.contains(path)) throw new SecurityException("Unauthorized: " + path);
     }
@@ -168,7 +185,11 @@ public final class NativeEvaluate {
     }
     private Object operation(String path, Object arg, Scope scope) throws ReflectiveOperationException {
         Scope binding = scope.find(path);
-        if (binding != null) { Object value = eval(arg,scope); binding.values.put(path,value); return value; }
+        if (binding != null) {
+            Object current = binding.values.get(path);
+            if (current instanceof ASTFunction function) return call(function, args(arg, scope));
+            Object value = eval(arg,scope); binding.values.put(path,value); return value;
+        }
         // Resolve constructors only when the complete class path is explicitly authorized.
         Class<?> constructor = null;
         if (scope.find(path.substring(0, path.indexOf('.') < 0 ? path.length() : path.indexOf('.'))) == null && allowed.contains(path)) {
