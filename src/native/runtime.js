@@ -1,5 +1,6 @@
 import Apps, { createApps } from "../index.js";
 import { installNativeTransport } from "./transport.js";
+import { installContacts } from "../browser/contacts/index.js";
 
 const installations = new WeakMap();
 
@@ -9,7 +10,10 @@ function installNativeApps(options = {}) {
 	if (existing) return existing.apps;
 	const apps = options.apps || (target === globalThis ? Apps : createApps({ globalObject: target }));
 	const removeTransport = installNativeTransport({ target, apps });
-	installations.set(target, { apps, removeTransport });
+	let removeContacts;
+	try { removeContacts = installContacts(target, apps); }
+	catch (error) { removeTransport(); throw error; }
+	installations.set(target, { apps, removeTransport, removeContacts });
 	return apps;
 }
 
@@ -18,7 +22,8 @@ function uninstallNativeApps(target = globalThis) {
 	if (!installation) return false;
 	installations.delete(target);
 	try {
-		installation.removeTransport();
+		try { installation.removeContacts(); }
+		finally { installation.removeTransport(); }
 	} finally {
 		installation.apps.disconnect();
 	}

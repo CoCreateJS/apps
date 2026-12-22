@@ -11,7 +11,13 @@ module.exports = {
         "capabilities": [
             "apps.android"
         ],
-        "nativeAuthorization": [],
+        "nativeAuthorization": [
+            "android.content.Intent",
+            "android.content.Intent.setType",
+            "com.cocreate.apps.MainActivity",
+            "com.cocreate.apps.MainActivity.launchForResult",
+            "com.cocreate.apps.MainActivity.selectedContactNames"
+        ],
         "allowedOrigins": [
             "https://appassets.androidplatform.net"
         ],
