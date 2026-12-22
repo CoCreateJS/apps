@@ -8,13 +8,21 @@ public sealed class MainWindow : Window
 {
     private const string LocalOrigin = "https://appassets.cocreate.local";
     private readonly WebView2 webView = new();
+    private NativeTransport? transport;
+    private bool closed;
 
     public MainWindow()
     {
         Title = "CoCreate Apps";
         Content = webView;
         webView.Loaded += InitializeWebView;
-        Closed += (_, _) => webView.Close();
+        Closed += (_, _) =>
+        {
+            closed = true;
+            transport?.Dispose();
+            transport = null;
+            webView.Close();
+        };
     }
 
     private async void InitializeWebView(object sender, RoutedEventArgs args)
@@ -30,16 +38,31 @@ public sealed class MainWindow : Window
                 ?? throw new InvalidDataException("Missing application name.");
             var entry = EntryUri(config);
             await webView.EnsureCoreWebView2Async();
+            if (closed) return;
             webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 new Uri(LocalOrigin).Host, directory,
                 Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.DenyCors);
+            transport = new NativeTransport(webView.CoreWebView2, config, LocalOrigin, ReceiveNativeMessage);
+            webView.CoreWebView2.NavigationCompleted += (_, navigation) =>
+            {
+                if (navigation.IsSuccess && !closed)
+                    transport?.Connect(webView.CoreWebView2.Source);
+            };
             webView.Source = entry;
         }
         catch (Exception error)
         {
+            transport?.Dispose();
+            transport = null;
+            if (closed) return;
             System.Diagnostics.Debug.WriteLine(error);
             Content = new TextBlock { Text = "WebView2 initialization failed: " + error.Message, TextWrapping = TextWrapping.Wrap };
         }
+    }
+
+    private void ReceiveNativeMessage(string message)
+    {
+        // Native request dispatch is introduced in the next bridge checkpoint.
     }
 
     private static Uri EntryUri(JsonElement config)
