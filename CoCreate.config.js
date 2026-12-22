@@ -6,7 +6,7 @@ module.exports = {
         "appId": "app.cocreate.example",
         "name": "CoCreate Example",
         "version": "1.0.0",
-        "webDir": "./your-app/dist",
+        "webDir": "./demo",
         "entry": "index.html",
         "capabilities": [
             "apps.android"

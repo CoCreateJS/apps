@@ -3,27 +3,29 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>CoCreate Apps demo</title>
+	<title>CoCreate contact picker</title>
 </head>
 <body>
 	<main>
-		<h1>Apps bridge envelope</h1>
-		<p>This starter demo shows the envelope shape. A native host or registered browser provider is required to handle the request.</p>
+		<h1>Contact picker</h1>
+		<p>Select a contact using your device's contact picker.</p>
+		<button id="select" type="button">Select contact</button>
 		<pre id="result" aria-live="polite">Ready</pre>
-		<button id="send" type="button">Send example request</button>
 	</main>
-	<script src="../dist/CoCreate-apps.js"></script>
 	<script>
-		document.querySelector("#send").addEventListener("click", async () => {
-			const result = document.querySelector("#result");
+		const button = document.getElementById("select");
+		const result = document.getElementById("result");
+		button.addEventListener("click", async () => {
+			button.disabled = true;
 			try {
-				const response = await CoCreate.apps.send({
-					execute: "contacts.select",
-					device: { properties: ["name", "email", "tel"], options: { multiple: true } }
-				});
-				result.textContent = JSON.stringify(response, null, 2);
+				if (!navigator.contacts?.select)
+					throw new Error("Contact picker is unavailable.");
+				const contacts = await navigator.contacts.select(["name"], { multiple: false });
+				result.textContent = JSON.stringify(contacts, null, 2);
 			} catch (error) {
-				result.textContent = error.message;
+				result.textContent = error.name + ": " + error.message;
+			} finally {
+				button.disabled = false;
 			}
 		});
 	</script>
