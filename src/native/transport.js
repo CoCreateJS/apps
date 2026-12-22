@@ -61,6 +61,7 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 	webview?.addEventListener("message", connectWindows);
 	target.addEventListener("message", connect);
 	target.addEventListener("pagehide", disconnect);
+	if (webview && target.top === target) webview.postMessage("cocreate:ready");
 	return () => {
 		webview?.removeEventListener("message", connectWindows);
 		target.removeEventListener("message", connect);
