@@ -1,6 +1,9 @@
 package com.cocreate.apps;
 
 import android.app.Activity;
+import android.content.Intent;
+import java.util.HashMap;
+import java.util.Map;
 import android.os.Bundle;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -15,6 +18,36 @@ public final class MainActivity extends Activity {
     private AppConfig config;
     private AssetClient assetClient;
     private ExecutorService executor;
+    private final Map<Integer, ActivityResult> activityResults = new HashMap<>();
+    private int nextRequestCode = 1;
+
+    interface ActivityResult {
+        void complete(int resultCode, Intent data);
+    }
+
+    void launchForResult(Intent intent, ActivityResult callback) {
+        if (Looper.myLooper() != Looper.getMainLooper())
+            throw new IllegalStateException("Activity launch requires the main thread");
+        if (isFinishing() || isDestroyed())
+            throw new IllegalStateException("Activity is unavailable");
+        if (callback == null) throw new IllegalArgumentException("Missing result callback");
+        if (nextRequestCode > 0xffff) throw new IllegalStateException("Activity request codes exhausted");
+        int requestCode = nextRequestCode++;
+        activityResults.put(requestCode, callback);
+        try {
+            startActivityForResult(intent, requestCode);
+        } catch (RuntimeException exception) {
+            activityResults.remove(requestCode);
+            throw exception;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        ActivityResult callback = activityResults.remove(requestCode);
+        if (callback != null) callback.complete(resultCode, data);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
