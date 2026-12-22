@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Future;
 
 final class NativeDispatcher {
     private static final String EXECUTE = "apps.android";
@@ -67,7 +68,23 @@ final class NativeDispatcher {
             Map<String, Object> bindings = new HashMap<>();
             bindings.put("activity", activity);
             bindings.put("context", context);
-            completion.resolve(evaluator.evaluate(decodedAst, bindings));
+            Object result = evaluator.evaluate(decodedAst, bindings);
+            if (result instanceof Future<?> future) {
+                // Waiting must not occupy the Android main thread.
+                new Thread(() -> {
+                    try {
+                        Object value = future.get();
+                        completion.resolve(value);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
+                    } catch (Exception exception) {
+                        completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
+                    }
+                }, "CoCreate-native-result").start();
+            } else {
+                completion.resolve(result);
+            }
         } catch (Exception exception) {
             completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
         }
