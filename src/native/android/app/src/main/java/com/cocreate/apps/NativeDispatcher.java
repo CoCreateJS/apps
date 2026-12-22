@@ -67,38 +67,32 @@ final class NativeDispatcher {
             return () -> {};
         }
         try {
-            Object decodedAst = decode(request.opt("android"));
-            Map<String, Object> bindings = new HashMap<>();
-            bindings.put("activity", activity);
-            bindings.put("context", context);
-            Object result = evaluator.evaluate(decodedAst, bindings);
-            if (result instanceof Future<?> future) {
-                // Waiting must not occupy the Android main thread.
-                Future<?> waiter;
+            Future<?> task = executor.submit(() -> {
+                Future<?> pending = null;
                 try {
-                    waiter = executor.submit(() -> {
-                    try {
-                        Object value = future.get();
-                        completion.resolve(value);
-                    } catch (InterruptedException exception) {
-                        Thread.currentThread().interrupt();
-                        completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
-                    } catch (Exception exception) {
-                        completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
+                    Object decodedAst = decode(request.opt("android"));
+                    Map<String, Object> bindings = new HashMap<>();
+                    bindings.put("activity", activity);
+                    bindings.put("context", context);
+                    Object result = evaluator.evaluate(decodedAst, bindings);
+                    if (result instanceof Future<?> future) {
+                        pending = future;
+                        result = future.get();
                     }
-                    });
-                } catch (RuntimeException exception) {
-                    future.cancel(true);
-                    throw exception;
+                    completion.resolve(result);
+                } catch (InterruptedException exception) {
+                    if (pending != null) pending.cancel(true);
+                    Thread.currentThread().interrupt();
+                    completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
+                } catch (Exception exception) {
+                    completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
                 }
-                return () -> { future.cancel(true); waiter.cancel(true); };
-            } else {
-                completion.resolve(result);
-            }
-        } catch (Exception exception) {
+            });
+            return () -> task.cancel(true);
+        } catch (RuntimeException exception) {
             completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
+            return () -> {};
         }
-        return () -> {};
     }
 
     private static Object decode(Object value) throws JSONException {
