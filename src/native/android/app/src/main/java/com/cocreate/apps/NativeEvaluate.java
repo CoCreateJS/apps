@@ -287,12 +287,7 @@ public final class NativeEvaluate {
         }
         if (ast instanceof List<?> list) {
             List<Object> result = new ArrayList<>();
-            for (Object item : list) {
-                if (executor != null && Thread.currentThread() != nonBlockingThread
-                        && (item instanceof Map<?,?> || item instanceof List<?>))
-                    result.add(scope.tasks.submit(() -> eval(item, scope), executor));
-                else result.add(eval(item, scope));
-            }
+            for (Object item : list) result.add(eval(item, scope));
             for (int i = 0; i < result.size(); i++) result.set(i, await(result.get(i), scope));
             return result;
         }
