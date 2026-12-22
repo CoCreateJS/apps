@@ -29,6 +29,17 @@ if (-not (Get-Command winapp -ErrorAction SilentlyContinue)) {
     throw "winapp is missing. Run apps:windows:setup first."
 }
 
+Push-Location $repoRoot
+try {
+    & npm run build:native
+    if ($LASTEXITCODE -ne 0) { throw "Native bootstrap build failed." }
+    $prepared = & node scripts/prepare.mjs
+    if ($LASTEXITCODE -ne 0) { throw "App preparation failed." }
+    $env:CoCreateWebDir = (Resolve-Path -LiteralPath ($prepared | Select-Object -Last 1)).Path
+} finally {
+    Pop-Location
+}
+
 if ($Action -eq "Run") {
 	& winapp run $project.FullName -c $Configuration --arch $Architecture
 } else {
