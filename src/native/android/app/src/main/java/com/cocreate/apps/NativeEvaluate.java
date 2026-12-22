@@ -169,6 +169,7 @@ public final class NativeEvaluate {
         }
         for (; i < parts.length; i++) {
             if (owner == null) {
+                while (receiver instanceof Future<?>) receiver = await(receiver);
                 if (receiver == null) throw new IllegalArgumentException("Null receiver");
                 owner = receiver.getClass();
             }
