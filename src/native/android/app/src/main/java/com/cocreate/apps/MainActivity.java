@@ -20,7 +20,7 @@ public final class MainActivity extends Activity {
     private AssetClient assetClient;
     private ExecutorService executor;
     private final Map<Integer, CompletableFuture<Result>> activityResults = new HashMap<>();
-    private int nextRequestCode = 1;
+    private static int nextRequestCode = 1;
 
     private boolean destroying;
 
