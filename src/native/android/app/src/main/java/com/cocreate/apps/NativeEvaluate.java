@@ -81,7 +81,14 @@ public final class NativeEvaluate {
         }
 
         FutureTask<Object> submit(Callable<Object> action, Executor executor) {
+            return submit(action, executor, true);
+        }
+
+        FutureTask<Object> submit(Callable<Object> action, Executor executor, boolean interruptible) {
             FutureTask<Object> task = new FutureTask<>(action) {
+                @Override public boolean cancel(boolean mayInterruptIfRunning) {
+                    return super.cancel(interruptible && mayInterruptIfRunning);
+                }
                 @Override protected void done() {
                     synchronized (Tasks.this) { pending.remove(this); }
                 }
@@ -272,7 +279,7 @@ public final class NativeEvaluate {
             if (map.size() == 1 && map.containsKey("$main")) {
                 if (mainExecutor == null) throw new IllegalStateException("Main executor not configured");
                 return scope.tasks.submit(() -> eval(map.get("$main"), scope),
-                        Thread.currentThread() == nonBlockingThread ? Runnable::run : mainExecutor);
+                        Thread.currentThread() == nonBlockingThread ? Runnable::run : mainExecutor, false);
             }
             if (map.size() == 1 && map.containsKey("$await")) return await(eval(map.get("$await"), scope), scope);
             if (map.size() == 1 && map.containsKey("$function")) return function(map.get("$function"), scope, false);
