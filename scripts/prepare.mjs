@@ -13,6 +13,8 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
   'apps.appId': '',
   'apps.name': '',
   'apps.version': '',
+  'apps.publisher': '',
+  'apps.publisherDisplayName': '',
   'apps.webDir': '',
   'apps.entry': '',
   'apps.capabilities': {},
@@ -65,7 +67,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
   for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-  const manifest = { appId: config.appId, name: config.name, version: config.version, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
+  const manifest = { appId: config.appId, name: config.name, version: config.version, publisher: config.publisher || undefined, publisherDisplayName: config.publisherDisplayName || undefined, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
   await fs.writeFile(path.join(staging, 'app.json'), JSON.stringify(manifest, null, 2) + '\n');
   await fs.rm(output, { recursive: true, force: true });
   await fs.rename(staging, output);

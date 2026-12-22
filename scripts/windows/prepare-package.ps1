@@ -10,6 +10,8 @@ if ($version.Count -ne 3 -or @($version | Where-Object { $_ -notmatch '^\d+$' -o
 }
 [xml]$manifest = Get-Content -LiteralPath (Join-Path $ProjectDir "Package.appxmanifest") -Raw
 $manifest.Package.Identity.Name = $config.appId
+if ($config.publisher) { $manifest.Package.Identity.Publisher = $config.publisher }
+if ($config.publisherDisplayName) { $manifest.Package.Properties.PublisherDisplayName = $config.publisherDisplayName }
 $manifest.Package.Identity.Version = "$($config.version).0"
 $manifest.Package.Properties.DisplayName = $config.name
 $manifest.Package.Applications.Application.VisualElements.DisplayName = $config.name
