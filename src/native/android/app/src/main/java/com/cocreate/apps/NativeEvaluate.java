@@ -57,7 +57,7 @@ public final class NativeEvaluate {
 
     private static final class Scope {
         final Scope parent;
-        final Map<String,Object> values = new HashMap<>();
+        final Map<String,Object> values = Collections.synchronizedMap(new HashMap<>());
         Scope(Scope parent) { this.parent = parent; }
         Scope find(String key) {
             for (Scope scope = this; scope != null; scope = scope.parent)
