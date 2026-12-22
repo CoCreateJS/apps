@@ -61,7 +61,20 @@ public final class NativeEvaluate {
 
     static final class Tasks {
         private final Set<FutureTask<?>> pending = new HashSet<>();
+        private final Map<Future<?>, Integer> waiting = new IdentityHashMap<>();
         private boolean cancelled;
+
+        synchronized boolean beginWait(Future<?> future) {
+            if (cancelled) return false;
+            waiting.put(future, waiting.getOrDefault(future, 0) + 1);
+            return true;
+        }
+
+        synchronized void endWait(Future<?> future) {
+            int count = waiting.get(future);
+            if (count == 1) waiting.remove(future);
+            else waiting.put(future, count - 1);
+        }
 
         synchronized void check() {
             if (cancelled) throw new CancellationException();
@@ -87,12 +100,13 @@ public final class NativeEvaluate {
         }
 
         void cancel() {
-            List<FutureTask<?>> snapshot;
+            Set<Future<?>> snapshot = Collections.newSetFromMap(new IdentityHashMap<>());
             synchronized (this) {
                 cancelled = true;
-                snapshot = new ArrayList<>(pending);
+                snapshot.addAll(pending);
+                snapshot.addAll(waiting.keySet());
             }
-            for (FutureTask<?> task : snapshot) task.cancel(true);
+            for (Future<?> task : snapshot) task.cancel(true);
         }
     }
 
@@ -157,15 +171,19 @@ public final class NativeEvaluate {
         }
     }
 
-    private Object resolve(Object value) throws ReflectiveOperationException {
-        while (value instanceof Future<?>) value = await(value);
+    private Object resolve(Object value, Scope scope) throws ReflectiveOperationException {
+        while (value instanceof Future<?>) value = await(value, scope);
         return value;
     }
 
-    private Object await(Object value) throws ReflectiveOperationException {
+    private Object await(Object value, Scope scope) throws ReflectiveOperationException {
         if (!(value instanceof Future<?> future)) return value;
         if (!future.isDone() && Thread.currentThread() == nonBlockingThread)
             throw new IllegalStateException("Cannot await an incomplete Future on the nonblocking thread");
+        if (!scope.tasks.beginWait(future)) {
+            future.cancel(true);
+            throw new CancellationException();
+        }
         try {
             return future.get();
         } catch (InterruptedException error) {
@@ -177,6 +195,8 @@ public final class NativeEvaluate {
             if (cause instanceof RuntimeException runtime) throw runtime;
             if (cause instanceof Error fatal) throw fatal;
             throw new ReflectiveOperationException("Async execution failed", cause);
+        } finally {
+            scope.tasks.endWait(future);
         }
     }
 
@@ -221,7 +241,7 @@ public final class NativeEvaluate {
         }
         for (; i < parts.length; i++) {
             if (owner == null) {
-                while (receiver instanceof Future<?>) receiver = await(receiver);
+                receiver = resolve(receiver, scope);
                 if (receiver == null) throw new IllegalArgumentException("Null receiver");
                 owner = receiver.getClass();
             }
@@ -254,7 +274,7 @@ public final class NativeEvaluate {
                 return scope.tasks.submit(() -> eval(map.get("$main"), scope),
                         Thread.currentThread() == nonBlockingThread ? Runnable::run : mainExecutor);
             }
-            if (map.size() == 1 && map.containsKey("$await")) return await(eval(map.get("$await"), scope));
+            if (map.size() == 1 && map.containsKey("$await")) return await(eval(map.get("$await"), scope), scope);
             if (map.size() == 1 && map.containsKey("$function")) return function(map.get("$function"), scope, false);
             if (map.size() == 1 && map.containsKey("$async")) {
                 if (!(map.get("$async") instanceof Map<?,?> nested) || nested.size() != 1 || !nested.containsKey("$function"))
@@ -271,9 +291,9 @@ public final class NativeEvaluate {
                 if (key.startsWith("$")) {
                     Object value = operation(key.substring(1), entry.getValue(), local);
                     if (map.size() == 1) return value;
-                    result.put(key,resolve(value));
+                    result.put(key,resolve(value, local));
                 } else {
-                    Object value = resolve(eval(entry.getValue(),local));
+                    Object value = resolve(eval(entry.getValue(),local), local);
                     local.values.put(key,value); result.put(key,value);
                 }
             }
@@ -282,7 +302,7 @@ public final class NativeEvaluate {
         if (ast instanceof List<?> list) {
             List<Object> result = new ArrayList<>();
             for (Object item : list) result.add(eval(item,scope));
-            for (int i = 0; i < result.size(); i++) result.set(i, resolve(result.get(i)));
+            for (int i = 0; i < result.size(); i++) result.set(i, resolve(result.get(i), scope));
             return result;
         }
         if (ast == null || ast instanceof String || ast instanceof Number || ast instanceof Boolean) return ast;
