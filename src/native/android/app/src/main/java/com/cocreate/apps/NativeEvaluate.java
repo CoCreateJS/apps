@@ -2,12 +2,19 @@ package com.cocreate.apps;
 
 import java.lang.reflect.*;
 import java.util.*;
+import java.util.concurrent.*;
 import java.math.BigDecimal;
 
 /** Standalone AST evaluator. Input is decoded JSON (ordered maps, lists, scalars). */
 public final class NativeEvaluate {
     private final Set<String> allowed;
+    private final Executor executor;
     public NativeEvaluate(Set<String> allowed) {
+        this(allowed, null);
+    }
+
+    public NativeEvaluate(Set<String> allowed, Executor executor) {
+        this.executor = executor;
         Set<String> copy = new HashSet<>(allowed);
         if (copy.contains(null)) throw new NullPointerException("allowed contains null");
         this.allowed = Collections.unmodifiableSet(copy);
@@ -73,7 +80,14 @@ public final class NativeEvaluate {
     }
 
     private Object call(ASTFunction function, Object[] args) throws ReflectiveOperationException {
-        if (function.async) throw new UnsupportedOperationException("Async function execution not implemented");
+        if (!function.async) return execute(function, args);
+        if (executor == null) throw new IllegalStateException("Async executor not configured");
+        FutureTask<Object> task = new FutureTask<>(() -> execute(function, args));
+        executor.execute(task);
+        return task;
+    }
+
+    private Object execute(ASTFunction function, Object[] args) throws ReflectiveOperationException {
         Scope local = new Scope(function.scope);
         local.values.put("this", function.receiver);
         local.values.put("$this", function.receiver);
@@ -284,6 +298,8 @@ public final class NativeEvaluate {
                         || !allowed.contains(callback.getDeclaringClass().getName())
                         || !allowed.contains(callback.getDeclaringClass().getName() + "." + callback.getName()))
                     throw new IllegalArgumentException("Unauthorized or incompatible callback method");
+                if (function.async && !callback.getReturnType().isAssignableFrom(FutureTask.class))
+                    throw new IllegalArgumentException("Async callback requires a compatible Future return type");
                 final Method target = callback;
                 Object proxy = Proxy.newProxyInstance(t.getClassLoader(), new Class<?>[]{t}, (self, method, arguments) -> {
                     if (method.getDeclaringClass() == Object.class) {
