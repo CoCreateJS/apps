@@ -52,9 +52,9 @@ public final class NativeEvaluate {
         }
     }
 
-    private record ASTFunction(List<String> params, Object body, Scope scope, Object receiver) {}
+    private record ASTFunction(List<String> params, Object body, Scope scope, Object receiver, boolean async) {}
 
-    private ASTFunction function(Object definition, Scope scope) throws ReflectiveOperationException {
+    private ASTFunction function(Object definition, Scope scope, boolean async) throws ReflectiveOperationException {
         if (!(definition instanceof Map<?,?> map) || !map.containsKey("body") || map.containsKey("async"))
             throw new IllegalArgumentException("Invalid AST function definition");
         Object parameters = map.get("params");
@@ -69,10 +69,11 @@ public final class NativeEvaluate {
             }
         }
         Object receiver = map.containsKey("bind") ? eval(map.get("bind"), scope) : null;
-        return new ASTFunction(params, map.get("body"), scope, receiver);
+        return new ASTFunction(params, map.get("body"), scope, receiver, async);
     }
 
     private Object call(ASTFunction function, Object[] args) throws ReflectiveOperationException {
+        if (function.async) throw new UnsupportedOperationException("Async function execution not implemented");
         Scope local = new Scope(function.scope);
         local.values.put("this", function.receiver);
         local.values.put("$this", function.receiver);
@@ -156,7 +157,12 @@ public final class NativeEvaluate {
             return path.contains(".") ? read(target(path,scope)) : scope.get(path);
         }
         if (ast instanceof Map<?,?> map) {
-            if (map.size() == 1 && map.containsKey("$function")) return function(map.get("$function"), scope);
+            if (map.size() == 1 && map.containsKey("$function")) return function(map.get("$function"), scope, false);
+            if (map.size() == 1 && map.containsKey("$async")) {
+                if (!(map.get("$async") instanceof Map<?,?> nested) || nested.size() != 1 || !nested.containsKey("$function"))
+                    throw new IllegalArgumentException("AST async requires a nested function definition");
+                return function(nested.get("$function"), scope, true);
+            }
             Scope local = new Scope(scope);
             Map<String,Object> result = new LinkedHashMap<>();
             for (var entry : map.entrySet()) {
