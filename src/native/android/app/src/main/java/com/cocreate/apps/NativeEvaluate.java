@@ -250,12 +250,48 @@ public final class NativeEvaluate {
         int a = NUMERIC_ORDER.indexOf(from), b = NUMERIC_ORDER.indexOf(to);
         return a >= 0 && b > a;
     }
-    private static Conversion convert(Object v, Class<?> t) {
+    private Conversion convert(Object v, Class<?> t) {
         if (v == null && !t.isPrimitive()) return new Conversion(null,2);
         if (v != null) {
             Class<?> source = v.getClass(), b = box(t);
             if (source==t) return new Conversion(v,0);
             if (source==b) return new Conversion(v,1);
+            if (v instanceof ASTFunction function) {
+                if (!t.isInterface() || !Modifier.isPublic(t.getModifiers()) || !allowed.contains(t.getName()))
+                    throw new IllegalArgumentException("Unauthorized or incompatible callback interface");
+                Method callback = null;
+                for (Method method : t.getMethods()) {
+                    if (!Modifier.isAbstract(method.getModifiers())) continue;
+                    try {
+                        Object.class.getMethod(method.getName(), method.getParameterTypes());
+                        continue;
+                    } catch (NoSuchMethodException ignored) {}
+                    if (callback != null && (!callback.getName().equals(method.getName())
+                            || !Arrays.equals(callback.getParameterTypes(), method.getParameterTypes())))
+                        throw new IllegalArgumentException("Expected a functional interface");
+                    callback = method;
+                }
+                if (callback == null || !allowed.contains(t.getName() + "." + callback.getName())
+                        || !allowed.contains(callback.getDeclaringClass().getName())
+                        || !allowed.contains(callback.getDeclaringClass().getName() + "." + callback.getName()))
+                    throw new IllegalArgumentException("Unauthorized or incompatible callback method");
+                final Method target = callback;
+                Object proxy = Proxy.newProxyInstance(t.getClassLoader(), new Class<?>[]{t}, (self, method, arguments) -> {
+                    if (method.getDeclaringClass() == Object.class) {
+                        switch (method.getName()) {
+                            case "equals": return self == arguments[0];
+                            case "hashCode": return System.identityHashCode(self);
+                            case "toString": return "ASTFunction";
+                        }
+                    }
+                    if (!method.getName().equals(target.getName())
+                            || !Arrays.equals(method.getParameterTypes(), target.getParameterTypes()))
+                        throw new UnsupportedOperationException("Unsupported callback method");
+                    Object result = call(function, arguments == null ? new Object[0] : arguments);
+                    return method.getReturnType() == void.class ? null : convert(result, method.getReturnType()).value;
+                });
+                return new Conversion(proxy,4);
+            }
             if (t.isInstance(v)) return new Conversion(v,2);
             if (t.isArray() && v instanceof List<?> l) {
                 Object a=Array.newInstance(t.getComponentType(),l.size());
@@ -298,7 +334,7 @@ public final class NativeEvaluate {
     private static Object invokeCandidate(Object candidate,Object receiver,Object[] args) throws ReflectiveOperationException {
         return candidate instanceof Method method ? method.invoke(receiver,args) : ((Constructor<?>)candidate).newInstance(args);
     }
-    private static Match select(Object[] candidates, Object[] args, boolean expand) {
+    private Match select(Object[] candidates, Object[] args, boolean expand) {
         List<Match> matches = new ArrayList<>();
         for (Object candidate : candidates) {
             Class<?>[] types;
@@ -339,7 +375,7 @@ public final class NativeEvaluate {
         }
         return best;
     }
-    private static Object invoke(Object[] candidates,Object receiver,Object[] args) throws ReflectiveOperationException {
+    private Object invoke(Object[] candidates,Object receiver,Object[] args) throws ReflectiveOperationException {
         Match best = select(candidates,args,false);
         if (best == null) best = select(candidates,args,true);
         if (best == null) throw new IllegalArgumentException("No compatible overload");
