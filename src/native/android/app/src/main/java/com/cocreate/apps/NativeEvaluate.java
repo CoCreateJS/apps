@@ -52,6 +52,26 @@ public final class NativeEvaluate {
         }
     }
 
+    private record ASTFunction(List<String> params, Object body, Scope scope, Object receiver) {}
+
+    private ASTFunction function(Object definition, Scope scope) throws ReflectiveOperationException {
+        if (!(definition instanceof Map<?,?> map) || !map.containsKey("body") || map.containsKey("async"))
+            throw new IllegalArgumentException("Invalid AST function definition");
+        Object parameters = map.get("params");
+        List<String> params = new ArrayList<>();
+        if (parameters != null) {
+            if (!(parameters instanceof List<?> list))
+                throw new IllegalArgumentException("AST function params must be an array");
+            for (Object parameter : list) {
+                if (!(parameter instanceof String name))
+                    throw new IllegalArgumentException("AST function parameter must be a string");
+                params.add(name.startsWith("$") ? name.substring(1) : name);
+            }
+        }
+        Object receiver = map.containsKey("bind") ? eval(map.get("bind"), scope) : null;
+        return new ASTFunction(Collections.unmodifiableList(params), map.get("body"), scope, receiver);
+    }
+
     private void require(String path) {
         if (!allowed.contains(path)) throw new SecurityException("Unauthorized: " + path);
     }
@@ -119,6 +139,7 @@ public final class NativeEvaluate {
             return path.contains(".") ? read(target(path,scope)) : scope.get(path);
         }
         if (ast instanceof Map<?,?> map) {
+            if (map.size() == 1 && map.containsKey("$function")) return function(map.get("$function"), scope);
             Scope local = new Scope(scope);
             Map<String,Object> result = new LinkedHashMap<>();
             for (var entry : map.entrySet()) {
