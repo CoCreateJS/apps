@@ -2,34 +2,41 @@ import { validateExecute } from "../bridge/protocol.js";
 import Apps from "../index.js";
 
 function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
-	let port;
+	let connection;
 	function disconnect() {
-		if (!port) return;
-		const previous = port;
-		port = undefined;
+		if (!connection) return;
+		const previous = connection;
+		connection = undefined;
 		apps.setNativeTransport(null);
 		previous.close();
 	}
-	function connect(event) {
-		if (event.isTrusted !== true || event.source !== null || event.origin !== "" || event.ports?.length !== 1) return;
-		let handshake;
-		try { handshake = JSON.parse(event.data); } catch { return; }
+	function attach(handshake, channel) {
 		if (handshake?.protocolVersion !== apps.protocolVersion ||
 			!Array.isArray(handshake.capabilities)) return;
 		try {
 			for (const execute of handshake.capabilities) validateExecute(execute);
 		} catch { return; }
 		disconnect();
-		const channel = event.ports[0];
-		port = channel;
-		channel.onmessage = message => {
-			if (port === channel) apps.receive(message.data);
-		};
+		connection = channel;
+		channel.listen(message => {
+			if (connection === channel) apps.receive(message);
+		});
 		apps.setNativeTransport({
 			protocolVersion: handshake.protocolVersion,
 			capabilities: Object.freeze([...handshake.capabilities]),
 			postMessage(message) { channel.postMessage(message); },
 			cancel(envelope) { channel.postMessage(JSON.stringify({ uuid: envelope.uuid, cancel: true })); }
+		});
+	}
+	function connect(event) {
+		if (event.isTrusted !== true || event.source !== null || event.origin !== "" || event.ports?.length !== 1) return;
+		let handshake;
+		try { handshake = JSON.parse(event.data); } catch { return; }
+		const port = event.ports[0];
+		attach(handshake, {
+			listen(receive) { port.onmessage = message => receive(message.data); },
+			postMessage(message) { port.postMessage(message); },
+			close() { port.close(); }
 		});
 	}
 	target.addEventListener("message", connect);
