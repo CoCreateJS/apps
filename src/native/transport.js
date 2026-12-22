@@ -39,9 +39,30 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 			close() { port.close(); }
 		});
 	}
+	const webview = target.chrome?.webview;
+	function connectWindows(event) {
+		if (event.isTrusted !== true || target.top !== target) return;
+		const handshake = event.data;
+		if (!handshake || typeof handshake !== "object" ||
+			!Array.isArray(handshake.capabilities) ||
+			handshake.capabilities.some(value => value !== "apps.windows")) return;
+		let listener;
+		attach(handshake, {
+			listen(receive) {
+				listener = message => {
+					if (message.isTrusted === true && typeof message.data === "string") receive(message.data);
+				};
+				webview.addEventListener("message", listener);
+			},
+			postMessage(message) { webview.postMessage(message); },
+			close() { if (listener) webview.removeEventListener("message", listener); }
+		});
+	}
+	webview?.addEventListener("message", connectWindows);
 	target.addEventListener("message", connect);
 	target.addEventListener("pagehide", disconnect);
 	return () => {
+		webview?.removeEventListener("message", connectWindows);
 		target.removeEventListener("message", connect);
 		target.removeEventListener("pagehide", disconnect);
 		disconnect();
