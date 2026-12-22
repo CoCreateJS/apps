@@ -220,8 +220,10 @@ public final class NativeEvaluate {
         Object value = convert(eval(arg,scope),f.getType()).value;
         f.set(t.receiver,value); return value;
     }
+    private static final Object[] EMPTY_ARGS = new Object[0];
     private Object[] args(Object arg, Scope scope) throws ReflectiveOperationException {
-        List<?> list = arg instanceof List<?> l ? l : Collections.singletonList(arg);
+        if (!(arg instanceof List<?> list)) return new Object[]{eval(arg,scope)};
+        if (list.isEmpty()) return EMPTY_ARGS;
         Object[] result = new Object[list.size()];
         for (int i=0;i<result.length;i++) result[i]=eval(list.get(i),scope);
         return result;
@@ -288,7 +290,7 @@ public final class NativeEvaluate {
                     if (!method.getName().equals(target.getName())
                             || !Arrays.equals(method.getParameterTypes(), target.getParameterTypes()))
                         throw new UnsupportedOperationException("Unsupported callback method");
-                    Object result = call(function, arguments == null ? new Object[0] : arguments);
+                    Object result = call(function, arguments == null ? EMPTY_ARGS : arguments);
                     return method.getReturnType() == void.class ? null : convert(result, method.getReturnType()).value;
                 });
                 return new Conversion(proxy,4);
