@@ -157,6 +157,11 @@ public final class NativeEvaluate {
         }
     }
 
+    private Object resolve(Object value) throws ReflectiveOperationException {
+        while (value instanceof Future<?>) value = await(value);
+        return value;
+    }
+
     private Object await(Object value) throws ReflectiveOperationException {
         if (!(value instanceof Future<?> future)) return value;
         if (!future.isDone() && Thread.currentThread() == nonBlockingThread)
@@ -266,9 +271,9 @@ public final class NativeEvaluate {
                 if (key.startsWith("$")) {
                     Object value = operation(key.substring(1), entry.getValue(), local);
                     if (map.size() == 1) return value;
-                    result.put(key,value);
+                    result.put(key,resolve(value));
                 } else {
-                    Object value = eval(entry.getValue(),local);
+                    Object value = resolve(eval(entry.getValue(),local));
                     local.values.put(key,value); result.put(key,value);
                 }
             }
@@ -277,6 +282,7 @@ public final class NativeEvaluate {
         if (ast instanceof List<?> list) {
             List<Object> result = new ArrayList<>();
             for (Object item : list) result.add(eval(item,scope));
+            for (int i = 0; i < result.size(); i++) result.set(i, resolve(result.get(i)));
             return result;
         }
         if (ast == null || ast instanceof String || ast instanceof Number || ast instanceof Boolean) return ast;
