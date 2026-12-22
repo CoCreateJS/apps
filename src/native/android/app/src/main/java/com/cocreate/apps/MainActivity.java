@@ -5,12 +5,16 @@ import android.os.Bundle;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import android.os.Looper;
 import org.json.JSONException;
 
 public final class MainActivity extends Activity {
     private WebView webView;
     private AppConfig config;
     private AssetClient assetClient;
+    private ExecutorService executor;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -31,7 +35,9 @@ public final class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         assetClient = new AssetClient(getAssets(), config);
         NativeDispatcher dispatcher = new NativeDispatcher(config, this);
-        dispatcher.register(new NativeEvaluate(config.nativeAuthorization));
+        executor = Executors.newCachedThreadPool();
+        dispatcher.register(new NativeEvaluate(config.nativeAuthorization, executor,
+                Looper.getMainLooper().getThread()));
         NativeTransport transport = new NativeTransport(config, new NativeRequests(dispatcher));
         assetClient.setTransport(transport, dispatcher.capabilities());
         webView.setWebViewClient(assetClient);
@@ -44,6 +50,10 @@ public final class MainActivity extends Activity {
         if (assetClient != null) {
             assetClient.closeTransport();
             assetClient = null;
+        }
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
         }
         if (webView != null) {
             setContentView(new android.widget.FrameLayout(this));
