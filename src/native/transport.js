@@ -28,7 +28,8 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 		apps.setNativeTransport({
 			protocolVersion: handshake.protocolVersion,
 			capabilities: Object.freeze([...handshake.capabilities]),
-			postMessage(message) { channel.postMessage(message); }
+			postMessage(message) { channel.postMessage(message); },
+			cancel(envelope) { channel.postMessage(JSON.stringify({ uuid: envelope.uuid, cancel: true })); }
 		});
 	}
 	target.addEventListener("message", connect);

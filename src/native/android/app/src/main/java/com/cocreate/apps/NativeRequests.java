@@ -44,6 +44,13 @@ final class NativeRequests implements NativeTransport.Receiver {
         if (!(id instanceof String) || ((String) id).trim().isEmpty()) return;
         String uuid = (String) id;
         Map<String, Pending> active = pending.get(reply);
+        if (Boolean.TRUE.equals(request.opt("cancel"))) {
+            if (active == null) return;
+            Pending token = active.remove(uuid);
+            if (active.isEmpty()) pending.remove(reply);
+            if (token != null) token.cancel.run();
+            return;
+        }
         if (active == null) {
             active = new HashMap<>();
             pending.put(reply, active);
