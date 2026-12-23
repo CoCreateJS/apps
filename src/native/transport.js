@@ -44,17 +44,21 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 		if (event.isTrusted !== true || target.top !== target) return;
 		const handshake = event.data;
 		if (!handshake || typeof handshake !== "object" ||
+			typeof handshake.connectionId !== "string" || !handshake.connectionId ||
 			!Array.isArray(handshake.capabilities) ||
 			handshake.capabilities.some(value => value !== "apps.windows")) return;
 		let listener;
 		attach(handshake, {
 			listen(receive) {
 				listener = message => {
-					if (message.isTrusted === true && typeof message.data === "string") receive(message.data);
+					if (message.isTrusted !== true || typeof message.data !== "string") return;
+					let envelope;
+					try { envelope = JSON.parse(message.data); } catch { return; }
+					if (envelope?.connectionId === handshake.connectionId && typeof envelope.message === "string") receive(envelope.message);
 				};
 				webview.addEventListener("message", listener);
 			},
-			postMessage(message) { webview.postMessage(message); },
+			postMessage(message) { webview.postMessage(JSON.stringify({ connectionId: handshake.connectionId, message })); },
 			close() { if (listener) webview.removeEventListener("message", listener); }
 		});
 	}

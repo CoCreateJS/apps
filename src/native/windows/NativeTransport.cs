@@ -7,11 +7,12 @@ internal sealed class NativeTransport : IDisposable
 {
     private readonly CoreWebView2 view;
     private readonly JsonElement config;
-    private readonly Action<string> receiver;
+    private readonly Action<string, string> receiver;
     private readonly string localOrigin;
     private string? origin;
     private bool ready;
     private bool connected;
+    private string? connectionId;
 
     public NativeTransport(CoreWebView2 view, JsonElement config, string localOrigin, Action<string> receiver)
     {
@@ -48,12 +49,14 @@ internal sealed class NativeTransport : IDisposable
         var capabilities = config.GetProperty("capabilities").EnumerateArray()
             .Where(value => value.GetString() == "apps.windows")
             .Select(value => value.GetString()).ToArray();
+        connectionId = Guid.NewGuid().ToString("N");
         try
         {
             view.PostWebMessageAsJson(JsonSerializer.Serialize(new
             {
                 protocolVersion = 1,
-                capabilities
+                capabilities,
+                connectionId
             }));
             connected = true;
         }
@@ -68,6 +71,7 @@ internal sealed class NativeTransport : IDisposable
     {
         origin = null;
         ready = connected = false;
+        connectionId = null;
     }
 
     private void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -85,19 +89,32 @@ internal sealed class NativeTransport : IDisposable
             Handshake();
             return;
         }
-        if (connected && source == origin) receiver(message);
+        if (!connected || source != origin || connectionId == null) return;
+        try
+        {
+            using var document = JsonDocument.Parse(message);
+            var envelope = document.RootElement;
+            if (envelope.ValueKind == JsonValueKind.Object &&
+                envelope.TryGetProperty("connectionId", out var id) &&
+                id.ValueKind == JsonValueKind.String && id.GetString() == connectionId &&
+                envelope.TryGetProperty("message", out var payload) &&
+                payload.ValueKind == JsonValueKind.String)
+                receiver(connectionId, payload.GetString()!);
+        }
+        catch (JsonException) { }
     }
 
-    public void Send(string message)
+    public void Send(string connectionId, string message)
     {
-        if (connected && origin != null && HttpsOrigin(view.Source) == origin)
-            view.PostWebMessageAsString(message);
+        if (connected && connectionId == this.connectionId && origin != null && HttpsOrigin(view.Source) == origin)
+            view.PostWebMessageAsString(JsonSerializer.Serialize(new { connectionId, message }));
     }
 
     public void Dispose()
     {
         origin = null;
         ready = connected = false;
+        connectionId = null;
         view.WebMessageReceived -= Receive;
         view.NavigationStarting -= NavigationStarting;
     }

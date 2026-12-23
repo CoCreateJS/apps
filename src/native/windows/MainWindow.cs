@@ -60,7 +60,7 @@ public sealed class MainWindow : Window
         }
     }
 
-    private void ReceiveNativeMessage(string message)
+    private void ReceiveNativeMessage(string connectionId, string message)
     {
         // Native request dispatch is introduced in the next bridge checkpoint.
     }
