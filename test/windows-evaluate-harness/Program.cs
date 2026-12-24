@@ -860,6 +860,7 @@ deniedRequests.Dispose();
 
 await MemberLookupValidation.Run();
 await DelegateValidation.Run();
+await TypeResolutionValidation.Run();
 
 static IEnumerable<string> Grants(params (Type Type, string Member)[] members)
 {

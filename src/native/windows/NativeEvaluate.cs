@@ -10,7 +10,13 @@ namespace CoCreate.Apps;
 
 internal sealed class NativeEvaluate
 {
+    private static long assemblyGeneration;
+    private readonly object typeCacheLock = new();
+    private readonly Dictionary<string, TypeCacheEntry> resolvedTypeCache = new(StringComparer.Ordinal);
     private readonly HashSet<string> authorization;
+
+    static NativeEvaluate() => AppDomain.CurrentDomain.AssemblyLoad += static (_, _) =>
+        System.Threading.Interlocked.Increment(ref assemblyGeneration);
     private readonly Func<Func<CancellationToken, ValueTask<object?>>, CancellationToken, ValueTask<object?>>? mainThreadDispatcher;
 
     internal NativeEvaluate(
@@ -816,6 +822,15 @@ internal sealed class NativeEvaluate
     private Type? ResolveType(string name)
     {
         if (!authorization.Contains(name)) throw new SecurityException($"Unauthorized type: {name}");
+        lock (typeCacheLock)
+        {
+            var generation = System.Threading.Volatile.Read(ref assemblyGeneration);
+            if (resolvedTypeCache.TryGetValue(name, out var cached) && cached.Generation == generation &&
+                cached.Type.TryGetTarget(out var cachedType)) return cachedType;
+            resolvedTypeCache.Remove(name);
+        }
+
+        var resolutionGeneration = System.Threading.Volatile.Read(ref assemblyGeneration);
         var resolved = Type.GetType(name, throwOnError: false, ignoreCase: false);
         foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
         {
@@ -827,6 +842,10 @@ internal sealed class NativeEvaluate
         }
         if (resolved is not null && !resolved.IsVisible)
             throw new SecurityException($"Native type is not public: {name}");
+        if (resolved is not null && resolutionGeneration == System.Threading.Volatile.Read(ref assemblyGeneration))
+            lock (typeCacheLock)
+                if (resolutionGeneration == System.Threading.Volatile.Read(ref assemblyGeneration))
+                    resolvedTypeCache[name] = new TypeCacheEntry(resolutionGeneration, new WeakReference<Type>(resolved));
         return resolved;
     }
 
@@ -933,6 +952,7 @@ internal sealed class NativeEvaluate
     private sealed record ASTFunction(
         IReadOnlyList<string> Parameters, object? Body, Scope Scope, object? Receiver, bool Async);
     private sealed record Target(Type Type, object? Receiver, string Name);
+    private readonly record struct TypeCacheEntry(long Generation, WeakReference<Type> Type);
     private readonly record struct Conversion(object? Value, int Rank);
     private sealed record Candidate(MethodBase Method, object?[] Arguments, int[] Ranks, Type[] ParameterTypes);
 }
