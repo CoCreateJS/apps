@@ -42,6 +42,18 @@ public sealed class NativeFixture : FixtureBase
     public int ArraySum(int[] values) => values.Sum();
     public string Mode(FixtureMode value) => value.ToString();
     public void Throw() => throw new InvalidOperationException("fixture exception");
+    public int Invoke(Func<int, int> callback, int value) => callback(value);
+    public int InvokeAction(Action<int> callback, int value)
+    {
+        callback(value);
+        return value;
+    }
+    public int InvokeTwo(Func<int, int> first, Func<int, int> second, int value) => first(value) + second(value);
+    public int InvokePair(Func<int, int, int> callback, int first, int second) => callback(first, second);
+    public int InvokeThrowing(Func<int, int> callback) => callback(1);
+    public int Sum(int first, int second) => first + second;
+    public string CallbackOverload(Func<int, int> callback) => "int callback";
+    public string CallbackOverload(Func<long, long> callback) => "long callback";
     public static int Bump() => ++BumpCount;
     public static FixtureChild CreateChild() => new();
     public FixtureChild Child => new();

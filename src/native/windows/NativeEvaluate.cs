@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
@@ -44,6 +45,11 @@ internal sealed class NativeEvaluate
 
         if (ast is IDictionary map)
         {
+            if (map.Count == 1 && map.Contains("$function"))
+                return await CreateFunctionAsync(map["$function"], scope).ConfigureAwait(false);
+            if (map.Count == 1 && map.Contains("$async"))
+                throw new NotSupportedException("AST '$async' is not implemented yet.");
+
             var local = new Scope(scope);
             var result = new Dictionary<string, object?>(StringComparer.Ordinal);
             foreach (DictionaryEntry entry in map)
@@ -88,6 +94,11 @@ internal sealed class NativeEvaluate
         var binding = scope.Find(path);
         if (binding is not null)
         {
+            if (binding.Values[path] is ASTFunction function)
+            {
+                var functionArguments = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(false);
+                return await ExecuteFunctionAsync(function, functionArguments).ConfigureAwait(false);
+            }
             var assigned = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(false);
             binding.Values[path] = assigned;
             return assigned;
@@ -172,6 +183,96 @@ internal sealed class NativeEvaluate
 
         var target = ResolveTarget(path, scope);
         return ReadMember(target);
+    }
+
+    private async ValueTask<ASTFunction> CreateFunctionAsync(object? definition, Scope scope)
+    {
+        if (definition is not IDictionary map || !map.Contains("body") || map.Contains("async"))
+            throw new ArgumentException("Invalid AST function definition.");
+
+        var parameters = new List<string>();
+        if (map.Contains("params") && map["params"] is not null)
+        {
+            if (map["params"] is not IList values)
+                throw new ArgumentException("AST function params must be an array.");
+            foreach (var value in values)
+            {
+                if (value is not string name)
+                    throw new ArgumentException("AST function parameter must be a string.");
+                parameters.Add(name.StartsWith('$') ? name[1..] : name);
+            }
+        }
+
+        var receiver = map.Contains("bind")
+            ? await EvaluateNodeAsync(map["bind"], scope).ConfigureAwait(false)
+            : null;
+        return new ASTFunction(parameters, map["body"], scope, receiver);
+    }
+
+    private async ValueTask<object?> ExecuteFunctionAsync(ASTFunction function, object?[] arguments)
+    {
+        var local = new Scope(function.Scope)
+        {
+            Values =
+            {
+                ["this"] = function.Receiver,
+                ["$this"] = function.Receiver
+            }
+        };
+        for (var i = 0; i < function.Parameters.Count; i++)
+        {
+            var name = function.Parameters[i];
+            var value = i < arguments.Length ? arguments[i] : null;
+            local.Values[name] = value;
+            local.Values["$" + name] = value;
+        }
+
+        try
+        {
+            return await EvaluateNodeAsync(function.Body, local).ConfigureAwait(false);
+        }
+        catch (ReturnControl result)
+        {
+            return result.Value;
+        }
+    }
+
+    private object? InvokeFunctionFromDelegate(ASTFunction function, object?[] arguments, Type returnType)
+    {
+        var result = ExecuteFunctionAsync(function, arguments);
+        if (!result.IsCompleted)
+            throw new NotSupportedException("A synchronous native delegate cannot wait for asynchronous AST evaluation.");
+        var value = result.GetAwaiter().GetResult();
+        return returnType == typeof(void) ? null : ConvertValue(value, returnType).Value;
+    }
+
+    private Delegate CreateDelegate(ASTFunction function, Type delegateType)
+    {
+        var invoke = delegateType.GetMethod("Invoke", BindingFlags.Public | BindingFlags.Instance);
+        if (!typeof(Delegate).IsAssignableFrom(delegateType) || invoke is null ||
+            !delegateType.IsVisible || invoke.ReturnType.IsByRef || invoke.ReturnType.IsPointer ||
+            invoke.GetParameters().Any(parameter => parameter.ParameterType.IsByRef || parameter.ParameterType.IsPointer))
+            throw new ArgumentException("AST functions require a supported concrete delegate type.");
+
+        var declaringType = invoke.DeclaringType;
+        if (declaringType is null || !declaringType.IsVisible ||
+            !authorization.Contains(TypeName(delegateType)) ||
+            !authorization.Contains($"{TypeName(delegateType)}.Invoke") ||
+            !authorization.Contains(TypeName(declaringType)) ||
+            !authorization.Contains($"{TypeName(declaringType)}.Invoke"))
+            throw new SecurityException($"Unauthorized callback delegate: {TypeName(delegateType)}");
+
+        var parameters = invoke.GetParameters()
+            .Select(parameter => Expression.Parameter(parameter.ParameterType, parameter.Name)).ToArray();
+        var values = Expression.NewArrayInit(typeof(object), parameters.Select(parameter =>
+            Expression.Convert(parameter, typeof(object))));
+        var call = Expression.Call(Expression.Constant(this),
+            typeof(NativeEvaluate).GetMethod(nameof(InvokeFunctionFromDelegate), BindingFlags.Instance | BindingFlags.NonPublic)!,
+            Expression.Constant(function), values, Expression.Constant(invoke.ReturnType));
+        Expression body = invoke.ReturnType == typeof(void)
+            ? Expression.Block(call, Expression.Empty())
+            : Expression.Convert(call, invoke.ReturnType);
+        return Expression.Lambda(delegateType, body, parameters).Compile();
     }
 
     private Target ResolveTarget(string path, Scope scope)
@@ -363,6 +464,9 @@ internal sealed class NativeEvaluate
         if (nullable is not null && source == effective) return new Conversion(value, 1);
         if (target.IsInstanceOfType(value) || effective.IsInstanceOfType(value))
             return new Conversion(value, 2);
+
+        if (value is ASTFunction function && typeof(Delegate).IsAssignableFrom(target))
+            return new Conversion(CreateDelegate(function, target), 4);
 
         if (effective.IsEnum)
         {
@@ -629,6 +733,7 @@ internal sealed class NativeEvaluate
         internal object? Value { get; } = value;
     }
 
+    private sealed record ASTFunction(IReadOnlyList<string> Parameters, object? Body, Scope Scope, object? Receiver);
     private sealed record Target(Type Type, object? Receiver, string Name);
     private readonly record struct Conversion(object? Value, int Rank);
     private sealed record Candidate(MethodBase Method, object?[] Arguments, int[] Ranks, Type[] ParameterTypes);

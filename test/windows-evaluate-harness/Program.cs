@@ -215,6 +215,216 @@ await AssertThrows<InvalidOperationException>(() => new NativeEvaluate(Grants((t
         ["error"] = new Dictionary<string, object?> { ["$fixture.Throw"] = Array.Empty<object?>() }
     }).AsTask(), "unwrapped invocation exception");
 
+var receiver = new FixtureChild();
+var functionEvaluator = new NativeEvaluate();
+var functionAst = new Dictionary<string, object?>
+{
+    ["fn"] = new Dictionary<string, object?>
+    {
+        ["$function"] = new Dictionary<string, object?>
+        {
+            ["params"] = new object?[] { "$value" },
+            ["bind"] = "$receiver",
+            ["body"] = new Dictionary<string, object?>
+            {
+                ["receiver"] = "$this",
+                ["captured"] = "$captured",
+                ["value"] = "$value"
+            }
+        }
+    },
+    ["first"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { 11 } },
+    ["second"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { 22 } }
+};
+var functionResult = (Dictionary<string, object?>)(await functionEvaluator.EvaluateAsync(functionAst,
+    new Dictionary<string, object?> { ["captured"] = 7, ["receiver"] = receiver }))!;
+var firstCall = (Dictionary<string, object?>)functionResult["first"]!;
+var secondCall = (Dictionary<string, object?>)functionResult["second"]!;
+Assert(ReferenceEquals(firstCall["receiver"], receiver) && Equals(firstCall["captured"], 7) &&
+       Equals(firstCall["value"], 11), "function bind, lexical capture, and parameter aliases");
+Assert(Equals(secondCall["value"], 22), "independent invocation scopes");
+
+var nestedFunctionAst = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["params"] = new object?[] { "value" },
+        ["body"] = new Dictionary<string, object?>
+        {
+            ["inner"] = new Dictionary<string, object?>
+            {
+                ["$function"] = new Dictionary<string, object?>
+                {
+                    ["body"] = new Dictionary<string, object?> { ["$return"] = "$value" }
+                }
+            },
+            ["innerResult"] = new Dictionary<string, object?> { ["$inner"] = Array.Empty<object?>() },
+            ["afterInnerReturn"] = true,
+            ["$return"] = "$innerResult"
+        }
+    }
+};
+var nestedCallResult = (Dictionary<string, object?>)(await functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["outer"] = nestedFunctionAst,
+    ["result"] = new Dictionary<string, object?> { ["$outer"] = new object?[] { 31 } }
+}))!;
+Assert(Equals(nestedCallResult["result"], 31),
+    "nested closure return boundary");
+
+var missingAndExtraAst = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["params"] = new object?[] { "first", "second" },
+        ["body"] = new Dictionary<string, object?>
+        {
+            ["first"] = "$first",
+            ["second"] = "$second"
+        }
+    }
+};
+var argumentResults = (Dictionary<string, object?>)(await functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["fn"] = missingAndExtraAst,
+    ["missing"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { 4 } },
+    ["extra"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { 4, 5, 6 } }
+}))!;
+var missingResult = (Dictionary<string, object?>)argumentResults["missing"]!;
+var extraResult = (Dictionary<string, object?>)argumentResults["extra"]!;
+Assert(Equals(missingResult["first"], 4) && missingResult["second"] is null &&
+       Equals(extraResult["first"], 4) && Equals(extraResult["second"], 5),
+    "missing arguments default to null and additional arguments are ignored");
+
+await AssertThrows<ArgumentException>(() => functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?> { ["params"] = "bad", ["body"] = null }
+}).AsTask(), "malformed function parameters");
+await AssertThrows<ArgumentException>(() => functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?> { ["async"] = false, ["body"] = null }
+}).AsTask(), "function async flag rejected");
+await AssertThrows<NotSupportedException>(() => functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$async"] = new Dictionary<string, object?>
+    {
+        ["$function"] = new Dictionary<string, object?> { ["body"] = null }
+    }
+}).AsTask(), "async function is deferred to WIN06");
+
+var callbackGrants = Grants((type, "Invoke"), (type, "InvokeAction"), (type, "InvokeTwo"),
+    (type, "InvokePair"), (type, "Sum"),
+    (type, "InvokeThrowing"), (type, "CallbackOverload"), (type, "Add"), (type, "Throw"),
+    (typeof(Func<int, int>), "Invoke"), (typeof(Action<int>), "Invoke"),
+    (typeof(Func<int, int, int>), "Invoke"), (typeof(Func<long, long>), "Invoke"));
+var callbackEvaluator = new NativeEvaluate(callbackGrants);
+var callbackFixture = new NativeFixture(0);
+var callbackBindings = new Dictionary<string, object?> { ["fixture"] = callbackFixture };
+var callbackAstFunction = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["params"] = new object?[] { "value" },
+        ["body"] = new Dictionary<string, object?>
+        {
+            ["$return"] = new Dictionary<string, object?>
+            {
+                ["$fixture.Add"] = new object?[] { "$value" }
+            }
+        }
+    }
+};
+var callbackCall = new Dictionary<string, object?>
+{
+    ["$fixture.Invoke"] = new object?[] { callbackAstFunction, 8 }
+};
+Assert(Equals(await callbackEvaluator.EvaluateAsync(callbackCall, callbackBindings), 8),
+    "Func delegate callback invocation and return conversion");
+
+var callbackPair = new Dictionary<string, object?>
+{
+    ["$fixture.InvokeTwo"] = new object?[] { callbackAstFunction, callbackAstFunction, 6 }
+};
+Assert(Equals(await callbackEvaluator.EvaluateAsync(callbackPair, callbackBindings), 12),
+    "multiple callback parameters");
+
+var pairFunction = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["params"] = new object?[] { "first", "second" },
+        ["body"] = new Dictionary<string, object?>
+        {
+            ["$return"] = new Dictionary<string, object?>
+            {
+                ["$fixture.Sum"] = new object?[] { "$first", "$second" }
+            }
+        }
+    }
+};
+Assert(Equals(await callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.InvokePair"] = new object?[] { pairFunction, 4, 5 }
+}, callbackBindings), 9), "multiple callback arguments");
+
+var convertedReturnFunction = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["body"] = new Dictionary<string, object?> { ["$return"] = 8L }
+    }
+};
+Assert(Equals(await callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.Invoke"] = new object?[] { convertedReturnFunction, 0 }
+}, callbackBindings), 8), "callback return conversion");
+
+var actionFunction = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["params"] = new object?[] { "value" },
+        ["body"] = new Dictionary<string, object?> { ["$fixture.Add"] = new object?[] { "$value" } }
+    }
+};
+Assert(Equals(await callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.InvokeAction"] = new object?[] { actionFunction, 9 }
+}, callbackBindings), 9), "Action delegate callback");
+
+await AssertThrows<ArgumentException>(() => callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.CallbackOverload"] = new object?[] { callbackAstFunction }
+}, callbackBindings).AsTask(), "ambiguous delegate overload");
+await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "Invoke")))
+    .EvaluateAsync(callbackCall, callbackBindings).AsTask(), "delegate authorization");
+
+var throwingCallback = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["body"] = new Dictionary<string, object?> { ["$fixture.Throw"] = Array.Empty<object?>() }
+    }
+};
+await AssertThrows<InvalidOperationException>(() => callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.InvokeThrowing"] = new object?[] { throwingCallback }
+}, callbackBindings).AsTask(), "callback exception propagation");
+
+var unauthorizedInsideCallback = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["body"] = new Dictionary<string, object?> { ["$fixture.Throw"] = Array.Empty<object?>() }
+    }
+};
+await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants(
+    (type, "InvokeThrowing"), (typeof(Func<int, int>), "Invoke")))
+    .EvaluateAsync(new Dictionary<string, object?>
+    {
+        ["$fixture.InvokeThrowing"] = new object?[] { unauthorizedInsideCallback }
+    }, callbackBindings).AsTask(), "authorization remains enforced inside callbacks");
+
 static IEnumerable<string> Grants(params (Type Type, string Member)[] members)
 {
     foreach (var group in members.GroupBy(item => item.Type))
