@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Web.WebView2.Core;
 using System.Text.Json;
 
 namespace CoCreate.Apps;
@@ -9,6 +10,7 @@ public sealed class MainWindow : Window
     private const string LocalOrigin = "https://appassets.cocreate.local";
     private readonly WebView2 webView = new();
     private NativeTransport? transport;
+    private EventHandler<CoreWebView2NavigationCompletedEventArgs>? navigationCompleted;
     private bool closed;
 
     public MainWindow()
@@ -19,8 +21,7 @@ public sealed class MainWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
-            transport?.Dispose();
-            transport = null;
+            CleanupTransport();
             webView.Close();
         };
     }
@@ -43,17 +44,17 @@ public sealed class MainWindow : Window
                 new Uri(LocalOrigin).Host, directory,
                 Microsoft.Web.WebView2.Core.CoreWebView2HostResourceAccessKind.DenyCors);
             transport = new NativeTransport(webView.CoreWebView2, config, LocalOrigin, ReceiveNativeMessage);
-            webView.CoreWebView2.NavigationCompleted += (_, navigation) =>
+            navigationCompleted = (_, navigation) =>
             {
                 if (navigation.IsSuccess && !closed)
                     transport?.Connect(webView.CoreWebView2.Source);
             };
+            webView.CoreWebView2.NavigationCompleted += navigationCompleted;
             webView.Source = entry;
         }
         catch (Exception error)
         {
-            transport?.Dispose();
-            transport = null;
+            CleanupTransport();
             if (closed) return;
             System.Diagnostics.Debug.WriteLine(error);
             Content = new TextBlock { Text = "WebView2 initialization failed: " + error.Message, TextWrapping = TextWrapping.Wrap };
@@ -63,6 +64,15 @@ public sealed class MainWindow : Window
     private void ReceiveNativeMessage(string connectionId, string message)
     {
         // Native request dispatch is introduced in the next bridge checkpoint.
+    }
+
+    private void CleanupTransport()
+    {
+        if (webView.CoreWebView2 is { } core && navigationCompleted is not null)
+            core.NavigationCompleted -= navigationCompleted;
+        navigationCompleted = null;
+        transport?.Dispose();
+        transport = null;
     }
 
     private static Uri EntryUri(JsonElement config)

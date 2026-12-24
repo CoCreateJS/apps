@@ -12,10 +12,10 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 	}
 	function attach(handshake, channel) {
 		if (handshake?.protocolVersion !== apps.protocolVersion ||
-			!Array.isArray(handshake.capabilities)) return;
+			!Array.isArray(handshake.capabilities)) return false;
 		try {
 			for (const execute of handshake.capabilities) validateExecute(execute);
-		} catch { return; }
+		} catch { return false; }
 		disconnect();
 		connection = channel;
 		channel.listen(message => {
@@ -27,6 +27,7 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 			postMessage(message) { channel.postMessage(message); },
 			cancel(envelope) { channel.postMessage(JSON.stringify({ uuid: envelope.uuid, cancel: true })); }
 		});
+		return true;
 	}
 	function connect(event) {
 		if (event.isTrusted !== true || event.source !== null || event.origin !== "" || event.ports?.length !== 1) return;
@@ -43,12 +44,19 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 	function connectWindows(event) {
 		if (event.isTrusted !== true || target.top !== target) return;
 		const handshake = event.data;
+		if (handshake?.type === "cocreate:challenge" &&
+			typeof handshake.challengeId === "string" && handshake.challengeId) {
+			webview.postMessage(JSON.stringify({ type: "cocreate:ready", challengeId: handshake.challengeId }));
+			return;
+		}
 		if (!handshake || typeof handshake !== "object" ||
 			typeof handshake.connectionId !== "string" || !handshake.connectionId ||
 			!Array.isArray(handshake.capabilities) ||
 			handshake.capabilities.some(value => value !== "apps.windows")) return;
+		if (connection?.connectionId === handshake.connectionId) return;
 		let listener;
 		attach(handshake, {
+			connectionId: handshake.connectionId,
 			listen(receive) {
 				listener = message => {
 					if (message.isTrusted !== true || typeof message.data !== "string") return;
@@ -59,13 +67,17 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 				webview.addEventListener("message", listener);
 			},
 			postMessage(message) { webview.postMessage(JSON.stringify({ connectionId: handshake.connectionId, message })); },
-			close() { if (listener) webview.removeEventListener("message", listener); }
+			close() {
+				try { webview.postMessage(JSON.stringify({ connectionId: handshake.connectionId, close: true })); } catch {}
+				if (listener) webview.removeEventListener("message", listener);
+			}
 		});
 	}
 	webview?.addEventListener("message", connectWindows);
 	target.addEventListener("message", connect);
 	target.addEventListener("pagehide", disconnect);
-	if (webview && target.top === target) webview.postMessage("cocreate:ready");
+	if (webview && target.top === target)
+		webview.postMessage(JSON.stringify({ type: "cocreate:connect" }));
 	return () => {
 		webview?.removeEventListener("message", connectWindows);
 		target.removeEventListener("message", connect);
