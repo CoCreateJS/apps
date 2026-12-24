@@ -244,11 +244,21 @@ internal sealed class NativeEvaluate
 
     private static object? GetTaskResult(Task task)
     {
+        // Non-generic Task instances use the same private result sentinel as Task.CompletedTask.
+        var voidResultType = GetTaskResultType(Task.CompletedTask.GetType());
         for (var type = task.GetType(); type is not null; type = type.BaseType)
             if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
-                return type.GenericTypeArguments[0].IsVisible
-                    ? type.GetProperty("Result")!.GetValue(task)
-                    : null;
+                return type.GenericTypeArguments[0] == voidResultType
+                    ? null
+                    : type.GetProperty("Result")!.GetValue(task);
+        return null;
+    }
+
+    private static Type? GetTaskResultType(Type? type)
+    {
+        for (; type is not null; type = type.BaseType)
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
+                return type.GenericTypeArguments[0];
         return null;
     }
 
