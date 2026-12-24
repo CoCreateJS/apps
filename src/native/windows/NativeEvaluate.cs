@@ -136,7 +136,7 @@ internal sealed class NativeEvaluate
                 if (function.Async) return InvokeFunctionAsync(function, functionArguments);
                 return await InvokeFunctionAsync(function, functionArguments).ConfigureAwait(scope.CaptureContext);
             }
-            var assigned = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
+            var assigned = await EvaluateNodeAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
             binding.Values[path] = assigned;
             return assigned;
         }
@@ -186,7 +186,7 @@ internal sealed class NativeEvaluate
         if (field is { IsInitOnly: true } or { IsLiteral: true })
             throw new SecurityException($"Field is read-only: {path}");
 
-        var assignedValue = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
+        var assignedValue = await EvaluateNodeAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
         scope.CancellationToken.ThrowIfCancellationRequested();
         if (property is not null)
         {
@@ -198,9 +198,6 @@ internal sealed class NativeEvaluate
         field.SetValue(target.Receiver, convertedField.Value);
         return convertedField.Value;
     }
-
-    private async ValueTask<object?> EvaluateArgumentAsync(object? argument, Scope scope) =>
-        await EvaluateNodeAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
 
     private async ValueTask<object?[]> EvaluateArgumentsAsync(object? argument, Scope scope)
     {
