@@ -429,6 +429,17 @@ var asyncGrants = Grants((type, "InvokeTask"), (type, "InvokeTaskNoResult"), (ty
     (typeof(Func<Task<int>>), "Invoke"), (typeof(Func<ValueTask<int>>), "Invoke"),
     (typeof(Func<Task>), "Invoke"), (typeof(Func<ValueTask>), "Invoke"), (typeof(Func<int>), "Invoke"));
 var asyncEvaluator = new NativeEvaluate(asyncGrants);
+var asyncFixture = new NativeFixture(0);
+var asyncBindings = new Dictionary<string, object?>
+{
+    ["fixture"] = asyncFixture,
+    ["future"] = Task.FromResult(21),
+    ["completed"] = Task.FromResult(13),
+    ["nested"] = Task.FromResult<object?>(Task.FromResult(14)),
+    ["valueTask"] = new ValueTask<int>(15),
+    ["emptyTask"] = ValueTask.CompletedTask,
+    ["failure"] = Task.FromException<int>(new InvalidOperationException("async failure"))
+};
 var futureReceiverEvaluator = new NativeEvaluate(Grants((type, "Value"), (type, "Add")));
 Assert(Equals(await futureReceiverEvaluator.EvaluateAsync("$fixture.Value", new Dictionary<string, object?>
 {
@@ -445,24 +456,24 @@ Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 }), 12), "$await accepts ordinary values");
 Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
-    ["$await"] = Task.FromResult(13)
-}), 13), "$await resolves completed Task<T>");
+    ["$await"] = "$completed"
+}, asyncBindings), 13), "$await resolves completed Task<T>");
 Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
-    ["$await"] = Task.FromResult<object?>(Task.FromResult(14))
-}), 14), "$await resolves nested task chains");
+    ["$await"] = "$nested"
+}, asyncBindings), 14), "$await resolves nested task chains");
 Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
-    ["$await"] = new ValueTask<int>(15)
-}), 15), "$await resolves ValueTask<T>");
+    ["$await"] = "$valueTask"
+}, asyncBindings), 15), "$await resolves ValueTask<T>");
 Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
-    ["$await"] = ValueTask.CompletedTask
-}) is null, "$await resolves non-generic ValueTask");
+    ["$await"] = "$emptyTask"
+}, asyncBindings) is null, "$await resolves non-generic ValueTask");
 await AssertThrows<InvalidOperationException>(() => asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
-    ["$await"] = Task.FromException<int>(new InvalidOperationException("async failure"))
-}).AsTask(), "asynchronous exception propagation");
+    ["$await"] = "$failure"
+}, asyncBindings).AsTask(), "asynchronous exception propagation");
 
 var asyncDefinition = new Dictionary<string, object?>
 {
@@ -478,11 +489,9 @@ var asyncDefinition = new Dictionary<string, object?>
 var asyncFunctionResult = (Dictionary<string, object?>)(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
     ["fn"] = asyncDefinition,
-    ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { Task.FromResult(21) } }
-}))!;
+    ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { "$future" } }
+}, asyncBindings))!;
 Assert(Equals(asyncFunctionResult["result"], 21), "async function invocation and parameter binding");
-var asyncFixture = new NativeFixture(0);
-var asyncBindings = new Dictionary<string, object?> { ["fixture"] = asyncFixture };
 var failingAsyncFunction = new Dictionary<string, object?>
 {
     ["$async"] = new Dictionary<string, object?>
@@ -524,11 +533,12 @@ var nestedAsyncDefinition = new Dictionary<string, object?>
         }
     }
 };
+asyncBindings["future"] = Task.FromResult(22);
 var nestedAsyncResult = (Dictionary<string, object?>)(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
     ["fn"] = nestedAsyncDefinition,
-    ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { Task.FromResult(22) } }
-}))!;
+    ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { "$future" } }
+}, asyncBindings))!;
 Assert(Equals(nestedAsyncResult["result"], 22), "nested async functions and return propagation");
 
 var taskCallback = new Dictionary<string, object?>
@@ -611,9 +621,14 @@ var firstGate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuatio
 var secondGate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 var overlappingArray = asyncEvaluator.EvaluateAsync(new object?[]
 {
-    new Dictionary<string, object?> { ["$fixture.WaitFor"] = new object?[] { firstGate.Task, 1 } },
-    new Dictionary<string, object?> { ["$fixture.WaitFor"] = new object?[] { secondGate.Task, 2 } }
-}, asyncBindings).AsTask();
+    new Dictionary<string, object?> { ["$fixture.WaitFor"] = new object?[] { "$firstGate", 1 } },
+    new Dictionary<string, object?> { ["$fixture.WaitFor"] = new object?[] { "$secondGate", 2 } }
+}, new Dictionary<string, object?>
+{
+    ["fixture"] = asyncFixture,
+    ["firstGate"] = firstGate.Task,
+    ["secondGate"] = secondGate.Task
+}).AsTask();
 Assert(NativeFixture.DeferredCount == 2, "array starts asynchronous operations before resolving results");
 secondGate.SetResult(2);
 firstGate.SetResult(1);

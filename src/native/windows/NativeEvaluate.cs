@@ -409,7 +409,9 @@ internal sealed class NativeEvaluate
             call = Expression.Call(Expression.Constant(this),
                 DelegateMethod(nameof(InvokeFunctionFromDelegate)), Expression.Constant(function), values,
                 Expression.Constant(returnType));
-        Expression body = returnType == typeof(void) ? Expression.Block(call, Expression.Empty()) : call;
+        Expression body = returnType == typeof(void)
+            ? Expression.Block(call, Expression.Empty())
+            : call.Type == returnType ? call : Expression.Convert(call, returnType);
         return Expression.Lambda(delegateType, body, parameters).Compile();
     }
 
