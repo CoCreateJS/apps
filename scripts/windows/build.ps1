@@ -36,6 +36,9 @@ try {
     $prepared = & node scripts/prepare.mjs
     if ($LASTEXITCODE -ne 0) { throw "App preparation failed." }
     $env:CoCreateWebDir = (Resolve-Path -LiteralPath ($prepared | Select-Object -Last 1)).Path
+    $metadataOutput = & node scripts/windows/package-metadata.mjs (Join-Path $env:CoCreateWebDir "app.json") $Architecture $Configuration
+    if ($LASTEXITCODE -ne 0) { throw "Windows package identity or version validation failed." }
+    $packageMetadata = $metadataOutput | ConvertFrom-Json
     $packageDir = Join-Path (Split-Path -Parent $env:CoCreateWebDir) "windows/$Architecture/$Configuration"
     $sourceDir = $project.DirectoryName
     if (Test-Path -LiteralPath $packageDir) { Remove-Item -LiteralPath $packageDir -Recurse -Force }
@@ -44,7 +47,7 @@ try {
         Copy-Item -LiteralPath $_.FullName -Destination $packageDir -Recurse -Force
     }
     $project = Get-Item -LiteralPath (Join-Path $packageDir $project.Name)
-    & "$PSScriptRoot/prepare-package.ps1" -WebDir $env:CoCreateWebDir -ProjectDir $packageDir
+    & "$PSScriptRoot/prepare-package.ps1" -WebDir $env:CoCreateWebDir -ProjectDir $packageDir -PackageIdentityName $packageMetadata.appId -PackageVersion $packageMetadata.packageVersion
 } finally {
     Pop-Location
 }
@@ -52,9 +55,9 @@ try {
 if ($Action -eq "Run") {
 	& winapp run $project.FullName -c $Configuration --arch $Architecture
 } else {
-	$outputDir = Join-Path $repoRoot "build/windows"
+	$outputDir = Join-Path $repoRoot "dist/windows"
 	New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
-	$outputPath = Join-Path $outputDir "CoCreateApps-$Architecture.msix"
+	$outputPath = Join-Path $outputDir $packageMetadata.fileName
 	# Store or external-signing workflows should sign the generated package separately.
 	& winapp pack $project.FullName -c $Configuration --arch $Architecture --no-sign --output $outputPath
 }

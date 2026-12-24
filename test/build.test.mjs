@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
+import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
 test('webpack selects separate native entry/output and uploads only with explicit flag', async () => {
@@ -71,6 +72,36 @@ test('app preparation normalizes shared metadata and validates configured artwor
  await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /inside webDir/);
  config.icon = 'images/icon.svg'; await saveConfig(); Config.clear();
  await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /supported raster image/);
+});
+test('Windows package metadata maps stable semantic versions and isolates distribution artifacts', () => {
+ const metadata = createWindowsPackageMetadata({ appId: 'app.cocreate.example', version: '1.2.3' }, 'x64', 'Release');
+ assert.deepEqual(metadata, {
+  appId: 'app.cocreate.example', applicationVersion: '1.2.3', packageVersion: '1.2.3.0',
+  architecture: 'x64', configuration: 'Release', fileName: 'app.cocreate.example-1.2.3-x64-release.msix'
+ });
+ assert.equal(createWindowsPackageMetadata({ appId: 'app.cocreate.example', version: '65535.65535.65535' }, 'x86', 'Debug').packageVersion, '65535.65535.65535.0');
+ assert.equal(createWindowsPackageMetadata({ appId: 'app.cocreate.example', version: '1.2.3' }, 'arm64', 'Release').fileName,
+  'app.cocreate.example-1.2.3-arm64-release.msix');
+ for (const version of ['0.1.0', '1.0.0.0', '01.2.3', '1.65536.0', '1.2.65536', '65536.0.0', '1.2.3-beta.1', '1.2.3+build.4']) {
+  assert.throws(() => createWindowsPackageMetadata({ appId: 'app.cocreate.example', version }, 'x64', 'Release'), /Windows packages require|Windows package version requires/);
+ }
+ for (const appId of ['ab', 'a'.repeat(51), 'bad_name.app', 'con', 'CON.tools', 'app.xn--bad', 'xn--bad', 'app.']) {
+  assert.throws(() => createWindowsPackageMetadata({ appId, version: '1.0.0' }, 'x64', 'Release'), /valid Windows package identity name/);
+ }
+ assert.equal(createWindowsPackageMetadata({ appId: 'a'.repeat(50), version: '1.0.0' }, 'x64', 'Release').appId, 'a'.repeat(50));
+ assert.throws(() => createWindowsPackageMetadata({ appId: 'app.valid', version: '1.0.0' }, 'x64', 'ReleaseCandidate'), /architecture or configuration/);
+});
+test('Windows packaging consumes validated metadata, preserves identity and writes under ignored dist', async () => {
+ const build = await fs.readFile(path.join(root, 'scripts/windows/build.ps1'), 'utf8');
+ const prepare = await fs.readFile(path.join(root, 'scripts/windows/prepare-package.ps1'), 'utf8');
+ assert.match(build, /package-metadata\.mjs/);
+ assert.match(build, /dist\/windows/);
+ assert.match(build, /packageMetadata\.fileName/);
+ assert.match(build, /--no-sign/);
+ assert.match(prepare, /Identity\.Name = \$PackageIdentityName/);
+ assert.match(prepare, /Identity\.Version = \$PackageVersion/);
+ assert.match(prepare, /X500DistinguishedName/);
+ assert.match(prepare, /match the signing certificate/);
 });
 test('project discovery ignores internal Xcode workspaces and rejects ambiguity', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
