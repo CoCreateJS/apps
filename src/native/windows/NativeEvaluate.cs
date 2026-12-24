@@ -11,64 +11,88 @@ namespace CoCreate.Apps;
 internal sealed class NativeEvaluate
 {
     private readonly HashSet<string> authorization;
+    private readonly Func<Func<CancellationToken, ValueTask<object?>>, CancellationToken, ValueTask<object?>>? mainThreadDispatcher;
 
-    internal NativeEvaluate(IEnumerable<string>? nativeAuthorization = null)
+    internal NativeEvaluate(
+        IEnumerable<string>? nativeAuthorization = null,
+        Func<Func<CancellationToken, ValueTask<object?>>, CancellationToken, ValueTask<object?>>? mainThreadDispatcher = null)
     {
         authorization = new HashSet<string>(nativeAuthorization ?? Array.Empty<string>(), StringComparer.Ordinal);
         if (authorization.Contains(null!)) throw new ArgumentException("Authorization entries cannot be null.");
+        this.mainThreadDispatcher = mainThreadDispatcher;
     }
 
-    internal ValueTask<object?> EvaluateAsync(object? ast) => EvaluateAsync(ast, null);
+    internal ValueTask<object?> EvaluateAsync(object? ast) => EvaluateAsync(ast, null, default);
+
+    internal ValueTask<object?> EvaluateAsync(object? ast, IReadOnlyDictionary<string, object?>? initialBindings) =>
+        EvaluateAsync(ast, initialBindings, default);
 
     internal async ValueTask<object?> EvaluateAsync(
-        object? ast, IReadOnlyDictionary<string, object?>? initialBindings)
+        object? ast, IReadOnlyDictionary<string, object?>? initialBindings, CancellationToken cancellationToken)
     {
-        var root = new Scope(null);
+        var root = new Scope(null, cancellationToken);
         if (initialBindings is not null)
             foreach (var binding in initialBindings)
                 root.Values.Add(binding.Key, binding.Value);
 
         try
         {
-            return await EvaluateNodeAsync(ast, root).ConfigureAwait(false);
+            return await ResolveAsyncValueAsync(await EvaluateNodeAsync(ast, root).ConfigureAwait(false), root)
+                .ConfigureAwait(false);
         }
         catch (ReturnControl result)
         {
-            return result.Value;
+            return await ResolveAsyncValueAsync(result.Value, root).ConfigureAwait(false);
         }
     }
 
     private async ValueTask<object?> EvaluateNodeAsync(object? ast, Scope scope)
     {
-        if (ast is string reference && reference.StartsWith('$')) return ReadPath(reference[1..], scope);
+        scope.CancellationToken.ThrowIfCancellationRequested();
+        if (ast is string reference && reference.StartsWith('$'))
+            return await ReadPathAsync(reference[1..], scope).ConfigureAwait(scope.CaptureContext);
         if (ast is null || ast is string || ast is bool || IsNumber(ast)) return ast;
 
         if (ast is IDictionary map)
         {
+            if (map.Count == 1 && map.Contains("$await"))
+                return await ResolveAsyncValueAsync(await EvaluateNodeAsync(map["$await"], scope).ConfigureAwait(scope.CaptureContext), scope)
+                    .ConfigureAwait(scope.CaptureContext);
+            if (map.Count == 1 && map.Contains("$main"))
+                return await EvaluateOnMainAsync(map["$main"], scope).ConfigureAwait(scope.CaptureContext);
             if (map.Count == 1 && map.Contains("$function"))
-                return await CreateFunctionAsync(map["$function"], scope).ConfigureAwait(false);
+                return await CreateFunctionAsync(map["$function"], scope, false).ConfigureAwait(scope.CaptureContext);
             if (map.Count == 1 && map.Contains("$async"))
-                throw new NotSupportedException("AST '$async' is not implemented yet.");
+            {
+                if (map["$async"] is not IDictionary nested || nested.Count != 1 || !nested.Contains("$function"))
+                    throw new ArgumentException("AST '$async' requires a nested '$function' definition.");
+                return await CreateFunctionAsync(nested["$function"], scope, true).ConfigureAwait(scope.CaptureContext);
+            }
 
             var local = new Scope(scope);
             var result = new Dictionary<string, object?>(StringComparer.Ordinal);
             foreach (DictionaryEntry entry in map)
             {
+                scope.CancellationToken.ThrowIfCancellationRequested();
                 if (entry.Key is not string key)
                     throw new ArgumentException("AST object keys must be strings.");
                 if (key == "$return")
-                    throw new ReturnControl(await EvaluateNodeAsync(entry.Value, local).ConfigureAwait(false));
+                    throw new ReturnControl(await EvaluateNodeAsync(entry.Value, local).ConfigureAwait(local.CaptureContext));
                 if (key.StartsWith('$'))
                 {
                     if (key is "$function" or "$async" or "$await" or "$main")
-                        throw new NotSupportedException($"AST operation '{key}' is not implemented yet.");
-                    var value = await InvokeOperationAsync(key[1..], entry.Value, local).ConfigureAwait(false);
+                        throw new ArgumentException($"AST control '{key}' must be the only object entry.");
+                    var value = await InvokeOperationAsync(key[1..], entry.Value, local)
+                        .ConfigureAwait(local.CaptureContext);
                     if (map.Count == 1) return value;
+                    value = await ResolveAsyncValueAsync(value, local).ConfigureAwait(local.CaptureContext);
                     result[key] = value;
                 }
                 else
                 {
-                    var value = await EvaluateNodeAsync(entry.Value, local).ConfigureAwait(false);
+                    var value = await ResolveAsyncValueAsync(
+                        await EvaluateNodeAsync(entry.Value, local).ConfigureAwait(local.CaptureContext), local)
+                        .ConfigureAwait(local.CaptureContext);
                     local.Values[key] = value;
                     result[key] = value;
                 }
@@ -80,7 +104,12 @@ internal sealed class NativeEvaluate
         {
             var result = new List<object?>(list.Count);
             foreach (var item in list)
-                result.Add(await EvaluateNodeAsync(item, scope).ConfigureAwait(false));
+            {
+                scope.CancellationToken.ThrowIfCancellationRequested();
+                result.Add(await EvaluateNodeAsync(item, scope).ConfigureAwait(scope.CaptureContext));
+            }
+            for (var i = 0; i < result.Count; i++)
+                result[i] = await ResolveAsyncValueAsync(result[i], scope).ConfigureAwait(scope.CaptureContext);
             return result;
         }
 
@@ -89,6 +118,7 @@ internal sealed class NativeEvaluate
 
     private async ValueTask<object?> InvokeOperationAsync(string path, object? argument, Scope scope)
     {
+        scope.CancellationToken.ThrowIfCancellationRequested();
         if (!IsMemberPath(path)) throw new ArgumentException($"Invalid native member path: {path}");
 
         var binding = scope.Find(path);
@@ -96,10 +126,11 @@ internal sealed class NativeEvaluate
         {
             if (binding.Values[path] is ASTFunction function)
             {
-                var functionArguments = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(false);
-                return await ExecuteFunctionAsync(function, functionArguments).ConfigureAwait(false);
+                var functionArguments = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
+                if (function.Async) return ExecuteAsyncFunction(function, functionArguments);
+                return await InvokeFunctionAsync(function, functionArguments).ConfigureAwait(scope.CaptureContext);
             }
-            var assigned = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(false);
+            var assigned = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
             binding.Values[path] = assigned;
             return assigned;
         }
@@ -109,14 +140,15 @@ internal sealed class NativeEvaluate
             var type = ResolveType(path);
             if (type is not null)
             {
-                var args = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(false);
+                var args = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
+                scope.CancellationToken.ThrowIfCancellationRequested();
                 return InvokeBest(type.GetConstructors(BindingFlags.Public | BindingFlags.Instance), null, args);
             }
             if (!path.Contains('.')) throw new TypeLoadException($"Authorized native type was not found: {path}");
         }
 
         if (!path.Contains('.')) throw new SecurityException($"Unauthorized constructor: {path}");
-        var target = ResolveTarget(path, scope);
+        var target = await ResolveTargetAsync(path, scope).ConfigureAwait(scope.CaptureContext);
         RequireMember(target.Type, target.Name);
 
         var methods = new List<MethodBase>();
@@ -131,7 +163,8 @@ internal sealed class NativeEvaluate
         }
         if (methods.Count != 0)
         {
-            var args = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(false);
+            var args = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
+            scope.CancellationToken.ThrowIfCancellationRequested();
             return InvokeBest(methods.ToArray(), target.Receiver, args);
         }
 
@@ -147,7 +180,8 @@ internal sealed class NativeEvaluate
         if (field is { IsInitOnly: true } or { IsLiteral: true })
             throw new SecurityException($"Field is read-only: {path}");
 
-        var assignedValue = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(false);
+        var assignedValue = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
+        scope.CancellationToken.ThrowIfCancellationRequested();
         if (property is not null)
         {
             var converted = ConvertValue(assignedValue, property.PropertyType);
@@ -160,19 +194,72 @@ internal sealed class NativeEvaluate
     }
 
     private async ValueTask<object?> EvaluateArgumentAsync(object? argument, Scope scope) =>
-        await EvaluateNodeAsync(argument, scope).ConfigureAwait(false);
+        await EvaluateNodeAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
 
     private async ValueTask<object?[]> EvaluateArgumentsAsync(object? argument, Scope scope)
     {
         if (argument is not IList list)
-            return [await EvaluateNodeAsync(argument, scope).ConfigureAwait(false)];
+            return [await EvaluateNodeAsync(argument, scope).ConfigureAwait(scope.CaptureContext)];
         var values = new object?[list.Count];
         for (var i = 0; i < values.Length; i++)
-            values[i] = await EvaluateNodeAsync(list[i], scope).ConfigureAwait(false);
+            values[i] = await EvaluateNodeAsync(list[i], scope).ConfigureAwait(scope.CaptureContext);
         return values;
     }
 
-    private object? ReadPath(string path, Scope scope)
+    private async ValueTask<object?> ResolveAsyncValueAsync(object? value, Scope scope)
+    {
+        while (true)
+        {
+            scope.CancellationToken.ThrowIfCancellationRequested();
+            if (value is Task task)
+            {
+                await task.WaitAsync(scope.CancellationToken).ConfigureAwait(scope.CaptureContext);
+                value = GetTaskResult(task);
+                continue;
+            }
+            if (value is ValueTask valueTask)
+            {
+                await valueTask.AsTask().WaitAsync(scope.CancellationToken).ConfigureAwait(scope.CaptureContext);
+                value = null;
+                continue;
+            }
+
+            var type = value?.GetType();
+            if (type is { IsGenericType: true } && type.GetGenericTypeDefinition() == typeof(ValueTask<>))
+            {
+                var taskValue = (Task)type.GetMethod("AsTask")!.Invoke(value, null)!;
+                await taskValue.WaitAsync(scope.CancellationToken).ConfigureAwait(scope.CaptureContext);
+                value = GetTaskResult(taskValue);
+                continue;
+            }
+            return value;
+        }
+    }
+
+    private static object? GetTaskResult(Task task)
+    {
+        for (var type = task.GetType(); type is not null; type = type.BaseType)
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
+                return type.GetProperty("Result")!.GetValue(task);
+        return null;
+    }
+
+    private async ValueTask<object?> EvaluateOnMainAsync(object? ast, Scope scope)
+    {
+        var dispatcher = mainThreadDispatcher ??
+            throw new InvalidOperationException("Main-thread dispatcher is not configured.");
+        scope.CancellationToken.ThrowIfCancellationRequested();
+        var result = await dispatcher(async token =>
+        {
+            token.ThrowIfCancellationRequested();
+            var mainScope = new Scope(scope, token, captureContext: true);
+            var value = await EvaluateNodeAsync(ast, mainScope).ConfigureAwait(true);
+            return await ResolveAsyncValueAsync(value, mainScope).ConfigureAwait(true);
+        }, scope.CancellationToken).ConfigureAwait(scope.CaptureContext);
+        return await ResolveAsyncValueAsync(result, scope).ConfigureAwait(scope.CaptureContext);
+    }
+
+    private async ValueTask<object?> ReadPathAsync(string path, Scope scope)
     {
         if (!path.Contains('.'))
         {
@@ -181,11 +268,11 @@ internal sealed class NativeEvaluate
         }
         if (!IsMemberPath(path)) throw new ArgumentException($"Invalid native member path: {path}");
 
-        var target = ResolveTarget(path, scope);
+        var target = await ResolveTargetAsync(path, scope).ConfigureAwait(scope.CaptureContext);
         return ReadMember(target);
     }
 
-    private async ValueTask<ASTFunction> CreateFunctionAsync(object? definition, Scope scope)
+    private async ValueTask<ASTFunction> CreateFunctionAsync(object? definition, Scope scope, bool isAsync)
     {
         if (definition is not IDictionary map || !map.Contains("body") || map.Contains("async"))
             throw new ArgumentException("Invalid AST function definition.");
@@ -204,21 +291,19 @@ internal sealed class NativeEvaluate
         }
 
         var receiver = map.Contains("bind")
-            ? await EvaluateNodeAsync(map["bind"], scope).ConfigureAwait(false)
+            ? await EvaluateNodeAsync(map["bind"], scope).ConfigureAwait(scope.CaptureContext)
             : null;
-        return new ASTFunction(parameters, map["body"], scope, receiver);
+        return new ASTFunction(parameters, map["body"], scope, receiver, isAsync);
     }
 
-    private async ValueTask<object?> ExecuteFunctionAsync(ASTFunction function, object?[] arguments)
+    private async ValueTask<object?> ExecuteFunctionAsync(
+        ASTFunction function, object?[] arguments, CancellationToken? cancellationToken = null)
     {
-        var local = new Scope(function.Scope)
-        {
-            Values =
-            {
-                ["this"] = function.Receiver,
-                ["$this"] = function.Receiver
-            }
-        };
+        var local = cancellationToken is { } token
+            ? new Scope(function.Scope, token, function.Scope.CaptureContext)
+            : new Scope(function.Scope);
+        local.Values["this"] = function.Receiver;
+        local.Values["$this"] = function.Receiver;
         for (var i = 0; i < function.Parameters.Count; i++)
         {
             var name = function.Parameters[i];
@@ -229,7 +314,7 @@ internal sealed class NativeEvaluate
 
         try
         {
-            return await EvaluateNodeAsync(function.Body, local).ConfigureAwait(false);
+            return await EvaluateNodeAsync(function.Body, local).ConfigureAwait(local.CaptureContext);
         }
         catch (ReturnControl result)
         {
@@ -237,14 +322,46 @@ internal sealed class NativeEvaluate
         }
     }
 
+    private ValueTask<object?> InvokeFunctionAsync(ASTFunction function, object?[] arguments) => function.Async
+        ? new ValueTask<object?>(Task.Run(async () =>
+            await ExecuteFunctionAsync(function, arguments).ConfigureAwait(false), function.Scope.CancellationToken))
+        : ExecuteFunctionAsync(function, arguments);
+
     private object? InvokeFunctionFromDelegate(ASTFunction function, object?[] arguments, Type returnType)
     {
-        var result = ExecuteFunctionAsync(function, arguments);
+        if (function.Async)
+            throw new NotSupportedException("An asynchronous AST function requires an asynchronous native delegate.");
+        using var callbackCancellation = function.Scope.CancellationToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(function.Scope.CancellationToken)
+            : new CancellationTokenSource();
+        var result = ExecuteFunctionAsync(function, arguments, callbackCancellation.Token);
         if (!result.IsCompleted)
+        {
+            callbackCancellation.Cancel();
             throw new NotSupportedException("A synchronous native delegate cannot wait for asynchronous AST evaluation.");
+        }
         var value = result.GetAwaiter().GetResult();
         return returnType == typeof(void) ? null : ConvertValue(value, returnType).Value;
     }
+
+    private async Task InvokeTaskCallback(ASTFunction function, object?[] arguments)
+    {
+        var value = await InvokeFunctionAsync(function, arguments).ConfigureAwait(function.Scope.CaptureContext);
+        await ResolveAsyncValueAsync(value, function.Scope).ConfigureAwait(function.Scope.CaptureContext);
+    }
+
+    private async Task<T> InvokeTaskOfTCallback<T>(ASTFunction function, object?[] arguments)
+    {
+        var value = await InvokeFunctionAsync(function, arguments).ConfigureAwait(function.Scope.CaptureContext);
+        value = await ResolveAsyncValueAsync(value, function.Scope).ConfigureAwait(function.Scope.CaptureContext);
+        return (T)ConvertValue(value, typeof(T)).Value!;
+    }
+
+    private ValueTask InvokeValueTaskCallback(ASTFunction function, object?[] arguments) =>
+        new(InvokeTaskCallback(function, arguments));
+
+    private ValueTask<T> InvokeValueTaskOfTCallback<T>(ASTFunction function, object?[] arguments) =>
+        new(InvokeTaskOfTCallback<T>(function, arguments));
 
     private Delegate CreateDelegate(ASTFunction function, Type delegateType)
     {
@@ -262,20 +379,44 @@ internal sealed class NativeEvaluate
             !authorization.Contains($"{TypeName(declaringType)}.Invoke"))
             throw new SecurityException($"Unauthorized callback delegate: {TypeName(delegateType)}");
 
+        var returnType = invoke.ReturnType;
+        var taskType = returnType.IsGenericType ? returnType.GetGenericTypeDefinition() : null;
+        var asynchronous = returnType == typeof(Task) || returnType == typeof(ValueTask) ||
+            taskType == typeof(Task<>) || taskType == typeof(ValueTask<>);
+        if (function.Async && !asynchronous)
+            throw new NotSupportedException("An asynchronous AST function requires an asynchronous native delegate.");
+
         var parameters = invoke.GetParameters()
             .Select(parameter => Expression.Parameter(parameter.ParameterType, parameter.Name)).ToArray();
         var values = Expression.NewArrayInit(typeof(object), parameters.Select(parameter =>
             Expression.Convert(parameter, typeof(object))));
-        var call = Expression.Call(Expression.Constant(this),
-            typeof(NativeEvaluate).GetMethod(nameof(InvokeFunctionFromDelegate), BindingFlags.Instance | BindingFlags.NonPublic)!,
-            Expression.Constant(function), values, Expression.Constant(invoke.ReturnType));
-        Expression body = invoke.ReturnType == typeof(void)
-            ? Expression.Block(call, Expression.Empty())
-            : Expression.Convert(call, invoke.ReturnType);
+        Expression call;
+        if (returnType == typeof(Task))
+            call = Expression.Call(Expression.Constant(this), DelegateMethod(nameof(InvokeTaskCallback)),
+                Expression.Constant(function), values);
+        else if (returnType == typeof(ValueTask))
+            call = Expression.Call(Expression.Constant(this), DelegateMethod(nameof(InvokeValueTaskCallback)),
+                Expression.Constant(function), values);
+        else if (taskType == typeof(Task<>))
+            call = Expression.Call(Expression.Constant(this),
+                DelegateMethod(nameof(InvokeTaskOfTCallback)).MakeGenericMethod(returnType.GetGenericArguments()[0]),
+                Expression.Constant(function), values);
+        else if (taskType == typeof(ValueTask<>))
+            call = Expression.Call(Expression.Constant(this),
+                DelegateMethod(nameof(InvokeValueTaskOfTCallback)).MakeGenericMethod(returnType.GetGenericArguments()[0]),
+                Expression.Constant(function), values);
+        else
+            call = Expression.Call(Expression.Constant(this),
+                DelegateMethod(nameof(InvokeFunctionFromDelegate)), Expression.Constant(function), values,
+                Expression.Constant(returnType));
+        Expression body = returnType == typeof(void) ? Expression.Block(call, Expression.Empty()) : call;
         return Expression.Lambda(delegateType, body, parameters).Compile();
     }
 
-    private Target ResolveTarget(string path, Scope scope)
+    private static MethodInfo DelegateMethod(string name) =>
+        typeof(NativeEvaluate).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private async ValueTask<Target> ResolveTargetAsync(string path, Scope scope)
     {
         var parts = path.Split('.');
         object? receiver = null;
@@ -285,7 +426,6 @@ internal sealed class NativeEvaluate
         if (binding is not null)
         {
             receiver = binding.Values[parts[0]];
-            if (receiver is null) throw new NullReferenceException($"Null native receiver: {parts[0]}");
         }
         else
         {
@@ -303,6 +443,13 @@ internal sealed class NativeEvaluate
 
         for (var i = next; i < parts.Length; i++)
         {
+            scope.CancellationToken.ThrowIfCancellationRequested();
+            if (type is null)
+            {
+                receiver = await ResolveAsyncValueAsync(receiver, scope).ConfigureAwait(scope.CaptureContext);
+                if (receiver is null) throw new NullReferenceException($"Null native receiver in path: {path}");
+                type = receiver.GetType();
+            }
             var target = new Target(type ?? receiver!.GetType(), receiver, parts[i]);
             if (i == parts.Length - 1) return target;
             receiver = ReadMember(target);
@@ -703,10 +850,14 @@ internal sealed class NativeEvaluate
         }
     }
 
-    private sealed class Scope(Scope? parent)
+    private sealed class Scope(Scope? parent, CancellationToken cancellationToken, bool captureContext = false)
     {
         internal readonly Dictionary<string, object?> Values = new(StringComparer.Ordinal);
         private Scope? Parent { get; } = parent;
+        internal CancellationToken CancellationToken { get; } = cancellationToken;
+        internal bool CaptureContext { get; } = captureContext;
+
+        internal Scope(Scope parent) : this(parent, parent.CancellationToken, parent.CaptureContext) { }
 
         internal Scope? Find(string name)
         {
@@ -733,7 +884,8 @@ internal sealed class NativeEvaluate
         internal object? Value { get; } = value;
     }
 
-    private sealed record ASTFunction(IReadOnlyList<string> Parameters, object? Body, Scope Scope, object? Receiver);
+    private sealed record ASTFunction(
+        IReadOnlyList<string> Parameters, object? Body, Scope Scope, object? Receiver, bool Async);
     private sealed record Target(Type Type, object? Receiver, string Name);
     private readonly record struct Conversion(object? Value, int Rank);
     private sealed record Candidate(MethodBase Method, object?[] Arguments, int[] Ranks, Type[] ParameterTypes);

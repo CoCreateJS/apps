@@ -46,8 +46,8 @@ Assert(DeepEquals(await evaluator.EvaluateAsync(new Dictionary<string, object?>
 
 var isolated = new NativeEvaluate();
 await AssertThrows<ArgumentException>(() => isolated.EvaluateAsync("$native").AsTask(), "root isolation");
-await AssertThrows<NotSupportedException>(() => evaluator.EvaluateAsync(
-    new Dictionary<string, object?> { ["$await"] = "$value" }).AsTask(), "deferred await operation");
+Assert(Equals(await evaluator.EvaluateAsync(new Dictionary<string, object?> { ["$await"] = 5 }), 5),
+    "await ordinary value");
 await AssertThrows<SecurityException>(() => evaluator.EvaluateAsync(
     new Dictionary<string, object?> { ["$sample.call"] = Array.Empty<object?>() }).AsTask(), "unauthorized operation");
 await AssertThrows<SecurityException>(() => evaluator.EvaluateAsync("$native.member").AsTask(),
@@ -304,13 +304,10 @@ await AssertThrows<ArgumentException>(() => functionEvaluator.EvaluateAsync(new 
 {
     ["$function"] = new Dictionary<string, object?> { ["async"] = false, ["body"] = null }
 }).AsTask(), "function async flag rejected");
-await AssertThrows<NotSupportedException>(() => functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<ArgumentException>(() => functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
-    ["$async"] = new Dictionary<string, object?>
-    {
-        ["$function"] = new Dictionary<string, object?> { ["body"] = null }
-    }
-}).AsTask(), "async function is deferred to WIN06");
+    ["$async"] = new Dictionary<string, object?>()
+}).AsTask(), "malformed async function wrapper");
 
 var callbackGrants = Grants((type, "Invoke"), (type, "InvokeAction"), (type, "InvokeTwo"),
     (type, "InvokePair"), (type, "Sum"),
@@ -425,6 +422,292 @@ await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants(
         ["$fixture.InvokeThrowing"] = new object?[] { unauthorizedInsideCallback }
     }, callbackBindings).AsTask(), "authorization remains enforced inside callbacks");
 
+var asyncGrants = Grants((type, "InvokeTask"), (type, "InvokeTaskNoResult"), (type, "WaitFor"),
+    (type, "InvokeValueTask"), (type, "InvokeValueTaskNoResult"), (type, "InvokeSync"),
+    (typeof(Func<Task<int>>), "Invoke"), (typeof(Func<ValueTask<int>>), "Invoke"),
+    (typeof(Func<Task>), "Invoke"), (typeof(Func<ValueTask>), "Invoke"), (typeof(Func<int>), "Invoke"));
+var asyncEvaluator = new NativeEvaluate(asyncGrants);
+var futureReceiverEvaluator = new NativeEvaluate(Grants((type, "Value"), (type, "Add")));
+Assert(Equals(await futureReceiverEvaluator.EvaluateAsync("$fixture.Value", new Dictionary<string, object?>
+{
+    ["fixture"] = Task.FromResult(new NativeFixture(20))
+}), 20), "Future-valued native path receiver");
+Assert(Equals(await futureReceiverEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.Add"] = new object?[] { 4 }
+}, new Dictionary<string, object?> { ["fixture"] = Task.FromResult(new NativeFixture(20)) }), 24),
+    "Future-valued native method receiver");
+Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = 12
+}), 12), "$await accepts ordinary values");
+Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = Task.FromResult(13)
+}), 13), "$await resolves completed Task<T>");
+Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = Task.FromResult<object?>(Task.FromResult(14))
+}), 14), "$await resolves nested task chains");
+Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = new ValueTask<int>(15)
+}), 15), "$await resolves ValueTask<T>");
+Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = ValueTask.CompletedTask
+}) is null, "$await resolves non-generic ValueTask");
+await AssertThrows<InvalidOperationException>(() => asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = Task.FromException<int>(new InvalidOperationException("async failure"))
+}).AsTask(), "asynchronous exception propagation");
+
+var asyncDefinition = new Dictionary<string, object?>
+{
+    ["$async"] = new Dictionary<string, object?>
+    {
+        ["$function"] = new Dictionary<string, object?>
+        {
+            ["params"] = new object?[] { "value" },
+            ["body"] = new Dictionary<string, object?> { ["$await"] = "$value" }
+        }
+    }
+};
+var asyncFunctionResult = (Dictionary<string, object?>)(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["fn"] = asyncDefinition,
+    ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { Task.FromResult(21) } }
+}))!;
+Assert(Equals(asyncFunctionResult["result"], 21), "async function invocation and parameter binding");
+var failingAsyncFunction = new Dictionary<string, object?>
+{
+    ["$async"] = new Dictionary<string, object?>
+    {
+        ["$function"] = new Dictionary<string, object?>
+        {
+            ["body"] = new Dictionary<string, object?> { ["$fixture.Throw"] = Array.Empty<object?>() }
+        }
+    }
+};
+await AssertThrows<InvalidOperationException>(() => new NativeEvaluate(Grants((type, "Throw")))
+    .EvaluateAsync(new Dictionary<string, object?>
+    {
+        ["fn"] = failingAsyncFunction,
+        ["result"] = new Dictionary<string, object?> { ["$fn"] = Array.Empty<object?>() }
+    }, asyncBindings).AsTask(), "async function exception propagation");
+
+var nestedAsyncDefinition = new Dictionary<string, object?>
+{
+    ["$async"] = new Dictionary<string, object?>
+    {
+        ["$function"] = new Dictionary<string, object?>
+        {
+            ["params"] = new object?[] { "value" },
+            ["body"] = new Dictionary<string, object?>
+            {
+                ["inner"] = new Dictionary<string, object?>
+                {
+                    ["$async"] = new Dictionary<string, object?>
+                    {
+                        ["$function"] = new Dictionary<string, object?>
+                        {
+                            ["body"] = new Dictionary<string, object?> { ["$await"] = "$value" }
+                        }
+                    }
+                },
+                ["$return"] = new Dictionary<string, object?> { ["$inner"] = Array.Empty<object?>() }
+            }
+        }
+    }
+};
+var nestedAsyncResult = (Dictionary<string, object?>)(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["fn"] = nestedAsyncDefinition,
+    ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { Task.FromResult(22) } }
+}))!;
+Assert(Equals(nestedAsyncResult["result"], 22), "nested async functions and return propagation");
+
+var asyncFixture = new NativeFixture(0);
+var asyncBindings = new Dictionary<string, object?> { ["fixture"] = asyncFixture };
+var taskCallback = new Dictionary<string, object?>
+{
+    ["$async"] = new Dictionary<string, object?>
+    {
+        ["$function"] = new Dictionary<string, object?>
+        {
+            ["body"] = new Dictionary<string, object?> { ["$await"] = "$future" }
+        }
+    }
+};
+var asyncTaskSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+asyncBindings["future"] = asyncTaskSource.Task;
+var taskCallbackEvaluation = asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.InvokeTask"] = new object?[] { taskCallback }
+}, asyncBindings).AsTask();
+asyncTaskSource.SetResult(31);
+Assert(Equals(await taskCallbackEvaluation, 31), "Task<T>-returning native delegate");
+
+var valueTaskSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+asyncBindings["future"] = new ValueTask<int>(valueTaskSource.Task);
+var valueTaskCallback = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["body"] = new Dictionary<string, object?> { ["$await"] = "$future" }
+    }
+};
+var valueTaskCallbackEvaluation = asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.InvokeValueTask"] = new object?[] { valueTaskCallback }
+}, asyncBindings).AsTask();
+valueTaskSource.SetResult(32);
+Assert(Equals(await valueTaskCallbackEvaluation, 32), "ValueTask<T>-returning native delegate");
+
+var noResultCallback = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["body"] = new Dictionary<string, object?> { ["$return"] = null }
+    }
+};
+Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.InvokeTaskNoResult"] = new object?[] { noResultCallback }
+}, asyncBindings) is null, "Task-returning void callback");
+Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.InvokeValueTaskNoResult"] = new object?[] { noResultCallback }
+}, asyncBindings) is null, "ValueTask-returning void callback");
+
+var syncCallbackSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+asyncBindings["pending"] = syncCallbackSource.Task;
+var incompleteSyncCallback = new Dictionary<string, object?>
+{
+    ["$function"] = new Dictionary<string, object?>
+    {
+        ["body"] = new Dictionary<string, object?> { ["$await"] = "$pending" }
+    }
+};
+await AssertThrows<NotSupportedException>(() => asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.InvokeSync"] = new object?[] { incompleteSyncCallback }
+}, asyncBindings).AsTask(), "synchronous callback rejects incomplete evaluation");
+Assert(!syncCallbackSource.Task.IsCompleted, "synchronous callback did not cancel borrowed task");
+
+var firstArraySource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+var secondArraySource = Task.FromResult(42);
+var arrayEvaluation = asyncEvaluator.EvaluateAsync(new object?[] { "$first", "$second", 43 },
+    new Dictionary<string, object?> { ["first"] = firstArraySource.Task, ["second"] = secondArraySource }).AsTask();
+firstArraySource.SetResult(41);
+var orderedArray = (IList)(await arrayEvaluation)!;
+Assert(Equals(orderedArray[0], 41) && Equals(orderedArray[1], 42) && Equals(orderedArray[2], 43),
+    "array awaits preserve input order");
+
+NativeFixture.DeferredCount = 0;
+var firstGate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+var secondGate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+var overlappingArray = asyncEvaluator.EvaluateAsync(new object?[]
+{
+    new Dictionary<string, object?> { ["$fixture.WaitFor"] = new object?[] { firstGate.Task, 1 } },
+    new Dictionary<string, object?> { ["$fixture.WaitFor"] = new object?[] { secondGate.Task, 2 } }
+}, asyncBindings).AsTask();
+Assert(NativeFixture.DeferredCount == 2, "array starts asynchronous operations before resolving results");
+secondGate.SetResult(2);
+firstGate.SetResult(1);
+var overlappingResults = (IList)(await overlappingArray)!;
+Assert(Equals(overlappingResults[0], 1) && Equals(overlappingResults[1], 2),
+    "concurrent array results retain input ordering");
+
+var borrowedSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+using var cancellation = new CancellationTokenSource();
+var borrowedBindings = new Dictionary<string, object?> { ["pending"] = borrowedSource.Task };
+var cancelledWait = asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = "$pending"
+}, borrowedBindings, cancellation.Token).AsTask();
+cancellation.Cancel();
+await AssertThrows<OperationCanceledException>(() => cancelledWait, "cancellation during await");
+Assert(!borrowedSource.Task.IsCanceled, "cancelling a borrowed task wait preserves the task");
+var survivingWait = asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = "$pending"
+}, borrowedBindings).AsTask();
+borrowedSource.SetResult(51);
+Assert(Equals(await survivingWait, 51), "borrowed task remains usable by another evaluation");
+
+using var alreadyCancelled = new CancellationTokenSource();
+alreadyCancelled.Cancel();
+await AssertThrows<OperationCanceledException>(() => asyncEvaluator.EvaluateAsync(1, null, alreadyCancelled.Token).AsTask(),
+    "cancellation before evaluation");
+
+NativeFixture.BumpCount = 0;
+var cancelBetweenOperations = new NativeEvaluate(Grants((type, "Bump")));
+var operationSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+using var operationCancellation = new CancellationTokenSource();
+var cancelledOperations = cancelBetweenOperations.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["wait"] = new Dictionary<string, object?> { ["$await"] = "$pending" },
+    ["after"] = new Dictionary<string, object?> { [$"${typeName}.Bump"] = Array.Empty<object?>() }
+}, new Dictionary<string, object?> { ["pending"] = operationSource.Task }, operationCancellation.Token).AsTask();
+operationCancellation.Cancel();
+await AssertThrows<OperationCanceledException>(() => cancelledOperations, "cancellation between AST operations");
+Assert(NativeFixture.BumpCount == 0, "cancelled evaluation stopped before the next operation");
+
+var dispatchCount = 0;
+var mainEvaluator = new NativeEvaluate(null, async (work, token) =>
+{
+    dispatchCount++;
+    token.ThrowIfCancellationRequested();
+    return await work(token);
+});
+Assert(DeepEquals(await mainEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$main"] = new Dictionary<string, object?> { ["answer"] = 61 }
+}), new Dictionary<string, object?> { ["answer"] = 61 }) && dispatchCount == 1,
+    "injected UI dispatcher executes and returns values");
+await AssertThrows<SecurityException>(() => mainEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$main"] = new Dictionary<string, object?> { ["$notAuthorized"] = true }
+}).AsTask(), "exception propagation from dispatched evaluation");
+await AssertThrows<InvalidOperationException>(() => new NativeEvaluate(null,
+    (work, token) => ValueTask.FromException<object?>(new InvalidOperationException("dispatcher stopped")))
+    .EvaluateAsync(new Dictionary<string, object?> { ["$main"] = 1 }).AsTask(), "dispatcher failure propagation");
+
+var queuedWork = new TaskCompletionSource<Func<CancellationToken, ValueTask<object?>>>(
+    TaskCreationOptions.RunContinuationsAsynchronously);
+using var queuedCancellation = new CancellationTokenSource();
+var queuedEvaluator = new NativeEvaluate(null, async (work, token) =>
+{
+    queuedWork.TrySetResult(work);
+    await Task.Delay(Timeout.Infinite, token);
+    return await work(token);
+});
+var queuedEvaluation = queuedEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$main"] = new Dictionary<string, object?> { ["unrun"] = true }
+}, null, queuedCancellation.Token).AsTask();
+await queuedWork.Task;
+queuedCancellation.Cancel();
+await AssertThrows<OperationCanceledException>(() => queuedEvaluation, "cancellation of queued UI work");
+
+var asyncUnauthorizedFunction = new Dictionary<string, object?>
+{
+    ["$async"] = new Dictionary<string, object?>
+    {
+        ["$function"] = new Dictionary<string, object?>
+        {
+            ["body"] = new Dictionary<string, object?> { ["$fixture.Throw"] = Array.Empty<object?>() }
+        }
+    }
+};
+await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants(
+    (type, "InvokeTask"), (typeof(Func<Task<int>>), "Invoke")))
+    .EvaluateAsync(new Dictionary<string, object?>
+    {
+        ["$fixture.InvokeTask"] = new object?[] { asyncUnauthorizedFunction }
+    }, asyncBindings).AsTask(), "authorization remains enforced in async callbacks");
+
 static IEnumerable<string> Grants(params (Type Type, string Member)[] members)
 {
     foreach (var group in members.GroupBy(item => item.Type))
@@ -444,6 +727,13 @@ static async Task Check(string name, object? ast, object? expected)
 
 static bool DeepEquals(object? left, object? right)
 {
+    if (left is IDictionary leftMap && right is IDictionary rightMap)
+    {
+        if (leftMap.Count != rightMap.Count) return false;
+        foreach (DictionaryEntry entry in leftMap)
+            if (!rightMap.Contains(entry.Key) || !DeepEquals(entry.Value, rightMap[entry.Key])) return false;
+        return true;
+    }
     if (left is IList leftList && right is IList rightList)
     {
         if (leftList.Count != rightList.Count) return false;

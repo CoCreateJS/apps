@@ -23,6 +23,7 @@ public sealed class NativeFixture : FixtureBase
     public static string StaticProperty { get; set; } = "initial";
     public static int StaticField;
     public static int BumpCount;
+    public static int DeferredCount;
 
     public int Add(int value) => Value + value;
     public static string StaticEcho(string value) => value;
@@ -51,6 +52,17 @@ public sealed class NativeFixture : FixtureBase
     public int InvokeTwo(Func<int, int> first, Func<int, int> second, int value) => first(value) + second(value);
     public int InvokePair(Func<int, int, int> callback, int first, int second) => callback(first, second);
     public int InvokeThrowing(Func<int, int> callback) => callback(1);
+    public Task<int> InvokeTask(Func<Task<int>> callback) => callback();
+    public Task InvokeTaskNoResult(Func<Task> callback) => callback();
+    public ValueTask<int> InvokeValueTask(Func<ValueTask<int>> callback) => callback();
+    public ValueTask InvokeValueTaskNoResult(Func<ValueTask> callback) => callback();
+    public int InvokeSync(Func<int> callback) => callback();
+    public async Task<int> WaitFor(Task<int> signal, int value)
+    {
+        Interlocked.Increment(ref DeferredCount);
+        await signal.ConfigureAwait(false);
+        return value;
+    }
     public int Sum(int first, int second) => first + second;
     public string CallbackOverload(Func<int, int> callback) => "int callback";
     public string CallbackOverload(Func<long, long> callback) => "long callback";
