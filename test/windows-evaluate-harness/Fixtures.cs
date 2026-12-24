@@ -54,6 +54,7 @@ public sealed class NativeFixture : FixtureBase
     public int InvokeThrowing(Func<int, int> callback) => callback(1);
     public Task<int> InvokeTask(Func<Task<int>> callback) => callback();
     public Task InvokeTaskNoResult(Func<Task> callback) => callback();
+    public async Task CompleteAsync() { await Task.Yield(); }
     public ValueTask<int> InvokeValueTask(Func<ValueTask<int>> callback) => callback();
     public ValueTask InvokeValueTaskNoResult(Func<ValueTask> callback) => callback();
     public int InvokeSync(Func<int> callback) => callback();

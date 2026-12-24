@@ -240,7 +240,9 @@ internal sealed class NativeEvaluate
     {
         for (var type = task.GetType(); type is not null; type = type.BaseType)
             if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Task<>))
-                return type.GetProperty("Result")!.GetValue(task);
+                return type.GenericTypeArguments[0].IsVisible
+                    ? type.GetProperty("Result")!.GetValue(task)
+                    : null;
         return null;
     }
 

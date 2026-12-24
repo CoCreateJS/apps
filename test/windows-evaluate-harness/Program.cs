@@ -424,7 +424,7 @@ await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants(
         ["$fixture.InvokeThrowing"] = new object?[] { unauthorizedInsideCallback }
     }, callbackBindings).AsTask(), "authorization remains enforced inside callbacks");
 
-var asyncGrants = Grants((type, "InvokeTask"), (type, "InvokeTaskNoResult"), (type, "WaitFor"),
+var asyncGrants = Grants((type, "InvokeTask"), (type, "InvokeTaskNoResult"), (type, "CompleteAsync"), (type, "WaitFor"),
     (type, "InvokeValueTask"), (type, "InvokeValueTaskNoResult"), (type, "InvokeSync"),
     (typeof(Func<Task<int>>), "Invoke"), (typeof(Func<ValueTask<int>>), "Invoke"),
     (typeof(Func<Task>), "Invoke"), (typeof(Func<ValueTask>), "Invoke"), (typeof(Func<int>), "Invoke"));
@@ -436,6 +436,9 @@ var asyncBindings = new Dictionary<string, object?>
     ["future"] = Task.FromResult(21),
     ["completed"] = Task.FromResult(13),
     ["nested"] = Task.FromResult<object?>(Task.FromResult(14)),
+    ["completedTask"] = Task.CompletedTask,
+    ["genericThroughBase"] = (Task)Task.FromResult(19),
+    ["nestedVoidTask"] = Task.FromResult<object?>(Task.CompletedTask),
     ["valueTask"] = new ValueTask<int>(15),
     ["emptyTask"] = ValueTask.CompletedTask,
     ["failure"] = Task.FromException<int>(new InvalidOperationException("async failure"))
@@ -462,6 +465,22 @@ Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
     ["$await"] = "$nested"
 }, asyncBindings), 14), "$await resolves nested task chains");
+Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = "$completedTask"
+}, asyncBindings) is null, "$await resolves Task.CompletedTask to null");
+Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$fixture.CompleteAsync"] = Array.Empty<object?>()
+}, asyncBindings) is null, "non-generic async Task method resolves to null");
+Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = "$genericThroughBase"
+}, asyncBindings), 19), "generic Task result survives a base Task binding");
+Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = "$nestedVoidTask"
+}, asyncBindings) is null, "nested non-generic Task resolves to null");
 Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
     ["$await"] = "$valueTask"
@@ -474,6 +493,13 @@ await AssertThrows<InvalidOperationException>(() => asyncEvaluator.EvaluateAsync
 {
     ["$await"] = "$failure"
 }, asyncBindings).AsTask(), "asynchronous exception propagation");
+using var cancelledTaskSource = new CancellationTokenSource();
+cancelledTaskSource.Cancel();
+asyncBindings["cancelledTask"] = Task.FromCanceled<int>(cancelledTaskSource.Token);
+await AssertThrows<OperationCanceledException>(() => asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["$await"] = "$cancelledTask"
+}, asyncBindings).AsTask(), "cancelled generic Task propagates cancellation");
 
 var asyncDefinition = new Dictionary<string, object?>
 {
