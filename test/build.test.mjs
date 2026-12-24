@@ -103,6 +103,46 @@ test('Windows packaging consumes validated metadata, preserves identity and writ
  assert.match(prepare, /X500DistinguishedName/);
  assert.match(prepare, /match the signing certificate/);
 });
+test('Android build forwards prepared assets to Gradle as one path-safe property', { skip: process.platform === 'win32' }, async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps android build ')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const repo = path.join(temp, 'repository with spaces');
+ const bin = path.join(temp, 'tools with spaces');
+ const javaHome = path.join(temp, 'jdk 17');
+ const prepared = path.join(repo, 'prepared app assets');
+ const preparedRelative = path.join(repo, 'relative prepared assets');
+ const android = path.join(repo, 'src/native/android');
+ const scriptDir = path.join(repo, 'scripts/android');
+ await fs.mkdir(bin, { recursive: true }); await fs.mkdir(path.join(javaHome, 'bin'), { recursive: true });
+ await fs.mkdir(prepared, { recursive: true }); await fs.writeFile(path.join(prepared, 'app.json'), '{}');
+ await fs.mkdir(preparedRelative, { recursive: true }); await fs.writeFile(path.join(preparedRelative, 'app.json'), '{}');
+ await fs.mkdir(android, { recursive: true }); await fs.mkdir(scriptDir, { recursive: true });
+ await fs.copyFile(path.join(root, 'scripts/android/build.sh'), path.join(scriptDir, 'build.sh'));
+ await fs.copyFile(path.join(root, 'scripts/android/env.sh'), path.join(scriptDir, 'env.sh'));
+ const argsLog = path.join(temp, 'gradle args.log'); const npmLog = path.join(temp, 'npm calls.log');
+ const writeTool = async (name, body, destination = bin) => {
+  const file = path.join(destination, name); await fs.writeFile(file, `#!/bin/sh\n${body}\n`); await fs.chmod(file, 0o755);
+ };
+ await writeTool('npm', 'printf "%s\\n" "$*" >> "$NPM_LOG"');
+ await writeTool('node', 'printf "%s\\n" "$PREPARED_OUTPUT"');
+ await writeTool('java', 'exit 0', path.join(javaHome, 'bin'));
+ await writeTool('javac', 'echo "javac 17.0.10"', path.join(javaHome, 'bin'));
+ await fs.writeFile(path.join(android, 'gradlew'), '#!/bin/sh\nprintf "%s\\0" "$@" > "$GRADLE_ARGS"\n');
+ await fs.chmod(path.join(android, 'gradlew'), 0o755);
+ const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, JAVA_HOME: javaHome, ANDROID_SDK_ROOT: path.join(temp, 'Android SDK with spaces'), PREPARED_OUTPUT: prepared, GRADLE_ARGS: argsLog, NPM_LOG: npmLog };
+ const run = (variant, extra = {}) => spawnSync('/bin/bash', [path.join(scriptDir, 'build.sh'), variant], { cwd: temp, env: { ...env, ...extra }, encoding: 'utf8' });
+ let result = run('debug');
+ assert.equal(result.status, 0, result.stderr);
+ let args = (await fs.readFile(argsLog)).toString().split('\0').filter(Boolean);
+ assert.deepEqual(args, ['--no-daemon', `-PappsAssets=${prepared}`, ':app:assembleDebug']);
+ result = run('release', { COCREATE_APPS_ASSETS: path.relative(repo, preparedRelative) });
+ assert.equal(result.status, 0, result.stderr);
+ args = (await fs.readFile(argsLog)).toString().split('\0').filter(Boolean);
+ assert.deepEqual(args, ['--no-daemon', `-PappsAssets=${preparedRelative}`, ':app:bundleRelease']);
+ assert.equal((await fs.readFile(npmLog, 'utf8')).trim().split('\n').length, 1);
+ result = run('debug', { COCREATE_APPS_ASSETS: path.join(repo, 'missing assets') });
+ assert.notEqual(result.status, 0);
+ assert.match(result.stderr, /Prepared Android app assets are missing or invalid/);
+});
 test('project discovery ignores internal Xcode workspaces and rejects ambiguity', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  await fs.mkdir(path.join(temp, 'App.xcodeproj/project.xcworkspace'), { recursive: true });

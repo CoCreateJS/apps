@@ -23,13 +23,27 @@ if [[ ! -x "$ANDROID_PROJECT/gradlew" ]]; then
 	exit 1
 fi
 
+if [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
+	(cd -- "$REPO_ROOT" && npm run build:native)
+	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs)"
+fi
+if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then
+	COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"
+fi
+if [[ ! -d "$COCREATE_APPS_ASSETS" || ! -f "$COCREATE_APPS_ASSETS/app.json" ]]; then
+	echo "Prepared Android app assets are missing or invalid: $COCREATE_APPS_ASSETS (expected app.json)." >&2
+	echo "Run npm run apps:prepare or set COCREATE_APPS_ASSETS to a prepared web directory." >&2
+	exit 1
+fi
+COCREATE_APPS_ASSETS="$(cd -- "$COCREATE_APPS_ASSETS" && pwd -P)"
+
 source "$SCRIPT_DIR/env.sh"
 use_android_jdk
 
 use_android_sdk
 
 cd "$ANDROID_PROJECT"
-./gradlew --no-daemon :app:"$TASK"
+./gradlew --no-daemon "-PappsAssets=$COCREATE_APPS_ASSETS" ":app:$TASK"
 if [[ "$VARIANT" == "debug" ]]; then
 	echo "Debug APK: $ANDROID_PROJECT/app/build/outputs/apk/debug/app-debug.apk"
 else
