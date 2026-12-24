@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Security;
 
 namespace CoCreate.Apps;
 
@@ -12,7 +13,7 @@ internal sealed class NativeEvaluate
 
     internal NativeEvaluate(IEnumerable<string>? nativeAuthorization = null)
     {
-        authorization = new HashSet<string>(nativeAuthorization ?? [], StringComparer.Ordinal);
+        authorization = new HashSet<string>(nativeAuthorization ?? Array.Empty<string>(), StringComparer.Ordinal);
         if (authorization.Contains(null!)) throw new ArgumentException("Authorization entries cannot be null.");
     }
 
@@ -53,6 +54,8 @@ internal sealed class NativeEvaluate
                     throw new ReturnControl(await EvaluateNodeAsync(entry.Value, local).ConfigureAwait(false));
                 if (key.StartsWith('$'))
                 {
+                    if (key is "$function" or "$async" or "$await" or "$main")
+                        throw new NotSupportedException($"AST operation '{key}' is not implemented yet.");
                     var value = await InvokeOperationAsync(key[1..], entry.Value, local).ConfigureAwait(false);
                     if (map.Count == 1) return value;
                     result[key] = value;
@@ -98,6 +101,7 @@ internal sealed class NativeEvaluate
                 var args = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(false);
                 return InvokeBest(type.GetConstructors(BindingFlags.Public | BindingFlags.Instance), null, args);
             }
+            if (!path.Contains('.')) throw new TypeLoadException($"Authorized native type was not found: {path}");
         }
 
         if (!path.Contains('.')) throw new SecurityException($"Unauthorized constructor: {path}");
@@ -106,9 +110,11 @@ internal sealed class NativeEvaluate
 
         var methods = new List<MethodBase>();
         var unauthorizedMethod = false;
-        foreach (var method in target.Type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static))
+        foreach (var method in target.Type.GetMethods(BindingFlags.Public | BindingFlags.Instance |
+                     BindingFlags.Static | BindingFlags.FlattenHierarchy))
         {
-            if (method.Name != target.Name || method.IsStatic != (target.Receiver is null)) continue;
+            if (method.ContainsGenericParameters || method.Name != target.Name ||
+                method.IsStatic != (target.Receiver is null)) continue;
             if (IsAuthorizedMember(target.Type, method)) methods.Add(method);
             else unauthorizedMethod = true;
         }
@@ -118,33 +124,28 @@ internal sealed class NativeEvaluate
             return InvokeBest(methods.ToArray(), target.Receiver, args);
         }
 
-        var assignedValue = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(false);
-        try
+        var property = FindProperty(target, write: true, out var unauthorizedProperty);
+        var unauthorizedField = false;
+        var field = property is null ? FindField(target, out unauthorizedField) : null;
+        if (property is null && field is null)
         {
-            var property = FindProperty(target, write: true, out var unauthorizedProperty);
-            if (property is not null)
-            {
-                var setter = property.GetSetMethod();
-                var converted = ConvertValue(assignedValue, property.PropertyType);
-                InvokeMember(setter!, target.Receiver, [converted.Value]);
-                return converted.Value;
-            }
-            var field = FindField(target, out var unauthorizedField);
-            if (field is not null)
-            {
-                if (field.IsInitOnly || field.IsLiteral) throw new SecurityException($"Field is read-only: {path}");
-                var converted = ConvertValue(assignedValue, field.FieldType);
-                field.SetValue(target.Receiver, converted.Value);
-                return converted.Value;
-            }
             if (unauthorizedMethod || unauthorizedProperty || unauthorizedField)
                 throw new SecurityException($"Unauthorized member: {path}");
+            throw new MissingMemberException($"No public writable member: {path}");
         }
-        catch (MissingMemberException) when (unauthorizedMethod)
+        if (field is { IsInitOnly: true } or { IsLiteral: true })
+            throw new SecurityException($"Field is read-only: {path}");
+
+        var assignedValue = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(false);
+        if (property is not null)
         {
-            throw new SecurityException($"Unauthorized method: {path}");
+            var converted = ConvertValue(assignedValue, property.PropertyType);
+            InvokeMember(property.GetSetMethod()!, target.Receiver, [converted.Value]);
+            return converted.Value;
         }
-        throw new MissingMemberException($"No public writable member: {path}");
+        var convertedField = ConvertValue(assignedValue, field!.FieldType);
+        field.SetValue(target.Receiver, convertedField.Value);
+        return convertedField.Value;
     }
 
     private async ValueTask<object?> EvaluateArgumentAsync(object? argument, Scope scope) =>
@@ -162,11 +163,12 @@ internal sealed class NativeEvaluate
 
     private object? ReadPath(string path, Scope scope)
     {
-        if (!IsMemberPath(path))
+        if (!path.Contains('.'))
         {
             if (scope.TryGet(path, out var value)) return value;
             throw new ArgumentException($"Unknown scope reference: ${path}");
         }
+        if (!IsMemberPath(path)) throw new ArgumentException($"Invalid native member path: {path}");
 
         var target = ResolveTarget(path, scope);
         return ReadMember(target);
@@ -188,7 +190,7 @@ internal sealed class NativeEvaluate
         {
             for (var count = parts.Length - 1; count > 0; count--)
             {
-                var typeName = string.Join('.', parts, 0, count);
+                var typeName = string.Join(".", parts, 0, count);
                 if (!authorization.Contains(typeName)) continue;
                 type = ResolveType(typeName);
                 if (type is null) continue;
@@ -226,34 +228,30 @@ internal sealed class NativeEvaluate
     private PropertyInfo? FindProperty(Target target, bool write, out bool unauthorized)
     {
         unauthorized = false;
-        var candidates = target.Type.GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+        var candidates = target.Type.GetProperties(BindingFlags.Public | BindingFlags.Instance |
+                BindingFlags.Static | BindingFlags.FlattenHierarchy)
             .Where(property => property.Name == target.Name && property.GetIndexParameters().Length == 0)
-            .Select(property => (Property: property, Accessor: write ? property.GetSetMethod() : property.GetGetMethod()))
+            .Select(property => (Property: property,
+                Accessor: write ? property.GetSetMethod(nonPublic: true) : property.GetGetMethod(nonPublic: true)))
             .Where(candidate => candidate.Accessor is not null && candidate.Accessor.IsStatic == (target.Receiver is null))
             .OrderByDescending(candidate => InheritanceDepth(candidate.Property.DeclaringType));
-        foreach (var candidate in candidates)
-        {
-            if (!IsAuthorizedMember(target.Type, candidate.Property))
-            {
-                unauthorized = true;
-                continue;
-            }
-            return candidate.Property;
-        }
-        return null;
+        var candidate = candidates.FirstOrDefault().Property;
+        if (candidate is null) return null;
+        if ((write ? candidate.GetSetMethod() : candidate.GetGetMethod()) is null) return null;
+        if (!IsAuthorizedMember(target.Type, candidate)) unauthorized = true;
+        return unauthorized ? null : candidate;
     }
 
     private FieldInfo? FindField(Target target, out bool unauthorized)
     {
         unauthorized = false;
-        foreach (var field in target.Type.GetFields(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
-                     .Where(field => field.Name == target.Name && field.IsStatic == (target.Receiver is null))
-                     .OrderByDescending(field => InheritanceDepth(field.DeclaringType)))
-        {
-            if (IsAuthorizedMember(target.Type, field)) return field;
-            unauthorized = true;
-        }
-        return null;
+        var field = target.Type.GetFields(BindingFlags.Public | BindingFlags.Instance |
+                BindingFlags.Static | BindingFlags.FlattenHierarchy)
+            .Where(field => field.Name == target.Name && field.IsStatic == (target.Receiver is null))
+            .OrderByDescending(field => InheritanceDepth(field.DeclaringType)).FirstOrDefault();
+        if (field is null) return null;
+        if (!IsAuthorizedMember(target.Type, field)) unauthorized = true;
+        return unauthorized ? null : field;
     }
 
     private object? InvokeBest(MethodBase[] candidates, object? receiver, object?[] args)
@@ -277,7 +275,9 @@ internal sealed class NativeEvaluate
 
             var converted = new object?[parameters.Length];
             var ranks = new int[args.Length];
-            var effectiveTypes = new Type[args.Length];
+            var effectiveTypes = new Type[expanded ? args.Length + 1 : args.Length];
+            if (expanded)
+                converted[^1] = Array.CreateInstance(parameters[^1].ParameterType.GetElementType()!, args.Length - fixedCount);
             var valid = true;
             for (var i = 0; i < args.Length; i++)
             {
@@ -293,16 +293,13 @@ internal sealed class NativeEvaluate
                 ranks[i] = conversion.Rank;
                 if (expanded && i >= fixedCount)
                 {
-                    var array = (Array?)converted[^1];
-                    if (array is null)
-                    {
-                        array = Array.CreateInstance(parameters[^1].ParameterType.GetElementType()!, args.Length - fixedCount);
-                        converted[^1] = array;
-                    }
+                    var array = (Array)converted[^1]!;
                     array.SetValue(conversion.Value, i - fixedCount);
                 }
                 else converted[i] = conversion.Value;
             }
+            if (valid && expanded)
+                effectiveTypes[^1] = parameters[^1].ParameterType.GetElementType()!;
             if (valid) matches.Add(new Candidate(method, converted, ranks, effectiveTypes));
         }
 
@@ -409,13 +406,16 @@ internal sealed class NativeEvaluate
 
     private static bool TryListType(Type target, out Type element)
     {
-        if (target.IsGenericType && target.GetGenericTypeDefinition() is var definition &&
-            (definition == typeof(List<>) || definition == typeof(IEnumerable<>) ||
-             definition == typeof(ICollection<>) || definition == typeof(IList<>) ||
-             definition == typeof(IReadOnlyCollection<>) || definition == typeof(IReadOnlyList<>)))
+        if (target.IsGenericType)
         {
-            element = target.GetGenericArguments()[0];
-            return true;
+            var definition = target.GetGenericTypeDefinition();
+            if (definition == typeof(List<>) || definition == typeof(IEnumerable<>) ||
+                definition == typeof(ICollection<>) || definition == typeof(IList<>) ||
+                definition == typeof(IReadOnlyCollection<>) || definition == typeof(IReadOnlyList<>))
+            {
+                element = target.GetGenericArguments()[0];
+                return true;
+            }
         }
         element = null!;
         return false;
@@ -427,14 +427,27 @@ internal sealed class NativeEvaluate
         {
             if (target == typeof(BigInteger)) return integer;
             if (target == typeof(decimal)) return checked((decimal)integer);
-            if (target == typeof(double)) return (double)integer;
+            if (target == typeof(double))
+            {
+                var result = (double)integer;
+                if (!double.IsFinite(result)) throw new OverflowException();
+                return result;
+            }
             if (target == typeof(float))
             {
                 var floating = (float)integer;
                 if (!float.IsFinite(floating)) throw new OverflowException();
                 return floating;
             }
-            return Convert.ChangeType(checked((long)integer), target, CultureInfo.InvariantCulture)!;
+            return target == typeof(byte) ? checked((byte)integer) :
+                target == typeof(sbyte) ? checked((sbyte)integer) :
+                target == typeof(short) ? checked((short)integer) :
+                target == typeof(ushort) ? checked((ushort)integer) :
+                target == typeof(int) ? checked((int)integer) :
+                target == typeof(uint) ? checked((uint)integer) :
+                target == typeof(long) ? checked((long)integer) :
+                target == typeof(ulong) ? checked((ulong)integer) :
+                throw new InvalidCastException();
         }
         if (target == typeof(BigInteger))
         {
@@ -462,6 +475,8 @@ internal sealed class NativeEvaluate
             if (target == typeof(decimal)) return checked((decimal)number);
             return Convert.ChangeType(number, target, CultureInfo.InvariantCulture)!;
         }
+        if (IsIntegralType(target) && value is decimal fractional && fractional != decimal.Truncate(fractional))
+            throw new ArgumentException("Fractional numeric conversion.");
         if (target == typeof(float))
         {
             var result = Convert.ToSingle(value, CultureInfo.InvariantCulture);
@@ -479,6 +494,10 @@ internal sealed class NativeEvaluate
         type == typeof(float) || type == typeof(double) || type == typeof(decimal) || type == typeof(BigInteger);
 
     private static bool IsNumber(object value) => IsNumberType(value.GetType());
+
+    private static bool IsIntegralType(Type type) => type == typeof(byte) || type == typeof(sbyte) ||
+        type == typeof(short) || type == typeof(ushort) || type == typeof(int) || type == typeof(uint) ||
+        type == typeof(long) || type == typeof(ulong) || type == typeof(BigInteger);
 
     private static bool IsWidening(Type source, Type target)
     {
@@ -499,15 +518,18 @@ internal sealed class NativeEvaluate
     {
         if (!authorization.Contains(name)) throw new SecurityException($"Unauthorized type: {name}");
         var resolved = Type.GetType(name, throwOnError: false, ignoreCase: false);
-        if (resolved is null)
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-                if ((resolved = assembly.GetType(name, throwOnError: false, ignoreCase: false)) is not null) break;
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            var candidate = assembly.GetType(name, throwOnError: false, ignoreCase: false);
+            if (candidate is null) continue;
+            if (resolved is not null && resolved != candidate)
+                throw new SecurityException($"Native type name is ambiguous across loaded assemblies: {name}");
+            resolved = candidate;
+        }
         if (resolved is not null && !resolved.IsVisible)
             throw new SecurityException($"Native type is not public: {name}");
         return resolved;
     }
-
-    private Target ResolveTargetTypeOrBinding(string path, Scope scope) => ResolveTarget(path, scope);
 
     private void RequireMember(Type type, string name)
     {
@@ -518,6 +540,7 @@ internal sealed class NativeEvaluate
 
     private void RequireType(Type type)
     {
+        if (!type.IsVisible) throw new SecurityException($"Native type is not public: {TypeName(type)}");
         if (!authorization.Contains(TypeName(type)))
             throw new SecurityException($"Unauthorized type: {TypeName(type)}");
     }
@@ -525,7 +548,8 @@ internal sealed class NativeEvaluate
     private bool IsAuthorizedMember(Type runtimeType, MemberInfo member)
     {
         var declaringType = member.DeclaringType;
-        return declaringType is not null && authorization.Contains(TypeName(runtimeType)) &&
+        return runtimeType.IsVisible && declaringType is { IsVisible: true } &&
+            authorization.Contains(TypeName(runtimeType)) &&
             authorization.Contains($"{TypeName(runtimeType)}.{member.Name}") &&
             authorization.Contains(TypeName(declaringType)) &&
             authorization.Contains($"{TypeName(declaringType)}.{member.Name}");

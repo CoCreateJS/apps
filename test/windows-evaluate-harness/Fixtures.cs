@@ -1,0 +1,53 @@
+namespace WindowsEvaluateHarnessFixtures;
+
+public enum FixtureMode { Ready, Other }
+
+public class FixtureBase
+{
+    public string Inherited() => "base";
+    public string BaseValue => "base-property";
+}
+
+public sealed class NativeFixture : FixtureBase
+{
+    public NativeFixture(int value) => Value = value;
+    public NativeFixture(long value) => Value = checked((int)value);
+    public NativeFixture(string? value) => Value = value?.Length ?? 0;
+    public NativeFixture(Uri? value) => Value = value?.AbsolutePath.Length ?? 0;
+
+    public int Value { get; set; }
+    public int Field;
+    public int ReadOnly => Value;
+    private int writeOnly;
+    public int WriteOnly { set => writeOnly = value; }
+    public static string StaticProperty { get; set; } = "initial";
+    public static int StaticField;
+    public static int BumpCount;
+
+    public int Add(int value) => Value + value;
+    public static string StaticEcho(string value) => value;
+    public string Choose(int value) => "int";
+    public string Choose(long value) => "long";
+    public string Widen(long value) => "long";
+    public int Narrow(short value) => value;
+    public string? Nullable(string? value) => value;
+    public string Ambiguous(string? value) => "string";
+    public string Ambiguous(Uri? value) => "uri";
+    public string Pack(string value) => $"fixed:{value}";
+    public string Pack(params string[] values) => string.Join(',', values);
+    public string Collect(params string[] values) => "string";
+    public string Collect(params object[] values) => "object";
+    public string ParamsOnly(params string[] values) => string.Join(',', values);
+    public int First(IReadOnlyList<int> values) => values[0] + values[1];
+    public int ArraySum(int[] values) => values.Sum();
+    public string Mode(FixtureMode value) => value.ToString();
+    public void Throw() => throw new InvalidOperationException("fixture exception");
+    public static int Bump() => ++BumpCount;
+    public static FixtureChild CreateChild() => new();
+    public FixtureChild Child => new();
+}
+
+public sealed class FixtureChild
+{
+    public string Name => "child";
+}
