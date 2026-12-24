@@ -14,6 +14,8 @@ public class MemberLookupBase
     public readonly int ReadOnlyField = 9;
     public string PropertyVersusField = "base-field";
     public string FieldVersusProperty { get; set; } = "base-property";
+    public static string InheritedStaticMethod(int value) => $"base-static-{value}";
+    public string MixedOverload(int value) => $"base-int-{value}";
 }
 
 public class MemberLookupMiddle : MemberLookupBase
@@ -24,6 +26,7 @@ public class MemberLookupMiddle : MemberLookupBase
     public new string GetterFallback { private get; set; } = "middle-private-getter";
     public new string PropertyVersusField { get; set; } = "middle-property";
     public new string FieldVersusProperty = "middle-field";
+    public string MixedOverload(string value) => $"middle-string-{value}";
 
     public string ReadGetterFallback() => GetterFallback;
 }
@@ -49,6 +52,24 @@ internal static class MemberLookupValidation
             (baseType, nameof(MemberLookupBase.InheritedField)));
         await Equal(inherited, bindings, "InheritedProperty", "base-inherited", "inherited property");
         await Equal(inherited, bindings, "InheritedField", 6, "inherited field");
+
+        var inheritedStatic = Allow((leafType, nameof(MemberLookupBase.InheritedStaticMethod)),
+            (baseType, nameof(MemberLookupBase.InheritedStaticMethod)));
+        var inheritedStaticAst = new Dictionary<string, object?>
+        {
+            [$"${leafType.FullName}.{nameof(MemberLookupBase.InheritedStaticMethod)}"] = new object?[] { 5 }
+        };
+        Assert(Equals(await inheritedStatic.EvaluateAsync(inheritedStaticAst), "base-static-5"),
+            "inherited static method declaring authorization");
+
+        var mixedOverload = Allow((leafType, nameof(MemberLookupBase.MixedOverload)),
+            (baseType, nameof(MemberLookupBase.MixedOverload)));
+        var mixedOverloadAst = new Dictionary<string, object?>
+        {
+            ["$leaf.MixedOverload"] = new object?[] { 3 }
+        };
+        Assert(Equals(await mixedOverload.EvaluateAsync(mixedOverloadAst, bindings), "base-int-3"),
+            "authorized inherited overload survives unauthorized overload candidate");
 
         var hidden = Allow((leafType, nameof(MemberLookupBase.HiddenProperty)),
             (middleType, nameof(MemberLookupBase.HiddenProperty)),
@@ -96,9 +117,14 @@ internal static class MemberLookupValidation
         await Throws<SecurityException>(() => Write(readOnly, bindings, "ReadOnlyField", 12),
             "readonly inherited field rejection");
         await Throws<SecurityException>(() => Read(new NativeEvaluate(), bindings, "InheritedProperty"),
-            "runtime type default deny");
+            "unauthorized runtime type");
+        await Throws<SecurityException>(() => Read(Allow((leafType, "Other"),
+            (baseType, nameof(MemberLookupBase.InheritedProperty))), bindings, "InheritedProperty"),
+            "unauthorized exact runtime member");
         await Throws<SecurityException>(() => Read(Allow((leafType, nameof(MemberLookupBase.InheritedProperty))),
-            bindings, "InheritedProperty"), "declaring type default deny");
+            bindings, "InheritedProperty"), "unauthorized declaring type");
+        await Throws<SecurityException>(() => Read(Allow((leafType, nameof(MemberLookupBase.InheritedProperty)),
+            (baseType, "Other")), bindings, "InheritedProperty"), "unauthorized exact declaring member");
         await Throws<MissingMemberException>(() => Read(Allow((leafType, "Missing")), bindings, "Missing"),
             "authorized missing member");
 

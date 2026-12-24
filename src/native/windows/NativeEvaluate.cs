@@ -158,7 +158,7 @@ internal sealed class NativeEvaluate
         {
             if (method.ContainsGenericParameters || method.Name != target.Name ||
                 method.IsStatic != (target.Receiver is null)) continue;
-            if (IsAuthorizedMember(target.Type, method)) methods.Add(method);
+            if (IsAuthorizedDeclaringMember(method)) methods.Add(method);
             else unauthorizedMethod = true;
         }
         if (methods.Count != 0)
@@ -504,7 +504,7 @@ internal sealed class NativeEvaluate
         }
         if (candidate is null) return null;
         if ((write ? candidate.GetSetMethod() : candidate.GetGetMethod()) is null) return null;
-        if (!IsAuthorizedMember(target.Type, candidate)) unauthorized = true;
+        if (!IsAuthorizedDeclaringMember(candidate)) unauthorized = true;
         return unauthorized ? null : candidate;
     }
 
@@ -523,7 +523,7 @@ internal sealed class NativeEvaluate
             depth = fieldDepth;
         }
         if (field is null) return null;
-        if (!IsAuthorizedMember(target.Type, field)) unauthorized = true;
+        if (!IsAuthorizedDeclaringMember(field)) unauthorized = true;
         return unauthorized ? null : field;
     }
 
@@ -844,12 +844,10 @@ internal sealed class NativeEvaluate
             throw new SecurityException($"Unauthorized type: {TypeName(type)}");
     }
 
-    private bool IsAuthorizedMember(Type runtimeType, MemberInfo member)
+    private bool IsAuthorizedDeclaringMember(MemberInfo member)
     {
         var declaringType = member.DeclaringType;
-        return runtimeType.IsVisible && declaringType is { IsVisible: true } &&
-            authorization.Contains(TypeName(runtimeType)) &&
-            authorization.Contains($"{TypeName(runtimeType)}.{member.Name}") &&
+        return declaringType is { IsVisible: true } &&
             authorization.Contains(TypeName(declaringType)) &&
             authorization.Contains($"{TypeName(declaringType)}.{member.Name}");
     }
