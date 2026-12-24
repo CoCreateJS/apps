@@ -7,9 +7,9 @@
 </head>
 <body>
 	<main>
-		<h1>Contact picker</h1>
-		<p>Select a contact using your device's contact picker.</p>
-		<button id="select" type="button">Select contact</button>
+		<h1>Native capability demo</h1>
+		<p>Run a Windows native call or select a contact on Android.</p>
+		<button id="select" type="button">Run native demo</button>
 		<pre id="result" aria-live="polite">Ready</pre>
 	</main>
 	<script>
@@ -18,6 +18,20 @@
 		button.addEventListener("click", async () => {
 			button.disabled = true;
 			try {
+				const apps = window.CoCreate?.apps;
+				if (apps?.isSupported("apps.windows")) {
+					const response = await apps.execute({
+						execute: "apps.windows",
+						windows: {
+							"$main": {
+								"$window.Title": "CoCreate Apps — Windows native call",
+								"$return": { "$System.Math.Max": [10, 20] }
+							}
+						}
+					});
+					result.textContent = JSON.stringify(response.windows, null, 2);
+					return;
+				}
 				if (!navigator.contacts?.select)
 					throw new Error("Contact picker is unavailable.");
 				const contacts = await navigator.contacts.select(["name"], { multiple: false });

@@ -9,21 +9,28 @@ module.exports = {
         "webDir": "./demo",
         "entry": "index.html",
         "capabilities": [
-            "apps.android"
+            "apps.android",
+            "apps.windows"
         ],
         "nativeAuthorization": [
             "android.content.Intent",
             "android.content.Intent.setType",
             "com.cocreate.apps.MainActivity",
             "com.cocreate.apps.MainActivity.launchForResult",
-            "com.cocreate.apps.MainActivity.selectedContactNames"
+            "com.cocreate.apps.MainActivity.selectedContactNames",
+            "System.Math",
+            "System.Math.Max",
+            "CoCreate.Apps.MainWindow",
+            "CoCreate.Apps.MainWindow.Title",
+            "Microsoft.UI.Xaml.Window",
+            "Microsoft.UI.Xaml.Window.Title"
         ],
         "allowedOrigins": [
             "https://appassets.androidplatform.net"
         ],
         "platforms": {
             "android": { "enabled": true },
-            "windows": { "enabled": false },
+            "windows": { "enabled": true },
             "ios": { "enabled": false }
         }
     },
