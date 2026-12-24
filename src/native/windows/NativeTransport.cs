@@ -13,6 +13,9 @@ internal sealed class NativeTransport : IDisposable
     private string? challengeId;
     private string? connectionId;
 
+    public event Action<string>? ConnectionOpened;
+    public event Action<string>? ConnectionClosed;
+
     public NativeTransport(CoreWebView2 view, JsonElement config, string localOrigin, Action<string, string> receiver)
     {
         this.view = view;
@@ -38,8 +41,8 @@ internal sealed class NativeTransport : IDisposable
                 .Any(value => value.GetString() == candidate))) return;
         if (candidate == origin && (challengeId != null || connectionId != null)) return;
 
+        InvalidateConnection();
         challengeId = null;
-        connectionId = null;
         origin = candidate;
         BeginHandshake();
     }
@@ -81,6 +84,7 @@ internal sealed class NativeTransport : IDisposable
             }));
             connectionId = id;
             challengeId = null;
+            ConnectionOpened?.Invoke(id);
         }
         catch
         {
@@ -93,9 +97,9 @@ internal sealed class NativeTransport : IDisposable
 
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
+        InvalidateConnection();
         origin = null;
         challengeId = null;
-        connectionId = null;
     }
 
     private void Receive(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
@@ -134,8 +138,8 @@ internal sealed class NativeTransport : IDisposable
                 id.ValueKind != JsonValueKind.String || id.GetString() != connectionId) return;
             if (envelope.TryGetProperty("close", out var close) && close.ValueKind == JsonValueKind.True)
             {
+                InvalidateConnection();
                 origin = null;
-                connectionId = null;
                 challengeId = null;
                 return;
             }
@@ -153,11 +157,18 @@ internal sealed class NativeTransport : IDisposable
             view.PostWebMessageAsString(JsonSerializer.Serialize(new { connectionId, message }));
     }
 
+    private void InvalidateConnection()
+    {
+        var previous = connectionId;
+        connectionId = null;
+        if (previous is not null) ConnectionClosed?.Invoke(previous);
+    }
+
     public void Dispose()
     {
+        InvalidateConnection();
         origin = null;
         challengeId = null;
-        connectionId = null;
         view.WebMessageReceived -= Receive;
         view.NavigationStarting -= NavigationStarting;
     }

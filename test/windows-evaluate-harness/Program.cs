@@ -1,5 +1,7 @@
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Security;
+using System.Text.Json;
 using CoCreate.Apps;
 using WindowsEvaluateHarnessFixtures;
 
@@ -708,6 +710,113 @@ await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants(
         ["$fixture.InvokeTask"] = new object?[] { asyncUnauthorizedFunction }
     }, asyncBindings).AsTask(), "authorization remains enforced in async callbacks");
 
+using var windowsConfigDocument = JsonDocument.Parse("""{"capabilities":["apps.windows"]}""");
+var windowsConfig = windowsConfigDocument.RootElement.Clone();
+Assert(NativeConfig.ReadNativeAuthorization(windowsConfig).Count == 0, "native authorization defaults to deny");
+var dispatchResponses = new ConcurrentQueue<(string Connection, string Message)>();
+var requestDispatcher = new NativeDispatcher(windowsConfig, new Dictionary<string, object?>());
+using var nativeRequests = new NativeRequests(requestDispatcher,
+    (connection, message) => dispatchResponses.Enqueue((connection, message)),
+    action => { action(); return true; });
+nativeRequests.OpenConnection("connection-one");
+nativeRequests.Receive("connection-one", """{"uuid":"request-one","execute":"apps.windows","clientId":"client-a","frameId":"frame-b","windows":{"answer":17,"items":[null,true,"ok"]}}""");
+var nativeResponse = await NextNativeResponseAsync(dispatchResponses);
+using (var nativeResponseDocument = JsonDocument.Parse(nativeResponse.Message))
+{
+    var envelope = nativeResponseDocument.RootElement;
+    Assert(nativeResponse.Connection == "connection-one" && envelope.GetProperty("uuid").GetString() == "request-one" &&
+           envelope.GetProperty("execute").GetString() == "apps.windows" &&
+           envelope.GetProperty("clientId").GetString() == "client-a" &&
+           envelope.GetProperty("frameId").GetString() == "frame-b" &&
+           envelope.GetProperty("windows").GetProperty("answer").GetInt64() == 17 &&
+           envelope.GetProperty("windows").GetProperty("items").GetArrayLength() == 3,
+        "request decoding, ordered JSON result and correlation response");
+}
+
+var cyclicResult = new Dictionary<string, object?>();
+cyclicResult["self"] = cyclicResult;
+using var responseRequestDocument = JsonDocument.Parse("""{"uuid":"cycle","execute":"apps.windows","clientId":"c"}""");
+await AssertThrows<InvalidDataException>(() => Task.Run(() => NativeResponse.Resolve(
+    responseRequestDocument.RootElement, cyclicResult)), "cyclic response rejection");
+await AssertThrows<InvalidDataException>(() => Task.Run(() => NativeResponse.Resolve(
+    responseRequestDocument.RootElement, new Hashtable { [1] = "invalid" })), "invalid response key rejection");
+
+var unsupportedBindings = new Dictionary<string, object?> { ["unsupported"] = new object() };
+var resultRequests = new NativeRequests(new NativeDispatcher(windowsConfig, unsupportedBindings),
+    (connection, message) => dispatchResponses.Enqueue((connection, message)),
+    action => { action(); return true; });
+resultRequests.OpenConnection("connection-two");
+resultRequests.Receive("connection-two", """{"uuid":"unsupported","execute":"apps.windows","windows":"$unsupported"}""");
+var unsupportedResponse = await NextNativeResponseAsync(dispatchResponses);
+using (var unsupportedDocument = JsonDocument.Parse(unsupportedResponse.Message))
+    Assert(unsupportedDocument.RootElement.GetProperty("error").GetProperty("code").GetString() == "INVALID_NATIVE_RESULT",
+        "unsupported native result uses structured rejection");
+resultRequests.Dispose();
+
+var sharedTask = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+var cancellationRequests = new NativeRequests(
+    new NativeDispatcher(windowsConfig, new Dictionary<string, object?> { ["pending"] = sharedTask.Task }),
+    (connection, message) => dispatchResponses.Enqueue((connection, message)),
+    action => { action(); return true; });
+cancellationRequests.OpenConnection("connection-three");
+cancellationRequests.Receive("connection-three", """{"uuid":"cancelled","execute":"apps.windows","windows":{"$await":"$pending"}}""");
+cancellationRequests.Receive("connection-three", """{"uuid":"survivor","execute":"apps.windows","windows":{"$await":"$pending"}}""");
+cancellationRequests.Receive("connection-three", """{"uuid":"cancelled","cancel":true}""");
+sharedTask.SetResult(71);
+var survivingResponse = await NextNativeResponseAsync(dispatchResponses);
+using (var survivingDocument = JsonDocument.Parse(survivingResponse.Message))
+    Assert(survivingDocument.RootElement.GetProperty("uuid").GetString() == "survivor" &&
+           survivingDocument.RootElement.GetProperty("windows").GetInt32() == 71,
+        "request cancellation does not cancel a borrowed task used by another request");
+await Task.Delay(20);
+Assert(dispatchResponses.IsEmpty, "cancelled request and late completion are suppressed");
+cancellationRequests.Dispose();
+
+var duplicateGate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+var duplicateRequests = new NativeRequests(
+    new NativeDispatcher(windowsConfig, new Dictionary<string, object?> { ["pending"] = duplicateGate.Task }),
+    (connection, message) => dispatchResponses.Enqueue((connection, message)),
+    action => { action(); return true; });
+duplicateRequests.OpenConnection("connection-duplicate");
+duplicateRequests.Receive("connection-duplicate", """{"uuid":"duplicate","execute":"apps.windows","windows":{"$await":"$pending"}}""");
+duplicateRequests.Receive("connection-duplicate", """{"uuid":"duplicate","execute":"apps.windows","windows":99}""");
+duplicateGate.SetResult(73);
+var duplicateResponse = await NextNativeResponseAsync(dispatchResponses);
+using (var duplicateDocument = JsonDocument.Parse(duplicateResponse.Message))
+    Assert(duplicateDocument.RootElement.GetProperty("uuid").GetString() == "duplicate" &&
+           duplicateDocument.RootElement.GetProperty("windows").GetInt32() == 73,
+        "duplicate active request does not replace the original request");
+await Task.Delay(20);
+Assert(dispatchResponses.IsEmpty, "duplicate active request does not produce a second terminal response");
+duplicateRequests.Dispose();
+
+var closedTask = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+var closeRequests = new NativeRequests(
+    new NativeDispatcher(windowsConfig, new Dictionary<string, object?> { ["pending"] = closedTask.Task }),
+    (connection, message) => dispatchResponses.Enqueue((connection, message)),
+    action => { action(); return true; });
+closeRequests.OpenConnection("old-connection");
+closeRequests.Receive("old-connection", """{"uuid":"late","execute":"apps.windows","windows":{"$await":"$pending"}}""");
+closeRequests.CloseConnection("old-connection");
+closeRequests.OpenConnection("new-connection");
+closedTask.SetResult(72);
+await Task.Delay(20);
+Assert(dispatchResponses.IsEmpty, "connection closure suppresses stale completion after reconnect");
+closeRequests.Dispose();
+
+var deniedRequests = new NativeRequests(
+    new NativeDispatcher(JsonDocument.Parse("""{"capabilities":[]}""").RootElement,
+        new Dictionary<string, object?>()),
+    (connection, message) => dispatchResponses.Enqueue((connection, message)),
+    action => { action(); return true; });
+deniedRequests.OpenConnection("connection-four");
+deniedRequests.Receive("connection-four", """{"uuid":"denied","execute":"apps.windows","windows":null}""");
+var deniedResponse = await NextNativeResponseAsync(dispatchResponses);
+using (var deniedDocument = JsonDocument.Parse(deniedResponse.Message))
+    Assert(deniedDocument.RootElement.GetProperty("error").GetProperty("code").GetString() == "CAPABILITY_DENIED",
+        "configured capability is enforced before evaluator invocation");
+deniedRequests.Dispose();
+
 static IEnumerable<string> Grants(params (Type Type, string Member)[] members)
 {
     foreach (var group in members.GroupBy(item => item.Type))
@@ -723,6 +832,17 @@ static async Task Check(string name, object? ast, object? expected)
 {
     var actual = await new NativeEvaluate().EvaluateAsync(ast);
     Assert(DeepEquals(actual, expected), name);
+}
+
+static async Task<(string Connection, string Message)> NextNativeResponseAsync(
+    ConcurrentQueue<(string Connection, string Message)> responses)
+{
+    for (var i = 0; i < 5000; i++)
+    {
+        if (responses.TryDequeue(out var response)) return response;
+        await Task.Delay(1);
+    }
+    throw new TimeoutException("Native request did not produce a response.");
 }
 
 static bool DeepEquals(object? left, object? right)
