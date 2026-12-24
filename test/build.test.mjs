@@ -36,6 +36,10 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  const config = { appId: 'app.cocreate.test', name: 'Test', version: '1.0.0', webDir: './app', entry: 'index.html' };
  const configPath = path.join(temp, 'CoCreate.config.js'); await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  const a = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
+ assert.equal(a.manifest.description, 'Test');
+ assert.equal(a.manifest.publisher, undefined);
+ assert.equal(a.manifest.publisherDisplayName, undefined);
+ assert.equal(a.manifest.icon, undefined);
  const html = await fs.readFile(path.join(a.output, 'index.html'), 'utf8');
  assert(html.indexOf('data-cocreate-apps') < html.indexOf('src="app.js"'));
  assert.equal(await fs.readFile(path.join(a.output, '_cocreate/apps.js'), 'utf8'), 'native bootstrap');
@@ -43,6 +47,30 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  assert.equal(a.manifest.assetsSha256, b.manifest.assetsSha256);
  config.entry = '../outside.html'; await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /within webDir/);
+});
+test('app preparation normalizes shared metadata and validates configured artwork paths', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-metadata-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ await fs.mkdir(path.join(temp, 'app', 'images'), { recursive: true });
+ await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head></head></html>');
+ await fs.writeFile(path.join(temp, 'app/images/icon.png'), 'image fixture');
+ await fs.writeFile(path.join(temp, 'native.js'), 'native bootstrap');
+ const config = { appId: 'app.cocreate.metadata', name: 'Metadata', version: '1.0.0', description: '  Shared demo  ', publisher: 'CN=Example Publisher', publisherDisplayName: 'Example', icon: 'images/icon.png', webDir: './app', entry: 'index.html' };
+ const configPath = path.join(temp, 'CoCreate.config.js');
+ const saveConfig = async () => fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+ await saveConfig(); Config.clear();
+ const prepared = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
+ assert.equal(prepared.manifest.description, 'Shared demo');
+ assert.equal(prepared.manifest.publisher, 'CN=Example Publisher');
+ assert.equal(prepared.manifest.publisherDisplayName, 'Example');
+ assert.equal(prepared.manifest.icon, 'images/icon.png');
+ assert.equal(await fs.readFile(path.join(prepared.output, 'images/icon.png'), 'utf8'), 'image fixture');
+
+ config.icon = 'missing.png'; await saveConfig(); Config.clear();
+ await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /does not exist/);
+ config.icon = '../outside.png'; await saveConfig(); Config.clear();
+ await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /inside webDir/);
+ config.icon = 'images/icon.svg'; await saveConfig(); Config.clear();
+ await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /supported raster image/);
 });
 test('project discovery ignores internal Xcode workspaces and rejects ambiguity', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));

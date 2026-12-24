@@ -6,6 +6,34 @@ import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
 
+function optionalText(value, name) {
+ if (value === undefined || value === '') return undefined;
+ if (typeof value !== 'string' || !value.trim() || /[\u0000-\u001f\u007f]/.test(value))
+  throw new Error(`App ${name} must be a nonempty string.`);
+ return value.trim();
+}
+
+async function normalizeIcon(value, source) {
+ if (value === undefined) return undefined;
+ if (typeof value !== 'string' || !value.trim() || value.includes('\\'))
+  throw new Error('App icon must be a nonempty relative image path within webDir.');
+ if (!source) throw new Error('A configured app icon requires a packaged webDir.');
+ const iconPath = value.trim();
+ const resolved = path.resolve(source, iconPath);
+ const relative = path.relative(source, resolved);
+ if (path.isAbsolute(iconPath) || path.win32.isAbsolute(iconPath) || relative === '..' ||
+     relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+  throw new Error('Configured app icon must remain inside webDir.');
+ if (!['.png', '.jpg', '.jpeg', '.bmp', '.gif', '.tif', '.tiff'].includes(path.extname(iconPath).toLowerCase()))
+  throw new Error('Configured app icon must be a supported raster image (PNG, JPEG, BMP, GIF, or TIFF).');
+ let file;
+ try { file = await fs.lstat(resolved); }
+ catch { throw new Error(`Configured app icon does not exist: ${iconPath}`); }
+ if (!file.isFile() || file.isSymbolicLink())
+  throw new Error(`Configured app icon must be a regular file: ${iconPath}`);
+ return relative.split(path.sep).join('/');
+}
+
 export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  repoRoot ??= path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  configPath = path.resolve(configPath || path.join(repoRoot, 'CoCreate.config.js'));
@@ -13,8 +41,10 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
   'apps.appId': '',
   'apps.name': '',
   'apps.version': '',
+  'apps.description': '',
   'apps.publisher': '',
   'apps.publisherDisplayName': '',
+  'apps.icon': '',
   'apps.webDir': '',
   'apps.entry': '',
   'apps.capabilities': {},
@@ -23,6 +53,9 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  }, true, true, configPath);
  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('CoCreate configuration requires an apps object.');
  if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '') || typeof config.name !== 'string' || !config.name.trim() || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(config.version || '')) throw new Error('App configuration requires appId, name, and semantic version.');
+ const description = optionalText(config.description, 'description') || config.name;
+ const publisher = optionalText(config.publisher, 'publisher');
+ const publisherDisplayName = optionalText(config.publisherDisplayName, 'publisher display name');
  if (typeof config.entry !== 'string' || !config.entry) throw new Error('App configuration requires entry.');
  if (config.nativeAuthorization !== undefined && (!Array.isArray(config.nativeAuthorization) || config.nativeAuthorization.some(value => typeof value !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/.test(value)))) throw new Error('Native authorization entries must be exact fully qualified Java class or member names.');
  const remote = /^https:\/\//i.test(config.entry);
@@ -34,6 +67,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  const source = !remote || config.webDir ? await fs.realpath(path.resolve(path.dirname(configPath), config.webDir)) : null;
  const entry = remote ? remoteUrl.href : path.normalize(config.entry);
  if (!remote && (path.isAbsolute(entry) || entry === '..' || entry.startsWith('..' + path.sep))) throw new Error('App entry must stay within webDir.');
+ const icon = await normalizeIcon(config.icon, source);
  bundlePath ??= path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js');
  const bootstrap = await fs.readFile(bundlePath);
  const output = path.join(repoRoot, 'build', config.appId, 'web');
@@ -67,7 +101,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
   for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-  const manifest = { appId: config.appId, name: config.name, version: config.version, publisher: config.publisher || undefined, publisherDisplayName: config.publisherDisplayName || undefined, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
+  const manifest = { appId: config.appId, name: config.name, version: config.version, description, publisher, publisherDisplayName, icon, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
   await fs.writeFile(path.join(staging, 'app.json'), JSON.stringify(manifest, null, 2) + '\n');
   await fs.rm(output, { recursive: true, force: true });
   await fs.rename(staging, output);

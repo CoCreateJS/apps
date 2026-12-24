@@ -6,6 +6,8 @@ module.exports = {
         "appId": "app.cocreate.example",
         "name": "CoCreate Example",
         "version": "1.0.0",
+        "description": "A demo of shared CoCreate Apps capabilities on Android and Windows.",
+        "publisherDisplayName": "CoCreate",
         "webDir": "./demo",
         "entry": "index.html",
         "capabilities": [
