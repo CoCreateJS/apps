@@ -165,7 +165,7 @@ internal sealed class NativeEvaluate
         {
             var args = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
             scope.CancellationToken.ThrowIfCancellationRequested();
-            return InvokeBest(methods.ToArray(), target.Receiver, args);
+            return InvokeBest(methods, target.Receiver, args);
         }
 
         var property = FindProperty(target, write: true, out var unauthorizedProperty);
@@ -506,18 +506,19 @@ internal sealed class NativeEvaluate
         return unauthorized ? null : field;
     }
 
-    private object? InvokeBest(MethodBase[] candidates, object? receiver, object?[] args)
+    private object? InvokeBest(IReadOnlyList<MethodBase> candidates, object? receiver, object?[] args)
     {
         var match = Select(candidates, args, expandParams: false) ?? Select(candidates, args, expandParams: true);
         if (match is null) throw new ArgumentException("No compatible native overload.");
         return InvokeMember(match.Method, receiver, match.Arguments);
     }
 
-    private Candidate? Select(MethodBase[] methods, object?[] args, bool expandParams)
+    private Candidate? Select(IReadOnlyList<MethodBase> methods, object?[] args, bool expandParams)
     {
         var matches = new List<Candidate>();
-        foreach (var method in methods)
+        for (var methodIndex = 0; methodIndex < methods.Count; methodIndex++)
         {
+            var method = methods[methodIndex];
             var parameters = method.GetParameters();
             var expanded = expandParams && parameters.Length != 0 &&
                 parameters[^1].GetCustomAttribute<ParamArrayAttribute>() is not null;
