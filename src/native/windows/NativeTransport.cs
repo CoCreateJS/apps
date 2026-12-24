@@ -10,7 +10,6 @@ internal sealed class NativeTransport : IDisposable
     private readonly Action<string, string> receiver;
     private readonly string localOrigin;
     private string? origin;
-    private bool connected;
     private string? challengeId;
     private string? connectionId;
 
@@ -37,9 +36,8 @@ internal sealed class NativeTransport : IDisposable
         if (candidate == null || candidate != HttpsOrigin(view.Source) ||
             (candidate != localOrigin && !config.GetProperty("allowedOrigins").EnumerateArray()
                 .Any(value => value.GetString() == candidate))) return;
-        if (connected && candidate == origin) return;
+        if (candidate == origin && (challengeId != null || connectionId != null)) return;
 
-        connected = false;
         challengeId = null;
         connectionId = null;
         origin = candidate;
@@ -48,7 +46,7 @@ internal sealed class NativeTransport : IDisposable
 
     private void BeginHandshake()
     {
-        if (connected || challengeId != null || origin == null || HttpsOrigin(view.Source) != origin) return;
+        if (connectionId != null || challengeId != null || origin == null || HttpsOrigin(view.Source) != origin) return;
         challengeId = Guid.NewGuid().ToString("N");
         try
         {
@@ -68,25 +66,26 @@ internal sealed class NativeTransport : IDisposable
 
     private void Handshake()
     {
-        if (connected || challengeId == null || origin == null || HttpsOrigin(view.Source) != origin) return;
+        if (connectionId != null || challengeId == null || origin == null || HttpsOrigin(view.Source) != origin) return;
         var capabilities = config.GetProperty("capabilities").EnumerateArray()
             .Where(value => value.GetString() == "apps.windows")
             .Select(value => value.GetString()).ToArray();
-        connectionId = Guid.NewGuid().ToString("N");
+        var id = Guid.NewGuid().ToString("N");
         try
         {
             view.PostWebMessageAsJson(JsonSerializer.Serialize(new
             {
                 protocolVersion = 1,
                 capabilities,
-                connectionId
+                connectionId = id
             }));
-            connected = true;
+            connectionId = id;
             challengeId = null;
         }
         catch
         {
             origin = null;
+            connectionId = null;
             challengeId = null;
             throw;
         }
@@ -95,7 +94,6 @@ internal sealed class NativeTransport : IDisposable
     private void NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
     {
         origin = null;
-        connected = false;
         challengeId = null;
         connectionId = null;
     }
@@ -121,7 +119,7 @@ internal sealed class NativeTransport : IDisposable
                 if (source == origin) BeginHandshake();
                 return;
             }
-            if (!connected && source == origin && challengeId != null &&
+            if (connectionId == null && source == origin && challengeId != null &&
                 envelope.ValueKind == JsonValueKind.Object &&
                 envelope.TryGetProperty("type", out type) && type.ValueKind == JsonValueKind.String &&
                 type.GetString() == "cocreate:ready" &&
@@ -131,22 +129,17 @@ internal sealed class NativeTransport : IDisposable
                 Handshake();
                 return;
             }
-            if (!connected || source != origin || connectionId == null) return;
-            if (envelope.ValueKind == JsonValueKind.Object &&
-                envelope.TryGetProperty("connectionId", out var id) &&
-                id.ValueKind == JsonValueKind.String && id.GetString() == connectionId &&
-                envelope.TryGetProperty("close", out var close) && close.ValueKind == JsonValueKind.True)
+            if (source != origin || connectionId == null || envelope.ValueKind != JsonValueKind.Object ||
+                !envelope.TryGetProperty("connectionId", out var id) ||
+                id.ValueKind != JsonValueKind.String || id.GetString() != connectionId) return;
+            if (envelope.TryGetProperty("close", out var close) && close.ValueKind == JsonValueKind.True)
             {
                 origin = null;
-                connected = false;
                 connectionId = null;
                 challengeId = null;
                 return;
             }
-            if (envelope.ValueKind == JsonValueKind.Object &&
-                envelope.TryGetProperty("connectionId", out id) &&
-                id.ValueKind == JsonValueKind.String && id.GetString() == connectionId &&
-                envelope.TryGetProperty("message", out var payload) &&
+            if (envelope.TryGetProperty("message", out var payload) &&
                 payload.ValueKind == JsonValueKind.String)
                 receiver(connectionId, payload.GetString()!);
         }
@@ -155,14 +148,14 @@ internal sealed class NativeTransport : IDisposable
 
     public void Send(string connectionId, string message)
     {
-        if (connected && connectionId == this.connectionId && origin != null && HttpsOrigin(view.Source) == origin)
+        if (this.connectionId != null && connectionId == this.connectionId &&
+            origin != null && HttpsOrigin(view.Source) == origin)
             view.PostWebMessageAsString(JsonSerializer.Serialize(new { connectionId, message }));
     }
 
     public void Dispose()
     {
         origin = null;
-        connected = false;
         challengeId = null;
         connectionId = null;
         view.WebMessageReceived -= Receive;

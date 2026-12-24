@@ -12,10 +12,10 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 	}
 	function attach(handshake, channel) {
 		if (handshake?.protocolVersion !== apps.protocolVersion ||
-			!Array.isArray(handshake.capabilities)) return false;
+			!Array.isArray(handshake.capabilities)) return;
 		try {
 			for (const execute of handshake.capabilities) validateExecute(execute);
-		} catch { return false; }
+		} catch { return; }
 		disconnect();
 		connection = channel;
 		channel.listen(message => {
@@ -27,7 +27,6 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 			postMessage(message) { channel.postMessage(message); },
 			cancel(envelope) { channel.postMessage(JSON.stringify({ uuid: envelope.uuid, cancel: true })); }
 		});
-		return true;
 	}
 	function connect(event) {
 		if (event.isTrusted !== true || event.source !== null || event.origin !== "" || event.ports?.length !== 1) return;
