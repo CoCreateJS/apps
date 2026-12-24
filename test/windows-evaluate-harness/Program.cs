@@ -859,6 +859,7 @@ using (var deniedDocument = JsonDocument.Parse(deniedResponse.Message))
 deniedRequests.Dispose();
 
 await MemberLookupValidation.Run();
+await DelegateValidation.Run();
 
 static IEnumerable<string> Grants(params (Type Type, string Member)[] members)
 {

@@ -365,29 +365,13 @@ internal sealed class NativeEvaluate
     private ValueTask<T> InvokeValueTaskOfTCallback<T>(ASTFunction function, object?[] arguments) =>
         new(InvokeTaskOfTCallback<T>(function, arguments));
 
-    private Delegate CreateDelegate(ASTFunction function, Type delegateType)
+    private Delegate CreateDelegate(ASTFunction function, Type delegateType, bool validated = false)
     {
-        var invoke = delegateType.GetMethod("Invoke", BindingFlags.Public | BindingFlags.Instance);
-        if (!typeof(Delegate).IsAssignableFrom(delegateType) || invoke is null ||
-            !delegateType.IsVisible || invoke.ReturnType.IsByRef || invoke.ReturnType.IsPointer ||
-            invoke.GetParameters().Any(parameter => parameter.ParameterType.IsByRef || parameter.ParameterType.IsPointer))
-            throw new ArgumentException("AST functions require a supported concrete delegate type.");
-
-        var declaringType = invoke.DeclaringType;
-        if (declaringType is null || !declaringType.IsVisible ||
-            !authorization.Contains(TypeName(delegateType)) ||
-            !authorization.Contains($"{TypeName(delegateType)}.Invoke") ||
-            !authorization.Contains(TypeName(declaringType)) ||
-            !authorization.Contains($"{TypeName(declaringType)}.Invoke"))
-            throw new SecurityException($"Unauthorized callback delegate: {TypeName(delegateType)}");
-
+        var invoke = validated
+            ? delegateType.GetMethod("Invoke", BindingFlags.Public | BindingFlags.Instance)!
+            : ValidateDelegate(function, delegateType);
         var returnType = invoke.ReturnType;
         var taskType = returnType.IsGenericType ? returnType.GetGenericTypeDefinition() : null;
-        var asynchronous = returnType == typeof(Task) || returnType == typeof(ValueTask) ||
-            taskType == typeof(Task<>) || taskType == typeof(ValueTask<>);
-        if (function.Async && !asynchronous)
-            throw new NotSupportedException("An asynchronous AST function requires an asynchronous native delegate.");
-
         var parameters = invoke.GetParameters()
             .Select(parameter => Expression.Parameter(parameter.ParameterType, parameter.Name)).ToArray();
         var values = Expression.NewArrayInit(typeof(object), parameters.Select(parameter =>
@@ -415,6 +399,31 @@ internal sealed class NativeEvaluate
             ? Expression.Block(call, Expression.Empty())
             : call.Type == returnType ? call : Expression.Convert(call, returnType);
         return Expression.Lambda(delegateType, body, parameters).Compile();
+    }
+
+    private MethodInfo ValidateDelegate(ASTFunction function, Type delegateType)
+    {
+        var invoke = delegateType.GetMethod("Invoke", BindingFlags.Public | BindingFlags.Instance);
+        if (!typeof(Delegate).IsAssignableFrom(delegateType) || invoke is null ||
+            !delegateType.IsVisible || invoke.ReturnType.IsByRef || invoke.ReturnType.IsPointer ||
+            invoke.GetParameters().Any(parameter => parameter.ParameterType.IsByRef || parameter.ParameterType.IsPointer))
+            throw new ArgumentException("AST functions require a supported concrete delegate type.");
+
+        var declaringType = invoke.DeclaringType;
+        if (declaringType is null || !declaringType.IsVisible ||
+            !authorization.Contains(TypeName(delegateType)) ||
+            !authorization.Contains($"{TypeName(delegateType)}.Invoke") ||
+            !authorization.Contains(TypeName(declaringType)) ||
+            !authorization.Contains($"{TypeName(declaringType)}.Invoke"))
+            throw new SecurityException($"Unauthorized callback delegate: {TypeName(delegateType)}");
+
+        var returnType = invoke.ReturnType;
+        var taskType = returnType.IsGenericType ? returnType.GetGenericTypeDefinition() : null;
+        var asynchronous = returnType == typeof(Task) || returnType == typeof(ValueTask) ||
+            taskType == typeof(Task<>) || taskType == typeof(ValueTask<>);
+        if (function.Async && !asynchronous)
+            throw new NotSupportedException("An asynchronous AST function requires an asynchronous native delegate.");
+        return invoke;
     }
 
     private static MethodInfo DelegateMethod(string name) =>
@@ -522,6 +531,7 @@ internal sealed class NativeEvaluate
     {
         var match = Select(candidates, args, expandParams: false) ?? Select(candidates, args, expandParams: true);
         if (match is null) throw new ArgumentException("No compatible native overload.");
+        MaterializeDelegates(match, args);
         return InvokeMember(match.Method, receiver, match.Arguments);
     }
 
@@ -558,8 +568,8 @@ internal sealed class NativeEvaluate
                 ranks[i] = conversion.Rank;
                 if (expanded && i >= fixedCount)
                 {
-                    var array = (Array)converted[^1]!;
-                    array.SetValue(conversion.Value, i - fixedCount);
+                    if (conversion.Value is not ASTFunction || !typeof(Delegate).IsAssignableFrom(parameterType))
+                        ((Array)converted[^1]!).SetValue(conversion.Value, i - fixedCount);
                 }
                 else converted[i] = conversion.Value;
             }
@@ -576,6 +586,22 @@ internal sealed class NativeEvaluate
             best = match;
         }
         return best;
+    }
+
+    private void MaterializeDelegates(Candidate candidate, object?[] sourceArguments)
+    {
+        var expandedParams = candidate.ParameterTypes.Length != candidate.Ranks.Length;
+        var fixedCount = expandedParams ? candidate.Arguments.Length - 1 : sourceArguments.Length;
+        for (var i = 0; i < sourceArguments.Length; i++)
+        {
+            if (sourceArguments[i] is not ASTFunction function) continue;
+            var target = candidate.ParameterTypes[i];
+            if (!typeof(Delegate).IsAssignableFrom(target)) continue;
+            var callback = CreateDelegate(function, target, validated: true);
+            if (expandedParams && i >= fixedCount)
+                ((Array)candidate.Arguments[^1]!).SetValue(callback, i - fixedCount);
+            else candidate.Arguments[i] = callback;
+        }
     }
 
     private static bool IsBetter(Candidate left, Candidate right)
@@ -602,7 +628,12 @@ internal sealed class NativeEvaluate
     {
         try
         {
-            conversion = ConvertValue(value, target);
+            if (value is ASTFunction function && typeof(Delegate).IsAssignableFrom(target))
+            {
+                ValidateDelegate(function, target);
+                conversion = new Conversion(function, 4);
+            }
+            else conversion = ConvertValue(value, target);
             return true;
         }
         catch (Exception error) when (error is ArgumentException or InvalidCastException or
