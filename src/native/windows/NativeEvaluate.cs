@@ -127,7 +127,7 @@ internal sealed class NativeEvaluate
             if (binding.Values[path] is ASTFunction function)
             {
                 var functionArguments = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
-                if (function.Async) return ExecuteAsyncFunction(function, functionArguments);
+                if (function.Async) return InvokeFunctionAsync(function, functionArguments);
                 return await InvokeFunctionAsync(function, functionArguments).ConfigureAwait(scope.CaptureContext);
             }
             var assigned = await EvaluateArgumentAsync(argument, scope).ConfigureAwait(scope.CaptureContext);

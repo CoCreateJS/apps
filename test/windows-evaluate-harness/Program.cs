@@ -481,6 +481,8 @@ var asyncFunctionResult = (Dictionary<string, object?>)(await asyncEvaluator.Eva
     ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { Task.FromResult(21) } }
 }))!;
 Assert(Equals(asyncFunctionResult["result"], 21), "async function invocation and parameter binding");
+var asyncFixture = new NativeFixture(0);
+var asyncBindings = new Dictionary<string, object?> { ["fixture"] = asyncFixture };
 var failingAsyncFunction = new Dictionary<string, object?>
 {
     ["$async"] = new Dictionary<string, object?>
@@ -529,8 +531,6 @@ var nestedAsyncResult = (Dictionary<string, object?>)(await asyncEvaluator.Evalu
 }))!;
 Assert(Equals(nestedAsyncResult["result"], 22), "nested async functions and return propagation");
 
-var asyncFixture = new NativeFixture(0);
-var asyncBindings = new Dictionary<string, object?> { ["fixture"] = asyncFixture };
 var taskCallback = new Dictionary<string, object?>
 {
     ["$async"] = new Dictionary<string, object?>
