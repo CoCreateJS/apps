@@ -858,6 +858,8 @@ using (var deniedDocument = JsonDocument.Parse(deniedResponse.Message))
         "configured capability is enforced before evaluator invocation");
 deniedRequests.Dispose();
 
+await MemberLookupValidation.Run();
+
 static IEnumerable<string> Grants(params (Type Type, string Member)[] members)
 {
     foreach (var group in members.GroupBy(item => item.Type))

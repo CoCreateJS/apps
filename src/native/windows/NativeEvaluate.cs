@@ -480,14 +480,19 @@ internal sealed class NativeEvaluate
     private PropertyInfo? FindProperty(Target target, bool write, out bool unauthorized)
     {
         unauthorized = false;
-        var candidates = target.Type.GetProperties(BindingFlags.Public | BindingFlags.Instance |
-                BindingFlags.Static | BindingFlags.FlattenHierarchy)
-            .Where(property => property.Name == target.Name && property.GetIndexParameters().Length == 0)
-            .Select(property => (Property: property,
-                Accessor: write ? property.GetSetMethod(nonPublic: true) : property.GetGetMethod(nonPublic: true)))
-            .Where(candidate => candidate.Accessor is not null && candidate.Accessor.IsStatic == (target.Receiver is null))
-            .OrderByDescending(candidate => InheritanceDepth(candidate.Property.DeclaringType));
-        var candidate = candidates.FirstOrDefault().Property;
+        PropertyInfo? candidate = null;
+        var depth = int.MinValue;
+        foreach (var property in target.Type.GetProperties(BindingFlags.Public | BindingFlags.Instance |
+                     BindingFlags.Static | BindingFlags.FlattenHierarchy))
+        {
+            if (property.Name != target.Name || property.GetIndexParameters().Length != 0) continue;
+            var accessor = write ? property.GetSetMethod(nonPublic: true) : property.GetGetMethod(nonPublic: true);
+            if (accessor is null || accessor.IsStatic != (target.Receiver is null)) continue;
+            var propertyDepth = InheritanceDepth(property.DeclaringType);
+            if (propertyDepth <= depth) continue;
+            candidate = property;
+            depth = propertyDepth;
+        }
         if (candidate is null) return null;
         if ((write ? candidate.GetSetMethod() : candidate.GetGetMethod()) is null) return null;
         if (!IsAuthorizedMember(target.Type, candidate)) unauthorized = true;
@@ -497,10 +502,17 @@ internal sealed class NativeEvaluate
     private FieldInfo? FindField(Target target, out bool unauthorized)
     {
         unauthorized = false;
-        var field = target.Type.GetFields(BindingFlags.Public | BindingFlags.Instance |
-                BindingFlags.Static | BindingFlags.FlattenHierarchy)
-            .Where(field => field.Name == target.Name && field.IsStatic == (target.Receiver is null))
-            .OrderByDescending(field => InheritanceDepth(field.DeclaringType)).FirstOrDefault();
+        FieldInfo? field = null;
+        var depth = int.MinValue;
+        foreach (var candidate in target.Type.GetFields(BindingFlags.Public | BindingFlags.Instance |
+                     BindingFlags.Static | BindingFlags.FlattenHierarchy))
+        {
+            if (candidate.Name != target.Name || candidate.IsStatic != (target.Receiver is null)) continue;
+            var fieldDepth = InheritanceDepth(candidate.DeclaringType);
+            if (fieldDepth <= depth) continue;
+            field = candidate;
+            depth = fieldDepth;
+        }
         if (field is null) return null;
         if (!IsAuthorizedMember(target.Type, field)) unauthorized = true;
         return unauthorized ? null : field;
