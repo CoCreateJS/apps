@@ -7,9 +7,11 @@ struct NativeEvaluatorValidation {
         try await evaluatorResolvesOrderedBindings()
         try await evaluatorPreservesExternalIdentityAndReturn()
         try await evaluatorReportsStructuredErrors()
+        try await evaluatorDispatchesAuthorizedNativeCalls()
+        try await evaluatorAuthorizesDeclaringTypesAndProperties()
         try await evaluatorChecksCancellation()
         try await concurrentEvaluationsHaveIndependentScopes()
-        print("NativeEvaluatorValidation passed: 6 scenario groups")
+        print("NativeEvaluatorValidation passed: 8 scenario groups")
     }
 
     private static func decoderPreservesOrderAndValues() throws {
@@ -85,11 +87,91 @@ struct NativeEvaluatorValidation {
         try await expectError("INVALID_REFERENCE") {
             try await evaluator.evaluate(#""$missing""#)
         }
-        try await expectError("UNSUPPORTED_OPERATION") {
+        try await expectError("NATIVE_AUTHORIZATION") {
             try await evaluator.evaluate(#"{"$System.Math.Max":[1,2]}"#)
+        }
+        let fixtureRuntime = NativeEvaluate(invocationRuntime: InvocationFixtureRuntime())
+        try await expectError("NATIVE_AUTHORIZATION") {
+            try await fixtureRuntime.evaluate(#"{"$Fixture.Tools":[]}"#)
         }
         try await expectError("INVALID_ASSIGNMENT") {
             try await evaluator.evaluate(#"{"$":1}"#)
+        }
+    }
+
+    private static func evaluatorDispatchesAuthorizedNativeCalls() async throws {
+        let box = InvocationFixtureObject(name: "before")
+        let child = InvocationFixtureObject(name: "child")
+        box.child = child
+        let authorization = try NativeAuthorization(entries: [
+            "Fixture.Tools", "Fixture.Tools.echo:",
+            "Fixture.Box", "Fixture.Box.name", "Fixture.Box.setName:", "Fixture.Box.child"
+        ])
+        let evaluator = NativeEvaluate(authorization: authorization, invocationRuntime: InvocationFixtureRuntime())
+        let staticResult = try await evaluator.evaluate(#"{"$Fixture.Tools.echo:":["value"]}"#)
+        require(staticResult as? String == "value",
+                "authorized static method uses the existing native operation path")
+
+        let chained = try await evaluator.evaluate(#""$box.child.name""#, initialBindings: ["box": box])
+        require(chained as? String == "child", "instance getter chaining retains the approved native surface")
+        let assigned = try await evaluator.evaluate(
+            #"{"box":"$native","$box.name":"after","value":"$box.name"}"#,
+            initialBindings: ["native": box]
+        )
+        require((assigned as? [String: Any])?["value"] as? String == "after" && box.name == "after",
+                "property assignment uses its separately authorized setter and returns the assigned value")
+
+        let unapprovedObject = NativeEvaluate(authorization: authorization, invocationRuntime: InvocationFixtureRuntime())
+        try await expectError("NATIVE_AUTHORIZATION") {
+            _ = try await unapprovedObject.evaluate(#""$object.name""#, initialBindings: ["object": NSObject()])
+        }
+
+        let identity = try await evaluator.evaluate(#"{"$return":{"$Fixture.Tools.echo:":["$native"]}}"#, initialBindings: ["native": box])
+        require((identity as? InvocationFixtureObject) === box,
+                "native method arguments and results preserve object identity")
+    }
+
+    private static func evaluatorAuthorizesDeclaringTypesAndProperties() async throws {
+        let box = InvocationFixtureObject(name: "safe")
+        let getterOnly = try NativeAuthorization(entries: ["Fixture.Box", "Fixture.Box.name"])
+        let deniedSetter = NativeEvaluate(authorization: getterOnly, invocationRuntime: InvocationFixtureRuntime())
+        try await expectError("NATIVE_AUTHORIZATION") {
+            try await deniedSetter.evaluate(#"{"box":"$native","$box.name":"blocked"}"#, initialBindings: ["native": box])
+        }
+        let readOnly = try NativeAuthorization(entries: ["Fixture.ReadOnly", "Fixture.ReadOnly.name"])
+        let readOnlyEvaluator = NativeEvaluate(authorization: readOnly, invocationRuntime: InvocationFixtureRuntime())
+        try await expectError("NATIVE_AUTHORIZATION") {
+            try await readOnlyEvaluator.evaluate(#"{"object":"$native","$object.name":"blocked"}"#, initialBindings: ["native": box])
+        }
+        let absentSetterGrant = try NativeAuthorization(entries: [
+            "Fixture.ReadOnly", "Fixture.ReadOnly.name", "Fixture.ReadOnly.setName:"
+        ])
+        let missingSetter = NativeEvaluate(authorization: absentSetterGrant, invocationRuntime: InvocationFixtureRuntime())
+        try await expectError("NATIVE_MEMBER_NOT_FOUND") {
+            try await missingSetter.evaluate(#"{"object":"$native","$object.name":"blocked"}"#, initialBindings: ["native": box])
+        }
+
+        let inherited = try NativeAuthorization(entries: [
+            "Fixture.Child", "Fixture.Child.label", "Fixture.Base", "Fixture.Base.label"
+        ])
+        let inheritedEvaluator = NativeEvaluate(authorization: inherited, invocationRuntime: InvocationFixtureRuntime())
+        let label = try await inheritedEvaluator.evaluate(#""$object.label""#, initialBindings: ["object": box])
+        require(label as? String == "inherited", "inherited invocation checks requested and declaring grants")
+        let missingDeclaring = try NativeAuthorization(entries: ["Fixture.Child", "Fixture.Child.label"])
+        let deniedInherited = NativeEvaluate(authorization: missingDeclaring, invocationRuntime: InvocationFixtureRuntime())
+        try await expectError("NATIVE_AUTHORIZATION") {
+            try await deniedInherited.evaluate(#""$object.label""#, initialBindings: ["object": box])
+        }
+        let construction = NativeEvaluate(authorization: getterOnly, invocationRuntime: InvocationFixtureRuntime())
+        try await expectError("UNSUPPORTED_CONSTRUCTOR") {
+            try await construction.evaluate(#"{"$Fixture.Box":[]}"#)
+        }
+        let invocationFailure = NativeEvaluate(
+            authorization: try NativeAuthorization(entries: ["Fixture.Tools", "Fixture.Tools.fail"]),
+            invocationRuntime: InvocationFixtureRuntime()
+        )
+        try await expectError("NATIVE_INVOCATION_EXCEPTION") {
+            _ = try await invocationFailure.evaluate(#"{"$Fixture.Tools.fail":[]}"#)
         }
     }
 
@@ -126,5 +208,55 @@ struct NativeEvaluatorValidation {
         } catch let error as NativeExecutionError {
             require(error.code == code, "Expected error \(code), got \(error.code ?? "none")")
         }
+    }
+}
+
+private final class InvocationFixtureObject: NSObject {
+    var name: String
+    var child: InvocationFixtureObject?
+
+    init(name: String) { self.name = name }
+}
+
+private struct InvocationFixtureRuntime: NativeInvocationRuntime {
+    func containsPublicClass(named className: String) -> Bool {
+        ["Fixture.Box", "Fixture.Tools"].contains(className)
+    }
+
+    func publicSurface(for receiver: Any, authorizedTypes: [String]) -> String? {
+        if receiver is InvocationFixtureObject && authorizedTypes.contains("Fixture.ReadOnly") { return "Fixture.ReadOnly" }
+        if receiver is InvocationFixtureObject && authorizedTypes.contains("Fixture.Box") { return "Fixture.Box" }
+        if receiver is InvocationFixtureObject && authorizedTypes.contains("Fixture.Child") { return "Fixture.Child" }
+        if receiver is NSString && authorizedTypes.contains("NSString") { return "NSString" }
+        return nil
+    }
+
+    func inspect(typeName: String, selector: String, classMethod: Bool, receiver: Any?) throws -> NativeMethodInspection {
+        let declaration = typeName == "Fixture.Child" && selector == "label" ? "Fixture.Base" : typeName
+        let count = selector.filter { $0 == ":" }.count
+        let supported = (typeName == "Fixture.Tools" && classMethod &&
+                         ((selector == "echo:" && count == 1) || (selector == "fail" && count == 0))) ||
+            (typeName == "Fixture.Box" && !classMethod && ["name", "child", "setName:"].contains(selector)) ||
+            (typeName == "Fixture.ReadOnly" && !classMethod && selector == "name") ||
+            (typeName == "Fixture.Child" && !classMethod && selector == "label")
+        guard supported else { throw NativeInvocationFailure(code: 3) }
+        return NativeMethodInspection(requestedType: typeName, declaringType: declaration,
+                                      receiverCompatible: classMethod || receiver is InvocationFixtureObject || receiver is NSString,
+                                      argumentCount: count)
+    }
+
+    func invoke(typeName: String, selector: String, classMethod: Bool, receiver: Any?, arguments: [Any],
+                expectedDeclaringType: String) throws -> Any? {
+        guard let receiver = receiver as? InvocationFixtureObject else {
+            if classMethod && typeName == "Fixture.Tools" && selector == "echo:" { return arguments.first }
+            if classMethod && typeName == "Fixture.Tools" && selector == "fail" { throw NativeInvocationFailure(code: 12) }
+            if typeName == "NSString" && selector == "description" { return (receiver as? NSString)?.description }
+            throw NativeInvocationFailure(code: 4)
+        }
+        if selector == "name" { return receiver.name as NSString }
+        if selector == "child" { return receiver.child }
+        if selector == "setName:" { receiver.name = (arguments.first as? String) ?? ""; return NSNull() }
+        if selector == "label" && expectedDeclaringType == "Fixture.Base" { return "inherited" as NSString }
+        throw NativeInvocationFailure(code: 3)
     }
 }

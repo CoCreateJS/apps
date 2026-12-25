@@ -42,6 +42,8 @@ static const NativeReviewedSignature kReviewedSignatures[] = {
     {"NSMutableArray", NO, "addObject:", @encode(void), NativeABIVoid, 1, {@encode(id)}, {NativeABIObject}},
     {"NSDictionary", YES, "dictionaryWithObject:forKey:", @encode(id), NativeABIObject, 2, {@encode(id), @encode(id)}, {NativeABIObject, NativeABIObject}},
     {"NSDictionary", NO, "objectForKey:", @encode(id), NativeABIObject, 1, {@encode(id)}, {NativeABIObject}},
+    {"NSURLComponents", NO, "scheme", @encode(id), NativeABIObject, 0, {NULL}, {NativeABIObject}},
+    {"NSURLComponents", NO, "setScheme:", @encode(void), NativeABIVoid, 1, {@encode(id)}, {NativeABIObject}},
     {"NSNumber", YES, "numberWithBool:", @encode(id), NativeABIObject, 1, {@encode(BOOL)}, {NativeABIBoolean}},
     {"NSNumber", NO, "boolValue", @encode(BOOL), NativeABIBoolean, 0, {NULL}, {NativeABIObject}},
     {"NSNumber", YES, "numberWithInt:", @encode(id), NativeABIObject, 1, {@encode(int)}, {NativeABISignedInteger}},
@@ -466,13 +468,20 @@ static id ReadReturnValue(NSInvocation *invocation, const char *encoding, Native
           classMethod:(BOOL)classMethod
              receiver:(id)receiver
             arguments:(NSArray *)arguments
+ expectedDeclaringType:(NSString *)expectedDeclaringType
                  error:(NSError **)error {
     id target = nil;
     SEL selector = NULL;
     NSMethodSignature *signature = nil;
     const NativeReviewedSignature *review = NULL;
+    Class declaringClass = Nil;
     if (!ResolveMethod(className, selectorName, classMethod, receiver, NULL, &target,
-                       NULL, &selector, &signature, &review, error)) return nil;
+                       &declaringClass, &selector, &signature, &review, error)) return nil;
+    if (declaringClass == Nil ||
+        ![expectedDeclaringType isEqualToString:[NSString stringWithUTF8String:class_getName(declaringClass)]]) {
+        Fail(error, NativeInvocationErrorInvalidSignature, @"Native method declaration changed after authorization.");
+        return nil;
+    }
     if (arguments.count != review->argumentCount) {
         Fail(error, NativeInvocationErrorArgumentCount, @"Native argument count does not match the reviewed selector.");
         return nil;
@@ -493,6 +502,24 @@ static id ReadReturnValue(NSInvocation *invocation, const char *encoding, Native
         Fail(error, NativeInvocationErrorInvocationException, @"Native invocation raised an Objective-C exception.");
         return nil;
     }
+}
+
++ (NSString *)publicSurfaceClassNameForReceiver:(id)receiver
+                              authorizedClassNames:(NSArray<NSString *> *)authorizedClassNames {
+    if (receiver == nil) return nil;
+    for (Class current = object_getClass(receiver); current != Nil; current = class_getSuperclass(current)) {
+        const char *runtimeName = class_getName(current);
+        for (NSString *candidate in authorizedClassNames) {
+            Class approvedClass = NSClassFromString(candidate);
+            if (approvedClass == current && strcmp(runtimeName, candidate.UTF8String) == 0) return candidate;
+        }
+    }
+    return nil;
+}
+
++ (BOOL)containsPublicClassNamed:(NSString *)className {
+    Class nativeClass = NSClassFromString(className);
+    return nativeClass != Nil && strcmp(class_getName(nativeClass), className.UTF8String) == 0;
 }
 
 @end

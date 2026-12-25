@@ -4,8 +4,10 @@ enum NativeAuthorizationError: Error {
     case invalidEntry
 }
 
-struct NativeAuthorization {
+struct NativeAuthorization: Sendable {
     private let entries: Set<String>
+
+    static let denyAll = try! NativeAuthorization()
 
     init(entries: [String] = []) throws {
         guard entries.allSatisfy(Self.isValidEntry) else {
@@ -16,6 +18,13 @@ struct NativeAuthorization {
 
     func allowsType(_ typeName: String) -> Bool {
         entries.contains(typeName)
+    }
+
+    var authorizedTypeNames: [String] {
+        Set(entries.flatMap { entry in
+            let parts = entry.split(separator: ".", omittingEmptySubsequences: false)
+            return (1...parts.count).map { parts.prefix($0).joined(separator: ".") }
+        }).filter(allowsType).sorted()
     }
 
     func allowsReceiverSurface(_ approvedPublicType: String) -> Bool {

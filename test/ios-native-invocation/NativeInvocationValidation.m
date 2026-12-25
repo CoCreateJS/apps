@@ -41,9 +41,13 @@ static BOOL HasCode(NSError *error, NativeInvocationErrorCode code) {
 
 static id Invoke(NSString *className, NSString *selector, BOOL classMethod, id receiver,
                  NSArray *arguments, NSError **error) {
+    NSDictionary *metadata = [NativeInvocationAdapter inspectClassNamed:className selectorName:selector
+                                                             classMethod:classMethod receiver:receiver error:error];
+    NSString *declaringType = metadata[@"declaringPublicType"];
+    if (declaringType == nil) return nil;
     return [NativeInvocationAdapter invokeClassNamed:className selectorName:selector
                                           classMethod:classMethod receiver:receiver
-                                            arguments:arguments error:error];
+                                            arguments:arguments expectedDeclaringType:declaringType error:error];
 }
 
 int main(void) {
@@ -63,6 +67,10 @@ int main(void) {
                                                   classMethod:NO receiver:text error:&error];
         Require(metadata != nil && [metadata[@"receiverCompatible"] boolValue], @"class-cluster receiver matches its public surface");
         Require(!metadata[@"actualReceiverClass"], @"private runtime subclass names are not exposed");
+        Require([[NativeInvocationAdapter publicSurfaceForReceiver:text authorizedClassNames:@[@"NSString"]]
+                isEqualToString:@"NSString"], @"class-cluster receiver maps to its approved public surface");
+        Require([NativeInvocationAdapter publicSurfaceForReceiver:text authorizedClassNames:@[]] == nil,
+                @"unapproved runtime subclasses do not become public surfaces");
         Require([Invoke(@"NSString", @"length", NO, text, @[], &error) unsignedLongLongValue] == 6,
                 @"instance method lookup and unsigned result");
 
@@ -89,12 +97,22 @@ int main(void) {
                                           @[identity, @"key"], &error);
         Require(dictionary[@"key"] == identity, @"dictionary object arguments preserve identity");
 
+        NSURLComponents *components = [NSURLComponents new];
+        Require(Invoke(@"NSURLComponents", @"setScheme:", NO, components, @[@"https"], &error) == NSNull.null &&
+                [Invoke(@"NSURLComponents", @"scheme", NO, components, @[], &error) isEqual:@"https"],
+                @"reviewed property setter and getter use separate selectors");
+
         IOS042InheritedFixture *inherited = [IOS042InheritedFixture new];
         metadata = [NativeInvocationAdapter inspectClassNamed:@"NSObject" selectorName:@"description"
                                                   classMethod:NO receiver:inherited error:&error];
         Require([metadata[@"declaringPublicType"] isEqual:@"NSObject"], @"inherited public declaration identified");
         Require([Invoke(@"NSObject", @"description", NO, inherited, @[], &error) isKindOfClass:[NSString class]],
                 @"inherited method dispatches on the actual receiver");
+        error = nil;
+        Require([NativeInvocationAdapter invokeClassNamed:@"NSObject" selectorName:@"description"
+                                               classMethod:NO receiver:inherited arguments:@[]
+                                     expectedDeclaringType:@"NSString" error:&error] == nil &&
+                HasCode(error, NativeInvocationErrorInvalidSignature), @"changed declaration cannot pass authorization");
 
         NSMutableArray *mutable = Invoke(@"NSMutableArray", @"array", YES, nil, @[], &error);
         Require(Invoke(@"NSMutableArray", @"addObject:", NO, mutable, @[@"item"], &error) == NSNull.null,

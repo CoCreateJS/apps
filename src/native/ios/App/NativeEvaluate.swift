@@ -1,14 +1,96 @@
 import CoreFoundation
 import Foundation
 
-struct NativeEvaluate {
+struct NativeMethodInspection {
+    let requestedType: String
+    let declaringType: String
+    let receiverCompatible: Bool
+    let argumentCount: Int
+}
+
+struct NativeInvocationFailure: Error {
+    let code: Int
+}
+
+protocol NativeInvocationRuntime: Sendable {
+    func publicSurface(for receiver: Any, authorizedTypes: [String]) -> String?
+    func containsPublicClass(named className: String) -> Bool
+    func inspect(typeName: String, selector: String, classMethod: Bool, receiver: Any?) throws -> NativeMethodInspection
+    func invoke(typeName: String, selector: String, classMethod: Bool, receiver: Any?, arguments: [Any],
+                expectedDeclaringType: String) throws -> Any?
+}
+
+#if canImport(ObjectiveC)
+private struct ObjectiveCInvocationRuntime: NativeInvocationRuntime, Sendable {
+    func publicSurface(for receiver: Any, authorizedTypes: [String]) -> String? {
+        NativeInvocationAdapter.publicSurface(forReceiver: receiver as AnyObject, authorizedClassNames: authorizedTypes)
+    }
+
+    func containsPublicClass(named className: String) -> Bool {
+        NativeInvocationAdapter.containsPublicClass(named: className)
+    }
+
+    func inspect(typeName: String, selector: String, classMethod: Bool, receiver: Any?) throws -> NativeMethodInspection {
+        let maybeMetadata: [String: Any]?
+        do {
+            maybeMetadata = try NativeInvocationAdapter.inspect(
+                classNamed: typeName, selectorName: selector, classMethod: classMethod,
+                receiver: receiver.map { $0 as AnyObject }
+            )
+        } catch let error as NSError {
+            throw NativeInvocationFailure(code: error.code)
+        }
+        guard let metadata = maybeMetadata,
+              let requestedType = metadata["requestedPublicType"] as? String,
+              let declaringType = metadata["declaringPublicType"] as? String,
+              let receiverCompatible = metadata["receiverCompatible"] as? Bool,
+              let argumentEncodings = metadata["argumentEncodings"] as? [String] else {
+            throw NativeInvocationFailure(code: 5)
+        }
+        return NativeMethodInspection(requestedType: requestedType, declaringType: declaringType,
+                                      receiverCompatible: receiverCompatible, argumentCount: argumentEncodings.count)
+    }
+
+    func invoke(typeName: String, selector: String, classMethod: Bool, receiver: Any?, arguments: [Any],
+                expectedDeclaringType: String) throws -> Any? {
+        do {
+            let result: Any? = try NativeInvocationAdapter.invoke(
+                classNamed: typeName, selectorName: selector, classMethod: classMethod,
+                receiver: receiver.map { $0 as AnyObject }, arguments: arguments,
+                expectedDeclaringType: expectedDeclaringType
+            )
+            return result
+        } catch let error as NSError {
+            throw NativeInvocationFailure(code: error.code)
+        }
+    }
+}
+#endif
+
+private func defaultInvocationRuntime() -> NativeInvocationRuntime? {
+    #if canImport(ObjectiveC)
+    return ObjectiveCInvocationRuntime()
+    #else
+    return nil
+    #endif
+}
+
+struct NativeEvaluate: Sendable {
+    private let authorization: NativeAuthorization
+    private let invocationRuntime: NativeInvocationRuntime?
+
+    init(authorization: NativeAuthorization = .denyAll, invocationRuntime: NativeInvocationRuntime? = defaultInvocationRuntime()) {
+        self.authorization = authorization
+        self.invocationRuntime = invocationRuntime
+    }
+
     func evaluate(_ json: String, initialBindings: [String: Any] = [:]) async throws -> Any? {
         try await evaluate(NativeASTDecoder.decode(json), initialBindings: initialBindings)
     }
 
     func evaluate(_ ast: NativeASTValue, initialBindings: [String: Any] = [:]) async throws -> Any? {
         var values: [String: NativeValue] = [:]
-        for (name, value) in initialBindings { values[name] = NativeValue.wrap(value) }
+        for (name, value) in initialBindings { values[name] = wrap(value) }
         let root = Scope(parent: nil, values: values)
         return try await evaluateNode(ast, in: root).result.foundationValue
     }
@@ -20,7 +102,7 @@ struct NativeEvaluate {
         case .boolean(let value): return .value(.boolean(value))
         case .number(let value): return .value(.number(value))
         case .string(let value):
-            return .value(value.first == "$" ? try scope.resolve(String(value.dropFirst())) : .string(value))
+            return .value(value.first == "$" ? try resolveReference(String(value.dropFirst()), in: scope) : .string(value))
         case .array(let items):
             var values: [NativeValue] = []
             values.reserveCapacity(items.count)
@@ -46,17 +128,27 @@ struct NativeEvaluate {
                 return returned.isReturn ? returned : .returned(returned.result)
             }
             if entry.key.first == "$" {
-                let name = String(entry.key.dropFirst())
-                guard !name.isEmpty else {
+                let path = String(entry.key.dropFirst())
+                guard !path.isEmpty else {
                     throw NativeExecutionError("TypeError", "Invalid assignment target", "INVALID_ASSIGNMENT")
                 }
-                guard let binding = local.binding(name) else {
+                if let binding = local.binding(path) {
+                    let value = try await evaluateNode(entry.value, in: local)
+                    if case .returned = value { return value }
+                    binding.values[path] = value.result
+                    if entries.count == 1 { return .value(value.result) }
+                    result.append(NativeRuntimeEntry(key: entry.key, value: value.result))
+                } else if invocationRuntime?.containsPublicClass(named: path) == true {
+                    guard authorization.allowsType(path) else { throw unauthorizedType() }
+                    throw NativeExecutionError("NotSupportedError", "Native construction is unavailable", "UNSUPPORTED_CONSTRUCTOR")
+                } else if path.contains(".") {
+                    let value = try await evaluateNativeOperation(path, entry.value, in: local)
+                    if case .returned = value { return value }
+                    if entries.count == 1 { return value }
+                    result.append(NativeRuntimeEntry(key: entry.key, value: value.result))
+                } else {
                     throw NativeExecutionError("NotSupportedError", "Native operation is unavailable", "UNSUPPORTED_OPERATION")
                 }
-                let value = try await evaluateNode(entry.value, in: local)
-                if case .returned = value { return value }
-                binding.values[name] = value.result
-                result.append(NativeRuntimeEntry(key: entry.key, value: value.result))
             } else {
                 let value = try await evaluateNode(entry.value, in: local)
                 if case .returned = value { return value }
@@ -65,6 +157,206 @@ struct NativeEvaluate {
             }
         }
         return .value(.object(result))
+    }
+
+    private func resolveReference(_ path: String, in scope: Scope) throws -> NativeValue {
+        let rootName = path.split(whereSeparator: { $0 == "." || $0 == "[" }).first.map(String.init) ?? path
+        if scope.binding(rootName) != nil {
+            return try scope.resolve(path) { value, member in try readNativeProperty(value, selector: member) }
+        }
+        guard path.contains(".") else { return try scope.resolve(path) { _, _ in throw invalidNativeReference() } }
+        return try resolveStaticReference(path)
+    }
+
+    private func resolveStaticReference(_ path: String) throws -> NativeValue {
+        guard let (typeName, remainder) = authorizedTypePrefix(path), !remainder.isEmpty else {
+            throw unauthorizedType()
+        }
+        let members = remainder.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard members.allSatisfy({ !$0.isEmpty }) else { throw invalidNativeReference() }
+        var value = try readNativeProperty(.nativeType(typeName), selector: members[0])
+        for member in members.dropFirst() { value = try readNativeProperty(value, selector: member) }
+        return value
+    }
+
+    private func evaluateNativeOperation(_ path: String, _ argumentAST: NativeASTValue,
+                                         in scope: Scope) async throws -> EvaluationOutcome {
+        let target = try nativeTarget(path, in: scope)
+        let writesProperty = !target.selector.contains(":") && !isArgumentArray(argumentAST)
+        let selector = writesProperty ? setterSelector(target.selector) : target.selector
+        let argumentCount = writesProperty ? 1 : (isArgumentArray(argumentAST) ? arrayCount(argumentAST) : 1)
+        let prepared = try prepare(target, selector: selector, argumentCount: argumentCount)
+        let arguments: [NativeValue]
+        if writesProperty {
+            let value = try await evaluateNode(argumentAST, in: scope)
+            if case .returned = value { return value }
+            arguments = [value.result]
+        } else {
+            let values = try await evaluateArguments(argumentAST, in: scope)
+            if let returned = values.returned { return .returned(returned) }
+            arguments = values.values
+        }
+        let result = try invoke(prepared, arguments: arguments)
+        return .value(writesProperty ? arguments[0] : result)
+    }
+
+    private func evaluateArguments(_ ast: NativeASTValue, in scope: Scope) async throws -> (values: [NativeValue], returned: NativeValue?) {
+        guard case .array(let items) = ast else {
+            let value = try await evaluateNode(ast, in: scope)
+            return (value.isReturn ? [] : [value.result], value.isReturn ? value.result : nil)
+        }
+        var values: [NativeValue] = []
+        values.reserveCapacity(items.count)
+        for item in items {
+            let value = try await evaluateNode(item, in: scope)
+            if case .returned(let returned) = value { return ([], returned) }
+            values.append(value.result)
+        }
+        return (values, nil)
+    }
+
+    private func nativeTarget(_ path: String, in scope: Scope) throws -> NativeTarget {
+        let parts = path.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, parts.allSatisfy({ !$0.isEmpty }) else { throw invalidNativeReference() }
+        if let owner = scope.binding(parts[0]), let initial = owner.values[parts[0]] {
+            var value = initial
+            for member in parts.dropFirst().dropLast() { value = try readNativeProperty(value, selector: member) }
+            guard case .external(let receiver, let publicType) = value, let publicType else {
+                throw unauthorizedType()
+            }
+            return NativeTarget(typeName: publicType, selector: parts[parts.count - 1], classMethod: false, receiver: receiver)
+        }
+        guard let (typeName, remainder) = authorizedTypePrefix(path) else { throw unauthorizedType() }
+        let members = remainder.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard let first = members.first, members.allSatisfy({ !$0.isEmpty }) else { throw invalidNativeReference() }
+        if members.count == 1 {
+            return NativeTarget(typeName: typeName, selector: first, classMethod: true, receiver: nil)
+        }
+        var value = try readNativeProperty(.nativeType(typeName), selector: first)
+        for member in members.dropFirst().dropLast() { value = try readNativeProperty(value, selector: member) }
+        guard case .external(let receiver, let publicType) = value, let publicType else { throw unauthorizedType() }
+        return NativeTarget(typeName: publicType, selector: members[members.count - 1], classMethod: false, receiver: receiver)
+    }
+
+    private func authorizedTypePrefix(_ path: String) -> (String, String)? {
+        authorization.authorizedTypeNames
+            .filter { path.hasPrefix($0 + ".") }
+            .filter { invocationRuntime?.containsPublicClass(named: $0) == true }
+            .max(by: { $0.count < $1.count })
+            .map { ($0, String(path.dropFirst($0.count + 1))) }
+    }
+
+    private func readNativeProperty(_ value: NativeValue, selector: String) throws -> NativeValue {
+        let target: NativeTarget
+        switch value {
+        case .external(let receiver, let publicType):
+            guard let publicType else { throw unauthorizedType() }
+            target = NativeTarget(typeName: publicType, selector: selector, classMethod: false, receiver: receiver)
+        case .nativeType(let typeName):
+            target = NativeTarget(typeName: typeName, selector: selector, classMethod: true, receiver: nil)
+        default:
+            throw NativeExecutionError("NotSupportedError", "Native member access is unavailable", "UNSUPPORTED_OPERATION")
+        }
+        let prepared = try prepare(target, selector: selector, argumentCount: 0)
+        return try invoke(prepared, arguments: [])
+    }
+
+    private func prepare(_ target: NativeTarget, selector: String, argumentCount: Int) throws -> PreparedNativeCall {
+        guard let invocationRuntime else {
+            throw NativeExecutionError("NotSupportedError", "Native invocation is unavailable on this platform", "UNSUPPORTED_OPERATION")
+        }
+        guard authorization.allowsMethod(requestedType: target.typeName, selector: selector, argumentCount: argumentCount) else {
+            throw unauthorizedMember()
+        }
+        let inspection = try inspect(target, selector: selector, runtime: invocationRuntime)
+        guard inspection.requestedType == target.typeName,
+              inspection.receiverCompatible,
+              inspection.argumentCount == argumentCount else {
+            throw NativeExecutionError("TypeError", "Native method signature is invalid", "INVALID_NATIVE_SIGNATURE")
+        }
+        guard authorization.allowsMethod(requestedType: target.typeName, selector: selector,
+                                         argumentCount: argumentCount, declaringType: inspection.declaringType) else {
+            throw unauthorizedMember()
+        }
+        return PreparedNativeCall(target: target, selector: selector, inspection: inspection, runtime: invocationRuntime)
+    }
+
+    private func inspect(_ target: NativeTarget, selector: String,
+                         runtime: NativeInvocationRuntime) throws -> NativeMethodInspection {
+        do {
+            return try runtime.inspect(typeName: target.typeName, selector: selector,
+                                       classMethod: target.classMethod, receiver: target.receiver)
+        } catch let failure as NativeInvocationFailure {
+            throw invocationError(failure.code)
+        } catch {
+            throw NativeExecutionError("Error", "Native method inspection failed", "NATIVE_INVOCATION_ERROR")
+        }
+    }
+
+    private func invoke(_ prepared: PreparedNativeCall, arguments: [NativeValue]) throws -> NativeValue {
+        try Task.checkCancellation()
+        guard arguments.count == prepared.inspection.argumentCount else {
+            throw NativeExecutionError("TypeError", "Native argument count is invalid", "INVALID_ARGUMENT_COUNT")
+        }
+        let values = arguments.map { $0.nativeArgument }
+        do {
+            let result = try prepared.runtime.invoke(typeName: prepared.target.typeName,
+                selector: prepared.selector, classMethod: prepared.target.classMethod,
+                receiver: prepared.target.receiver, arguments: values,
+                expectedDeclaringType: prepared.inspection.declaringType)
+            try Task.checkCancellation()
+            return wrap(result ?? NSNull())
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let failure as NativeInvocationFailure {
+            throw invocationError(failure.code)
+        } catch {
+            throw NativeExecutionError("Error", "Native invocation failed", "NATIVE_INVOCATION_ERROR")
+        }
+    }
+
+    private func wrap(_ value: Any) -> NativeValue {
+        let wrapped = NativeValue.wrap(value)
+        guard case .external(let object, _) = wrapped else { return wrapped }
+        let surface = invocationRuntime?.publicSurface(for: object, authorizedTypes: authorization.authorizedTypeNames)
+        return .external(object, publicType: surface)
+    }
+
+    private func invocationError(_ code: Int) -> NativeExecutionError {
+        switch code {
+        case 1: return NativeExecutionError("ReferenceError", "Native class was not found", "NATIVE_CLASS_NOT_FOUND")
+        case 2, 3: return NativeExecutionError("ReferenceError", "Native member was not found", "NATIVE_MEMBER_NOT_FOUND")
+        case 4: return NativeExecutionError("TypeError", "Native receiver is invalid", "INVALID_NATIVE_RECEIVER")
+        case 5: return NativeExecutionError("TypeError", "Native method signature is invalid", "INVALID_NATIVE_SIGNATURE")
+        case 6: return NativeExecutionError("TypeError", "Native argument count is invalid", "INVALID_ARGUMENT_COUNT")
+        case 7, 9, 10, 11: return NativeExecutionError("NotSupportedError", "Native signature is not supported", "UNSUPPORTED_SIGNATURE")
+        case 8: return NativeExecutionError("TypeError", "Native argument conversion failed", "INVALID_ARGUMENT")
+        case 12: return NativeExecutionError("Error", "Native invocation failed", "NATIVE_INVOCATION_EXCEPTION")
+        default: return NativeExecutionError("Error", "Native invocation failed", "NATIVE_INVOCATION_ERROR")
+        }
+    }
+
+    private func setterSelector(_ property: String) -> String {
+        guard let first = property.first else { return "set:" }
+        return "set" + first.uppercased() + property.dropFirst() + ":"
+    }
+
+    private func isArgumentArray(_ value: NativeASTValue) -> Bool {
+        if case .array = value { return true }
+        return false
+    }
+
+    private func arrayCount(_ value: NativeASTValue) -> Int {
+        if case .array(let values) = value { return values.count }
+        return 1
+    }
+
+    private func unauthorizedType() -> NativeExecutionError {
+        NativeExecutionError("NotAllowedError", "Native type is not authorized", "NATIVE_AUTHORIZATION")
+    }
+
+    private func unauthorizedMember() -> NativeExecutionError {
+        NativeExecutionError("NotAllowedError", "Native member is not authorized", "NATIVE_AUTHORIZATION")
     }
 
     private final class Scope {
@@ -86,26 +378,23 @@ struct NativeEvaluate {
             return nil
         }
 
-        func resolve(_ path: String) throws -> NativeValue {
+        func resolve(_ path: String, nativeMember: (NativeValue, String) throws -> NativeValue) throws -> NativeValue {
             let parts = try Self.pathParts(path)
             guard let first = parts.first, case .key(let name) = first,
-                  let owner = binding(name), let initial = owner.values[name] else {
-                throw NativeExecutionError("ReferenceError", "Unknown scope reference", "INVALID_REFERENCE")
-            }
+                  let owner = binding(name), let initial = owner.values[name] else { throw invalidNativeReference() }
             var value = initial
             for part in parts.dropFirst() {
                 switch (value, part) {
                 case (.object(let entries), .key(let key)):
-                    guard let entry = entries.last(where: { $0.key == key }) else {
-                        throw NativeExecutionError("ReferenceError", "Unknown scope reference", "INVALID_REFERENCE")
-                    }
+                    guard let entry = entries.last(where: { $0.key == key }) else { throw invalidNativeReference() }
                     value = entry.value
                 case (.array(let values), .index(let index)) where index < values.count:
                     value = values[index]
-                case (.external, _):
-                    throw NativeExecutionError("NotSupportedError", "Native member access is unavailable", "UNSUPPORTED_OPERATION")
-                default:
-                    throw NativeExecutionError("ReferenceError", "Invalid scope reference path", "INVALID_REFERENCE")
+                case (.external, .key(let key)):
+                    value = try nativeMember(value, key)
+                case (.nativeType, .key(let key)):
+                    value = try nativeMember(value, key)
+                default: throw invalidNativeReference()
                 }
             }
             return value
@@ -123,25 +412,19 @@ struct NativeEvaluate {
             while index < bytes.count {
                 let start = index
                 while index < bytes.count && isIdentifier(bytes[index]) { index += 1 }
-                guard index > start else {
-                    throw NativeExecutionError("ReferenceError", "Invalid scope reference path", "INVALID_REFERENCE")
-                }
+                guard index > start else { throw invalidNativeReference() }
                 parts.append(.key(String(decoding: bytes[start..<index], as: UTF8.self)))
                 while index < bytes.count && bytes[index] == 0x5b {
                     index += 1
                     let numberStart = index
                     while index < bytes.count && (0x30...0x39).contains(bytes[index]) { index += 1 }
                     guard index > numberStart, index < bytes.count, bytes[index] == 0x5d,
-                          let value = Int(String(decoding: bytes[numberStart..<index], as: UTF8.self)) else {
-                        throw NativeExecutionError("ReferenceError", "Invalid scope reference path", "INVALID_REFERENCE")
-                    }
+                          let value = Int(String(decoding: bytes[numberStart..<index], as: UTF8.self)) else { throw invalidNativeReference() }
                     index += 1
                     parts.append(.index(value))
                 }
                 if index == bytes.count { break }
-                guard bytes[index] == 0x2e else {
-                    throw NativeExecutionError("ReferenceError", "Invalid scope reference path", "INVALID_REFERENCE")
-                }
+                guard bytes[index] == 0x2e else { throw invalidNativeReference() }
                 index += 1
             }
             return parts
@@ -152,7 +435,24 @@ struct NativeEvaluate {
                 (0x30...0x39).contains(byte) || byte == 0x5f || byte == 0x24 || byte == 0x2d
         }
     }
+}
 
+private func invalidNativeReference() -> NativeExecutionError {
+    NativeExecutionError("ReferenceError", "Invalid native member path", "INVALID_REFERENCE")
+}
+
+private struct NativeTarget {
+    let typeName: String
+    let selector: String
+    let classMethod: Bool
+    let receiver: Any?
+}
+
+private struct PreparedNativeCall {
+    let target: NativeTarget
+    let selector: String
+    let inspection: NativeMethodInspection
+    let runtime: NativeInvocationRuntime
 }
 
 private enum EvaluationOutcome {
@@ -183,15 +483,34 @@ private indirect enum NativeValue {
     case string(String)
     case array([NativeValue])
     case object([NativeRuntimeEntry])
-    case external(Any)
+    case nativeType(String)
+    case external(Any, publicType: String?)
 
     static func wrap(_ value: Any) -> NativeValue {
         if value is NSNull { return .null }
         if let number = value as? NSNumber {
             return CFGetTypeID(number) == CFBooleanGetTypeID() ? .boolean(number.boolValue) : .number(number)
         }
+        if Mirror(reflecting: value).displayStyle == .class { return .external(value, publicType: nil) }
         if let string = value as? String { return .string(string) }
-        return .external(value)
+        return .external(value, publicType: nil)
+    }
+
+    var nativeArgument: Any {
+        switch self {
+        case .null: return NSNull()
+        case .boolean(let value): return NSNumber(value: value)
+        case .number(let value): return value
+        case .string(let value): return value as NSString
+        case .array(let values): return values.map { $0.nativeArgument }
+        case .object(let entries):
+            var result: [String: Any] = [:]
+            result.reserveCapacity(entries.count)
+            for entry in entries { result[entry.key] = entry.value.nativeArgument }
+            return result
+        case .nativeType: return NSNull()
+        case .external(let value, _): return value
+        }
     }
 
     var foundationValue: Any? { foundationValue(nested: false) }
@@ -208,7 +527,8 @@ private indirect enum NativeValue {
             object.reserveCapacity(entries.count)
             for entry in entries { object[entry.key] = entry.value.foundationValue(nested: true) ?? NSNull() }
             return object
-        case .external(let value): return value
+        case .nativeType: return nil
+        case .external(let value, _): return value
         }
     }
 }

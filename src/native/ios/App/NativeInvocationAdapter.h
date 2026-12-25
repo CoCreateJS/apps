@@ -25,14 +25,24 @@ typedef NS_ENUM(NSInteger, NativeInvocationErrorCode) {
                                                   selectorName:(NSString *)selectorName
                                                   classMethod:(BOOL)classMethod
                                                      receiver:(nullable id)receiver
-                                                         error:(NSError * _Nullable * _Nullable)error;
+                                                         error:(NSError * _Nullable * _Nullable)error
+    NS_SWIFT_NAME(inspect(classNamed:selectorName:classMethod:receiver:));
 
 + (nullable id)invokeClassNamed:(NSString *)className
                    selectorName:(NSString *)selectorName
                    classMethod:(BOOL)classMethod
                       receiver:(nullable id)receiver
                      arguments:(NSArray *)arguments
-                          error:(NSError * _Nullable * _Nullable)error;
+          expectedDeclaringType:(NSString *)expectedDeclaringType
+                          error:(NSError * _Nullable * _Nullable)error
+    NS_SWIFT_NAME(invoke(classNamed:selectorName:classMethod:receiver:arguments:expectedDeclaringType:));
+
++ (nullable NSString *)publicSurfaceClassNameForReceiver:(id)receiver
+                                      authorizedClassNames:(NSArray<NSString *> *)authorizedClassNames
+    NS_SWIFT_NAME(publicSurface(forReceiver:authorizedClassNames:));
+
++ (BOOL)containsPublicClassNamed:(NSString *)className
+    NS_SWIFT_NAME(containsPublicClass(named:));
 
 @end
 
