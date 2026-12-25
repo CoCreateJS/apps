@@ -5,6 +5,7 @@ import WebKit
 final class HostViewController: UIViewController {
     private let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     private var nativeTransport: NativeTransport?
+    private var nativeRequests: NativeRequests?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -20,8 +21,17 @@ final class HostViewController: UIViewController {
         do {
             let app = try AppConfiguration.load()
             let transport = NativeTransport(entryURL: app.entry, webDirectory: app.webDirectory)
+            let requests = NativeRequests(capabilities: [], executor: nil) { [weak transport] connection, message in
+                transport?.send(message, on: connection)
+            }
+            transport.onConnectionOpened = { [weak requests] in requests?.openConnection($0) }
+            transport.onConnectionClosed = { [weak requests] in requests?.closeConnection($0) }
+            transport.onMessage = { [weak requests] connection, message in
+                requests?.receive(message, on: connection)
+            }
             transport.install(on: webView)
             nativeTransport = transport
+            nativeRequests = requests
             webView.loadFileURL(app.entry, allowingReadAccessTo: app.webDirectory)
         } catch {
             let message = UILabel()
@@ -39,6 +49,8 @@ final class HostViewController: UIViewController {
     }
 
     func shutDown() {
+        nativeRequests?.tearDown()
+        nativeRequests = nil
         nativeTransport?.tearDown()
         nativeTransport = nil
         webView.stopLoading()

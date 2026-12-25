@@ -1,0 +1,161 @@
+// On macOS: swiftc -swift-version 5 src/native/ios/App/NativeResponse.swift src/native/ios/App/NativeRequests.swift test/ios-native-requests/NativeRequestsValidation.swift -o /tmp/ios-requests-check && /tmp/ios-requests-check
+import Foundation
+
+actor RequestLog {
+    private(set) var messages: [String] = []
+    func append(_ message: String) { messages.append(message) }
+    func snapshot() -> [String] { messages }
+}
+
+@main
+@MainActor
+struct NativeRequestsValidation {
+    static func main() async {
+        await validConcurrentRequestsPreserveRawPayloadAndCorrelation()
+        await unsupportedAndMalformedRequestsReject()
+        await duplicateRequestsDoNotReplaceActiveWork()
+        await cancellationAndCloseSuppressLateCompletions()
+        await lateCompletionCannotRemoveReplacement()
+        await borrowedTasksRemainIndependent()
+        await structuredErrorsAndInvalidResultsReject()
+        print("NativeRequestsValidation passed")
+    }
+
+    private static func validConcurrentRequestsPreserveRawPayloadAndCorrelation() async {
+        let log = RequestLog()
+        var sent: [(String, String)] = []
+        let executor: NativeRequests.Executor = { raw in
+            await log.append(raw)
+            try await Task.sleep(nanoseconds: 15_000_000)
+            return ["ok": true]
+        }
+        let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { connection, response in
+            sent.append((connection, response))
+        }
+        requests.openConnection("one")
+        requests.openConnection("two")
+        let first = #"{"uuid":"same","execute":"apps.ios","clientId":"client","frameId":"frame","ios":{"first":1,"second":{"$ref":"first"}}}"#
+        let second = #"{"uuid":"same","execute":"apps.ios","ios":null}"#
+        requests.receive(first, on: "one")
+        requests.receive(second, on: "two")
+        await wait { sent.count == 2 }
+        let received = await log.snapshot()
+        precondition(received.contains(first) && received.contains(second), "executor must receive original serialized requests")
+        let responses = sent.map { ($0.0, object($0.1)) }
+        precondition(responses.contains { $0.0 == "one" && $0.1["clientId"] as? String == "client" && $0.1["frameId"] as? String == "frame" })
+        precondition(responses.contains { $0.0 == "two" && $0.1["uuid"] as? String == "same" })
+    }
+
+    private static func unsupportedAndMalformedRequestsReject() async {
+        var sent: [String] = []
+        let requests = NativeRequests(capabilities: [], executor: nil) { _, response in sent.append(response) }
+        requests.openConnection("live")
+        requests.receive(#"{"uuid":"denied","execute":"apps.ios","ios":{}}"#, on: "live")
+        requests.receive(#"{"uuid":"bad-correlation","execute":"apps.ios","clientId":3,"ios":{}}"#, on: "live")
+        requests.receive(#"{"uuid":"missing-payload","execute":"apps.ios"}"#, on: "live")
+        await wait { sent.count == 3 }
+        let responses = sent.map(object)
+        precondition(responses.contains { ($0["error"] as? [String: Any])?["code"] as? String == "CAPABILITY_DENIED" })
+        precondition(responses.contains { ($0["error"] as? [String: Any])?["code"] as? String == "INVALID_REQUEST" })
+        precondition(responses.contains { $0["uuid"] as? String == "missing-payload" })
+    }
+
+    private static func duplicateRequestsDoNotReplaceActiveWork() async {
+        var sent: [String] = []
+        let executor: NativeRequests.Executor = { _ in
+            try await Task.sleep(nanoseconds: 50_000_000)
+            return ["done": true]
+        }
+        let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in sent.append(response) }
+        requests.openConnection("live")
+        let raw = #"{"uuid":"duplicate","execute":"apps.ios","ios":{}}"#
+        requests.receive(raw, on: "live")
+        requests.receive(raw, on: "live")
+        await wait { sent.count == 1 }
+        precondition((object(sent[0])["ios"] as? [String: Any])?["done"] as? Bool == true)
+    }
+
+    private static func cancellationAndCloseSuppressLateCompletions() async {
+        var sent: [String] = []
+        let executor: NativeRequests.Executor = { _ in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            return "late"
+        }
+        let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in sent.append(response) }
+        requests.openConnection("live")
+        requests.receive(#"{"uuid":"cancel","execute":"apps.ios","ios":{}}"#, on: "live")
+        requests.receive(#"{"uuid":"cancel","cancel":true}"#, on: "live")
+        requests.receive(#"{"uuid":"close","execute":"apps.ios","ios":{}}"#, on: "live")
+        requests.closeConnection("live")
+        requests.openConnection("shutdown")
+        requests.receive(#"{"uuid":"shutdown","execute":"apps.ios","ios":{}}"#, on: "shutdown")
+        requests.tearDown()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        precondition(sent.isEmpty, "cancelled or closed request must not deliver a late response")
+    }
+
+    private static func borrowedTasksRemainIndependent() async {
+        let shared = Task<String, Never> {
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            return "shared"
+        }
+        var sent: [(String, String)] = []
+        let executor: NativeRequests.Executor = { _ in await shared.value }
+        let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { connection, response in
+            sent.append((connection, response))
+        }
+        requests.openConnection("a")
+        requests.openConnection("b")
+        requests.receive(#"{"uuid":"borrowed","execute":"apps.ios","ios":{}}"#, on: "a")
+        requests.receive(#"{"uuid":"borrowed","execute":"apps.ios","ios":{}}"#, on: "b")
+        requests.receive(#"{"uuid":"borrowed","cancel":true}"#, on: "a")
+        await wait { sent.count == 1 }
+        precondition(sent[0].0 == "b" && object(sent[0].1)["ios"] as? String == "shared")
+        let sharedValue = await shared.value
+        precondition(sharedValue == "shared")
+    }
+
+    private static func lateCompletionCannotRemoveReplacement() async {
+        var sent: [String] = []
+        let executor: NativeRequests.Executor = { raw in
+            let replacement = raw.contains("\"new\":true")
+            try? await Task.sleep(nanoseconds: replacement ? 120_000_000 : 70_000_000)
+            return replacement ? "new" : "old"
+        }
+        let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in sent.append(response) }
+        requests.openConnection("live")
+        requests.receive(#"{"uuid":"reused","execute":"apps.ios","ios":{"old":true}}"#, on: "live")
+        requests.receive(#"{"uuid":"reused","cancel":true}"#, on: "live")
+        requests.receive(#"{"uuid":"reused","execute":"apps.ios","ios":{"new":true}}"#, on: "live")
+        await wait { sent.count == 1 }
+        precondition(object(sent[0])["ios"] as? String == "new")
+    }
+
+    private static func structuredErrorsAndInvalidResultsReject() async {
+        var sent: [String] = []
+        let executor: NativeRequests.Executor = { raw in
+            if raw.contains("structured") { throw NativeExecutionError("SecurityError", "denied", "DENIED") }
+            return Date()
+        }
+        let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in sent.append(response) }
+        requests.openConnection("live")
+        requests.receive(#"{"uuid":"structured","execute":"apps.ios","ios":{}}"#, on: "live")
+        requests.receive(#"{"uuid":"invalid-result","execute":"apps.ios","ios":{}}"#, on: "live")
+        await wait { sent.count == 2 }
+        let responses = sent.map(object)
+        precondition(responses.contains { ($0["error"] as? [String: Any])?["code"] as? String == "DENIED" })
+        precondition(responses.contains { ($0["error"] as? [String: Any])?["code"] as? String == "INVALID_NATIVE_RESULT" })
+    }
+
+    private static func object(_ serialized: String) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: Data(serialized.utf8))) as? [String: Any] ?? [:]
+    }
+
+    private static func wait(_ condition: @MainActor () -> Bool) async {
+        for _ in 0..<100 {
+            if condition() { return }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        preconditionFailure("timed out waiting for native request completion")
+    }
+}

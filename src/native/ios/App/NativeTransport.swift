@@ -15,8 +15,9 @@ final class NativeTransport: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     private var activeNavigation: WKNavigation?
     private var navigating = false
 
-    var onMessage: ((String, String) -> Void)?
-    var onConnectionClosed: ((String) -> Void)?
+    var onMessage: (@MainActor (String, String) -> Void)?
+    var onConnectionOpened: (@MainActor (String) -> Void)?
+    var onConnectionClosed: (@MainActor (String) -> Void)?
 
     init(entryURL: URL, webDirectory: URL) {
         self.entryURL = entryURL.resolvingSymlinksInPath().standardizedFileURL
@@ -52,6 +53,7 @@ final class NativeTransport: NSObject, WKScriptMessageHandler, WKNavigationDeleg
         handler.delegate = nil
         webView = nil
         onMessage = nil
+        onConnectionOpened = nil
         onConnectionClosed = nil
     }
 
@@ -77,6 +79,7 @@ final class NativeTransport: NSObject, WKScriptMessageHandler, WKNavigationDeleg
             connectionGeneration = generation
             guard let connectionID,
                   let handshake = jsonString(["protocolVersion": 1, "capabilities": [] as [String]]) else { return }
+            onConnectionOpened?(connectionID)
             deliver(["type": "cocreate:handshake", "connectionId": connectionID, "message": handshake],
                     connection: connectionID)
             return
