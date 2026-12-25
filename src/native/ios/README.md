@@ -1,15 +1,43 @@
 # iOS host
 
-`CoCreateApps.xcodeproj` contains the minimal UIKit application host and the shared `CoCreateApps` scheme. The app delegate owns the window; its root controller owns a programmatically created `WKWebView`.
+`CoCreateApps.xcodeproj` contains the UIKit host, shared `CoCreateApps` scheme, and a `WKWebView`. The deployment target is iOS 16.0. Debug and Release configurations build for simulator and physical device.
 
-The initial deployment target is iOS 16.0. Debug and Release configurations support iOS Simulator and physical device compilation. Simulator builds do not require a developer team. Device signing and provisioning remain build-host settings.
+## Prepared application and artwork
 
-Before a simulator build, archive, or export, the build script uses the prepared `app.json` identity and maps `appId`, `name`, and `version` to Xcode settings. Generated metadata, prepared assets, catalogs, and DerivedData are isolated under `build/ios/apps/<appId>/<version>/build-<number>/<configuration>/<destination>/`. Archives are isolated below that build root; IPA exports default to `dist/ios/<appId>/<version>/build-<number>/`. Repeated builds reset only their exact generated output. An atomic lock prevents concurrent work from using the same build or explicit output path. The prepared web directory is passed to the Xcode target and copied into the built app at `web/` by a build phase, replacing any stale destination. The host reads that packaged `app.json` and loads its safe relative local `entry` with file access confined to `web/`. Remote entry points remain unsupported until IOS02. iOS packaging accepts only Apple-compatible bundle identifiers and stable three-component numeric versions; shared metadata is rejected rather than rewritten. Simulator builds default `CURRENT_PROJECT_VERSION` to `1`. Archives and exports require the same explicit positive `COCREATE_IOS_BUILD_NUMBER` so export resolves the intended archive.
+The iOS host consumes the shared `apps` application configuration from `CoCreate.config.js`. Run `npm run apps:prepare` to build the native JavaScript bundle and prepare the web entry, resources, and `app.json`. The prepared metadata maps `appId`, `name`, and `version` to the Xcode bundle identifier, display name, and marketing version. Xcode copies the complete prepared web directory into the app at `web/`; the host reads `web/app.json` and loads its safe relative local `entry`. Remote entry points remain unsupported until IOS02.
 
-Build entry points are declared in the package scripts: `apps:ios:setup`, `apps:ios:build:simulator`, `apps:ios:build`, and `apps:ios:export`. The generic dispatcher accepts `npm run apps:build -- ios device Debug` or `npm run apps:build -- ios device Release`; use `simulator` in the same command for simulator builds. `apps:ios:build` with no arguments remains a Release archive. Full Xcode is required. Linux can dispatch setup and builds over SSH to a Mac using `COCREATE_IOS_SSH_HOST` and `COCREATE_IOS_REMOTE_DIR`. Remote prepared assets stage under a per-run directory in `build/ios-input/` and are removed after the remote build. Remote output collection still retrieves the broad `build/ios/` tree; it does not collect exported files from remote `dist/ios/` yet.
+The build generates an `Assets.xcassets` AppIcon catalog from the prepared `app.json` `icon` field. The current generator creates a 1024 × 1024 opaque icon; if no icon is configured, it uses a deterministic name-initial development fallback. This native pipeline consumes the shared prepared icon field. The planned ART01 review will compare existing CoCreate App images, the web manifest, standard 512 × 512 artwork, and maskable 512 × 512 artwork toward one PWA/native artwork source. This checkpoint does not change artwork selection or generation.
 
-Device builds and archives use external signing variables rather than app metadata: `COCREATE_IOS_DEVELOPMENT_TEAM`, `COCREATE_IOS_CODE_SIGN_STYLE` (`Automatic` by default or explicitly `Manual`), `COCREATE_IOS_CODE_SIGN_IDENTITY`, and `COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER`. Manual signing requires a profile specifier; a team and signing identity may be supplied when needed. Supplying a profile or identity requires explicitly selecting Manual. Simulator builds pass `CODE_SIGNING_ALLOWED=NO` and do not consume these signing values. Remote builds forward only these non-secret settings; certificates, profiles, and keychain material remain on the Mac.
+## Build commands
 
-The build phase validates that prepared assets include `app.json` and contain no symbolic links. It copies the directory contents unchanged, including hidden files and nested resources. WKWebView file-origin, module, fetch, storage, and service-worker behavior still requires simulator validation. Native message handlers belong to later integration checkpoints.
+Local builds require macOS with full Xcode selected and first-launch setup complete, Swift, and both the iPhoneOS and iPhoneSimulator SDKs. `npm run apps:ios:doctor` reports host, Xcode/tool availability, SDKs, simulator runtimes, project/scheme, prepared assets, artwork tooling, signing configuration, and remote configuration. It does not contact a remote host. `npm run apps:ios:setup` checks Xcode locally or over the configured SSH connection; it does not install tooling.
 
-If prepared `app.json` contains the existing shared `icon` path, the build resolves it strictly inside the prepared web directory and generates a single opaque 1024 × 1024 `AppIcon.png` in the isolated build root's `Assets.xcassets`. AppKit aspect-fits the source artwork on white, preserving proportions and applying no rounded corners. When no icon is configured, a deterministic name-initial development fallback is generated; replace it with production artwork before distribution. Invalid configured artwork fails the build instead of selecting the fallback. The generated catalog is compiled by Xcode's asset catalog compiler for Debug, Release, simulator and archive builds. The Mac build host needs the Swift compiler and AppKit, supplied by Xcode.
+Commands:
+
+- Simulator Debug: `npm run apps:ios:build:simulator`
+- Simulator Release: `npm run apps:build -- ios simulator Release`
+- Physical device Debug: `npm run apps:build -- ios device Debug`
+- Physical device Release: `npm run apps:build -- ios device Release`
+- Release archive: `COCREATE_IOS_BUILD_NUMBER=42 npm run apps:ios:build`
+- IPA export: `COCREATE_IOS_BUILD_NUMBER=42 COCREATE_IOS_EXPORT_OPTIONS=/path/ExportOptions.plist npm run apps:ios:export`
+
+Simulator and device builds default the build number to `1`. Archives and exports require the same explicit positive integer in `COCREATE_IOS_BUILD_NUMBER`; export then resolves the matching archive. The default archive is below the isolated build root. The default IPA output is `dist/ios/<appId>/<version>/build-<number>/`. Export staging requires one fresh IPA and reports its actual filename and output path.
+
+`COCREATE_IOS_PROJECT` selects a project or workspace, and `COCREATE_IOS_SCHEME` selects the scheme. `COCREATE_IOS_ARCHIVE_PATH` and `COCREATE_IOS_EXPORT_PATH` override output locations. Build resources, generated metadata, prepared resources, artwork catalogs, and DerivedData are isolated under `build/ios/apps/<appId>/<version>/build-<number>/<configuration>/<destination>/`. Remote inputs and export options use unique operation directories under `build/ios-input/`. Atomic locks reject simultaneous work using the same build identity or explicit output.
+
+## Signing and remote builds
+
+Simulator builds disable signing and need no signing configuration. Device builds and archives default to Xcode automatic signing. Optional inputs are:
+
+- `COCREATE_IOS_DEVELOPMENT_TEAM`
+- `COCREATE_IOS_CODE_SIGN_STYLE` (`Automatic` or `Manual`)
+- `COCREATE_IOS_CODE_SIGN_IDENTITY`
+- `COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER`
+
+Manual signing requires a profile specifier. These settings are validated by the shared iOS metadata helper. A configured team or profile does not prove that Xcode has usable certificates, provisioning, or Apple account access. The build does not transfer certificates, private keys, keychains, or Apple credentials.
+
+On Linux, configure `COCREATE_IOS_SSH_HOST` and `COCREATE_IOS_REMOTE_DIR` for a Mac with the matching clean committed repository revision, Xcode, and rsync. Remote readiness is not verified by ordinary doctor execution. For export, `COCREATE_IOS_EXPORT_OPTIONS` names a plist on the local machine; the remote build transfers it into the isolated operation directory and removes it after completion. Or set `COCREATE_IOS_REMOTE_EXPORT_OPTIONS` to an absolute plist path already on the Mac. Set exactly one. SSH failures and transfer failures fail the local operation.
+
+Remote builds collect only the requested simulator app bundle, device app bundle, archive, or exported IPA. App bundle and archive directory structures are preserved; unrelated builds, DerivedData, generated artwork, metadata, and distribution files are not copied. The remote archive remains available for a later export.
+
+The Xcode build phase validates that prepared assets include `app.json` and contain no symbolic links. The host confines local entry access to `web/`. WKWebView file-origin, module, fetch, storage, and service-worker behavior still requires simulator validation. Native message handlers belong to later integration checkpoints.
