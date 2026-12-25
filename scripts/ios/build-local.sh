@@ -38,6 +38,7 @@ if [[ "$ACTION" != "export" ]]; then
 	while IFS= read -r -d '' setting; do BUILD_SETTINGS+=("$setting"); done < <(
 		node "$SCRIPT_DIR/build-metadata.mjs" --xcodebuild "$METADATA_FILE"
 	)
+	node "$SCRIPT_DIR/prepare-icon.mjs" "$METADATA_FILE"
  source "$SCRIPT_DIR/project.sh"
  select_ios_project "$IOS_PROJECT"
 fi

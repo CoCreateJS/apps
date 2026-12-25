@@ -35,11 +35,27 @@ async function writeIOSBuildSettings(manifestPath, { action = 'simulator', build
 	await resolveLocalEntry(assetsPath, app.entry);
 	const settings = createIOSBuildSettings(app, { action, buildNumber });
 	settings.COCREATE_APPS_ASSETS = assetsPath;
+	settings.COCREATE_IOS_ICON_SOURCE = await resolveIconSource(assetsPath, app.icon);
+	settings.COCREATE_IOS_ASSET_CATALOG = path.join(root, 'build', 'ios', 'asset-catalogs', app.appId,
+		app.version, settings.CURRENT_PROJECT_VERSION, 'Assets.xcassets');
 	const output = path.join(outputRoot, app.appId, app.version,
 		`${settings.CURRENT_PROJECT_VERSION}.json`);
 	await fs.mkdir(path.dirname(output), { recursive: true });
 	await fs.writeFile(output, JSON.stringify(settings, null, 2) + '\n');
 	return output;
+}
+
+async function resolveIconSource(assetsPath, icon) {
+	if (icon === undefined || icon === null || icon === '') return '';
+	if (typeof icon !== 'string' || !icon.trim() || icon.includes('\\') || path.isAbsolute(icon) || path.win32.isAbsolute(icon))
+		throw new Error('Configured iOS app icon must be a relative file inside the prepared web directory.');
+	const rootPath = await fs.realpath(assetsPath);
+	const iconPath = await fs.realpath(path.join(rootPath, icon));
+	const relative = path.relative(rootPath, iconPath);
+	if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+		throw new Error('Configured iOS app icon must remain inside the prepared web directory.');
+	if (!(await fs.stat(iconPath)).isFile()) throw new Error('Configured iOS app icon must be a file.');
+	return iconPath;
 }
 
 async function resolveLocalEntry(assetsPath, entry) {
@@ -82,4 +98,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 	}
 }
 
-export { createIOSBuildSettings, writeIOSBuildSettings, resolveLocalEntry };
+export { createIOSBuildSettings, writeIOSBuildSettings, resolveLocalEntry, resolveIconSource };

@@ -9,7 +9,8 @@ import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
 import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
-import { createIOSBuildSettings, writeIOSBuildSettings, resolveLocalEntry } from '../scripts/ios/build-metadata.mjs';
+import { createIOSBuildSettings, writeIOSBuildSettings, resolveLocalEntry, resolveIconSource } from '../scripts/ios/build-metadata.mjs';
+import { createAssetCatalog } from '../scripts/ios/prepare-icon.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
 test('webpack selects separate native entry/output and uploads only with explicit flag', async () => {
@@ -198,11 +199,12 @@ test('iOS metadata maps prepared identity and validates Apple bundle and version
 });
 test('iOS metadata files isolate applications and preserve prepared app.json', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-metadata-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
- const first = { appId: 'com.example.first', name: 'First App', version: '1.0.0', entry: 'nested/index.html#home', description: 'First description', capabilities: ['apps.ios'] };
+ const first = { appId: 'com.example.first', name: 'First App', version: '1.0.0', entry: 'nested/index.html#home', icon: 'images/icon.png', description: 'First description', capabilities: ['apps.ios'] };
  const second = { appId: 'com.example.second', name: 'Second App', version: '2.3.4', entry: 'index.html', description: 'Second description', capabilities: ['apps.ios'] };
  const firstRoot = path.join(temp, 'first'); const secondRoot = path.join(temp, 'second');
- await fs.mkdir(path.join(firstRoot, 'nested'), { recursive: true }); await fs.mkdir(secondRoot);
+ await fs.mkdir(path.join(firstRoot, 'nested'), { recursive: true }); await fs.mkdir(path.join(firstRoot, 'images'), { recursive: true }); await fs.mkdir(secondRoot);
  await fs.writeFile(path.join(firstRoot, 'app.json'), JSON.stringify(first)); await fs.writeFile(path.join(firstRoot, 'nested/index.html'), '<html>first</html>');
+ await fs.writeFile(path.join(firstRoot, 'images/icon.png'), Buffer.from([1, 2, 3]));
  await fs.writeFile(path.join(secondRoot, 'app.json'), JSON.stringify(second)); await fs.writeFile(path.join(secondRoot, 'index.html'), '<html>second</html>');
  const outputRoot = path.join(temp, 'metadata');
  const firstOutput = await writeIOSBuildSettings(path.join(firstRoot, 'app.json'), { outputRoot });
@@ -210,20 +212,48 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
  assert.notEqual(firstOutput, secondOutput);
  assert.deepEqual(JSON.parse(await fs.readFile(firstOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: first.appId, APP_DISPLAY_NAME: first.name,
-  MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: firstRoot
+  MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: firstRoot,
+  COCREATE_IOS_ICON_SOURCE: path.join(firstRoot, 'images/icon.png'),
+  COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/asset-catalogs', first.appId, first.version, '1', 'Assets.xcassets')
  });
  assert.deepEqual(JSON.parse(await fs.readFile(secondOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: second.appId, APP_DISPLAY_NAME: second.name,
-  MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: secondRoot
+  MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: secondRoot,
+  COCREATE_IOS_ICON_SOURCE: '', COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/asset-catalogs', second.appId, second.version, '1', 'Assets.xcassets')
  });
  assert.deepEqual(JSON.parse(await fs.readFile(path.join(firstRoot, 'app.json'), 'utf8')), first);
  assert.deepEqual(JSON.parse(await fs.readFile(path.join(secondRoot, 'app.json'), 'utf8')), second);
+ assert.equal(await fs.readFile(path.join(firstRoot, 'images/icon.png'), 'utf8'), '\u0001\u0002\u0003');
  const encoded = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--xcodebuild', firstOutput]);
  assert.equal(encoded.status, 0, encoded.stderr.toString());
  assert.deepEqual(encoded.stdout.toString().split('\0').filter(Boolean), [
   `PRODUCT_BUNDLE_IDENTIFIER=${first.appId}`, `APP_DISPLAY_NAME=${first.name}`,
-  `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1', `COCREATE_APPS_ASSETS=${firstRoot}`
+  `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1', `COCREATE_APPS_ASSETS=${firstRoot}`,
+  `COCREATE_IOS_ICON_SOURCE=${path.join(firstRoot, 'images/icon.png')}`,
+  `COCREATE_IOS_ASSET_CATALOG=${path.join(root, 'build/ios/asset-catalogs', first.appId, first.version, '1', 'Assets.xcassets')}`
  ]);
+});
+
+test('iOS artwork paths are confined to prepared assets and invalid configured artwork fails', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-artwork-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ await fs.mkdir(path.join(temp, 'images')); await fs.writeFile(path.join(temp, 'images/icon.png'), 'fixture');
+ assert.equal(await resolveIconSource(temp, 'images/icon.png'), path.join(temp, 'images/icon.png'));
+ assert.equal(await resolveIconSource(temp, undefined), '');
+ for (const value of ['../outside.png', '/outside.png', 'missing.png']) await assert.rejects(resolveIconSource(temp, value));
+ const outside = path.join(os.tmpdir(), `apps-ios-icon-link-${process.pid}`); await fs.writeFile(outside, 'outside');
+ try { await fs.symlink(outside, path.join(temp, 'escape.png')); await assert.rejects(resolveIconSource(temp, 'escape.png')); }
+ finally { await fs.rm(outside, { force: true }); }
+});
+
+test('iOS asset catalog generation is isolated, deterministic, and clears prior artwork', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-catalog-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const first = path.join(temp, 'one', 'Assets.xcassets'); const second = path.join(temp, 'two', 'Assets.xcassets');
+ const image = await createAssetCatalog(first); await fs.writeFile(image, 'old generated image'); await fs.writeFile(path.join(first, 'stale'), 'old');
+ await createAssetCatalog(first); await createAssetCatalog(second);
+ const expected = { images: [{ filename: 'AppIcon.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }], info: { author: 'xcode', version: 1 } };
+ assert.deepEqual(JSON.parse(await fs.readFile(path.join(first, 'AppIcon.appiconset/Contents.json'))), expected);
+ assert.deepEqual(JSON.parse(await fs.readFile(path.join(second, 'AppIcon.appiconset/Contents.json'))), expected);
+ await assert.rejects(fs.stat(image)); await assert.rejects(fs.stat(path.join(first, 'stale')));
 });
 
 test('iOS prepared asset copy preserves complete tree and removes stale files', async t => {
@@ -278,9 +308,15 @@ test('remote iOS build runner forwards explicit build number', { skip: process.p
 
 test('Xcode target compiles the configuration loader and packages prepared web assets', async () => {
  const project = await fs.readFile(path.join(root, 'src/native/ios/CoCreateApps.xcodeproj/project.pbxproj'), 'utf8');
+ const build = await fs.readFile(path.join(root, 'scripts/ios/build-local.sh'), 'utf8');
  assert.match(project, /AppConfiguration\.swift in Sources/);
  assert.match(project, /Package prepared web assets/);
  assert.match(project, /scripts\/ios\/copy-assets\.sh/);
+ assert.match(project, /COCREATE_IOS_ASSET_CATALOG/);
+ assert.match(project, /ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon/);
+ assert.match(build, /prepare-icon\.mjs.*METADATA_FILE/);
+ assert.match(await fs.readFile(path.join(root, 'scripts/ios/generate-app-icon.swift'), 'utf8'), /hasAlpha: false/);
+ assert.match(await fs.readFile(path.join(root, 'scripts/ios/generate-app-icon.swift'), 'utf8'), /min\(side \/ image\.size\.width, side \/ image\.size\.height\)/);
  assert.match(await fs.readFile(path.join(root, 'src/native/ios/App/HostViewController.swift'), 'utf8'), /loadFileURL\(app\.entry, allowingReadAccessTo: app\.webDirectory\)/);
 });
 test('app preparation preserves exact native authorization entries and defaults to deny', async t => {
