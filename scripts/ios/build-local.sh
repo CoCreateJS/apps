@@ -22,6 +22,22 @@ fi
 
 PROJECT_ARGS=()
 if [[ "$ACTION" != "export" ]]; then
+	if [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
+		(cd -- "$REPO_ROOT" && npm run build:native)
+		COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs)"
+	fi
+	if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"; fi
+	if [[ ! -f "$COCREATE_APPS_ASSETS/app.json" ]]; then
+		echo "Prepared iOS app metadata is missing: $COCREATE_APPS_ASSETS/app.json" >&2
+		echo "Run npm run apps:prepare or set COCREATE_APPS_ASSETS to a prepared web directory." >&2
+		exit 1
+	fi
+	COCREATE_APPS_ASSETS="$(cd -- "$COCREATE_APPS_ASSETS" && pwd -P)"
+	METADATA_FILE="$(node "$SCRIPT_DIR/build-metadata.mjs" "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}")"
+	BUILD_SETTINGS=()
+	while IFS= read -r -d '' setting; do BUILD_SETTINGS+=("$setting"); done < <(
+		node "$SCRIPT_DIR/build-metadata.mjs" --xcodebuild "$METADATA_FILE"
+	)
  source "$SCRIPT_DIR/project.sh"
  select_ios_project "$IOS_PROJECT"
 fi
@@ -30,12 +46,14 @@ ARCHIVE_PATH="${COCREATE_IOS_ARCHIVE_PATH:-$REPO_ROOT/build/ios/CoCreateApps.xca
 case "$ACTION" in
 	simulator)
 		xcodebuild "${PROJECT_ARGS[@]}" -scheme "$SCHEME" -configuration Debug \
-			-destination 'generic/platform=iOS Simulator' -derivedDataPath "$REPO_ROOT/build/ios/DerivedData" build
+			-destination 'generic/platform=iOS Simulator' -derivedDataPath "$REPO_ROOT/build/ios/DerivedData" \
+			"${BUILD_SETTINGS[@]}" build
 		;;
 	archive)
 		mkdir -p "$(dirname -- "$ARCHIVE_PATH")"
 		xcodebuild "${PROJECT_ARGS[@]}" -scheme "$SCHEME" -configuration Release \
-			-destination 'generic/platform=iOS' -archivePath "$ARCHIVE_PATH" archive
+			-destination 'generic/platform=iOS' -archivePath "$ARCHIVE_PATH" \
+			"${BUILD_SETTINGS[@]}" archive
 		echo "iOS archive: $ARCHIVE_PATH"
 		;;
 	export)

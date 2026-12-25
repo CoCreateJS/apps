@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
 import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
+import { createIOSBuildSettings, writeIOSBuildSettings } from '../scripts/ios/build-metadata.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
 test('webpack selects separate native entry/output and uploads only with explicit flag', async () => {
@@ -38,6 +39,12 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  const configPath = path.join(temp, 'CoCreate.config.js'); await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  const a = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  assert.equal(a.manifest.description, 'Test');
+ assert.deepEqual(createIOSBuildSettings(a.manifest), {
+  PRODUCT_BUNDLE_IDENTIFIER: a.manifest.appId,
+  APP_DISPLAY_NAME: a.manifest.name,
+  MARKETING_VERSION: a.manifest.version,
+  CURRENT_PROJECT_VERSION: '1'
+ });
  assert.equal(a.manifest.publisher, undefined);
  assert.equal(a.manifest.publisherDisplayName, undefined);
  assert.equal(a.manifest.icon, undefined);
@@ -163,6 +170,72 @@ test('iOS remote runner rejects a mismatched source revision before invoking a b
  // Empty repository has no matching HEAD; no xcodebuild or remote connection is involved.
  const result = spawnSync('bash', ['scripts/ios/build-remote.sh', temp, 'archive', 'CoCreateApps', '', '', '', 'different-revision'], { cwd: root, encoding: 'utf8' });
  assert.notEqual(result.status, 0); assert.match(result.stderr, /must be clean and match revision/);
+});
+test('iOS metadata maps prepared identity and validates Apple bundle and version rules', async t => {
+ const app = { appId: 'com.co-create.example-app', name: 'CoCreate Example', version: '1.2.3', publisher: 'not a signing team', publisherDisplayName: 'CoCreate' };
+ assert.deepEqual(createIOSBuildSettings(app), {
+  PRODUCT_BUNDLE_IDENTIFIER: app.appId,
+  APP_DISPLAY_NAME: app.name,
+  MARKETING_VERSION: app.version,
+  CURRENT_PROJECT_VERSION: '1'
+ });
+ assert.deepEqual(createIOSBuildSettings(app, { action: 'simulator' }), createIOSBuildSettings(app, { action: 'simulator' }));
+ assert.deepEqual(createIOSBuildSettings(app, { action: 'archive', buildNumber: '42' }), {
+  PRODUCT_BUNDLE_IDENTIFIER: app.appId,
+  APP_DISPLAY_NAME: app.name,
+  MARKETING_VERSION: app.version,
+  CURRENT_PROJECT_VERSION: '42'
+ });
+ for (const appId of ['com.example_name.app', '.com.example', 'com..example', 'com.example.', 'com.-example', 'com.example-', 'com example.app'])
+  assert.throws(() => createIOSBuildSettings({ ...app, appId }), /bundle identifier/);
+ for (const version of ['1.2', '1.2.3-beta', '1.2.3+build.4', '01.2.3', '1.02.3', '1.2.03'])
+  assert.throws(() => createIOSBuildSettings({ ...app, version }), /stable three-component numeric/);
+ for (const buildNumber of ['0', '01', '-1', '1.2', 'abc', '9007199254740992'])
+  assert.throws(() => createIOSBuildSettings(app, { action: 'archive', buildNumber }), /positive safe integer/);
+ for (const buildNumber of [undefined, ''])
+  assert.throws(() => createIOSBuildSettings(app, { action: 'archive', buildNumber }), /COCREATE_IOS_BUILD_NUMBER/);
+ assert.throws(() => createIOSBuildSettings({ ...app, name: 'Bad $(PRODUCT_NAME)' }), /display name/);
+});
+test('iOS metadata files isolate applications and preserve prepared app.json', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-metadata-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const first = { appId: 'com.example.first', name: 'First App', version: '1.0.0', description: 'First description', capabilities: ['apps.ios'] };
+ const second = { appId: 'com.example.second', name: 'Second App', version: '2.3.4', description: 'Second description', capabilities: ['apps.ios'] };
+ const firstPath = path.join(temp, 'first.json'); const secondPath = path.join(temp, 'second.json');
+ await fs.writeFile(firstPath, JSON.stringify(first)); await fs.writeFile(secondPath, JSON.stringify(second));
+ const outputRoot = path.join(temp, 'metadata');
+ const firstOutput = await writeIOSBuildSettings(firstPath, { outputRoot });
+ const secondOutput = await writeIOSBuildSettings(secondPath, { outputRoot });
+ assert.notEqual(firstOutput, secondOutput);
+ assert.deepEqual(JSON.parse(await fs.readFile(firstOutput, 'utf8')), {
+  PRODUCT_BUNDLE_IDENTIFIER: first.appId, APP_DISPLAY_NAME: first.name,
+  MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1'
+ });
+ assert.deepEqual(JSON.parse(await fs.readFile(secondOutput, 'utf8')), {
+  PRODUCT_BUNDLE_IDENTIFIER: second.appId, APP_DISPLAY_NAME: second.name,
+  MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1'
+ });
+ assert.deepEqual(JSON.parse(await fs.readFile(firstPath, 'utf8')), first);
+ assert.deepEqual(JSON.parse(await fs.readFile(secondPath, 'utf8')), second);
+ const encoded = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--xcodebuild', firstOutput]);
+ assert.equal(encoded.status, 0, encoded.stderr.toString());
+ assert.deepEqual(encoded.stdout.toString().split('\0').filter(Boolean), [
+  `PRODUCT_BUNDLE_IDENTIFIER=${first.appId}`, `APP_DISPLAY_NAME=${first.name}`,
+  `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1'
+ ]);
+});
+test('remote iOS build runner forwards explicit build number', { skip: process.platform === 'win32' }, async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-runner-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ assert.equal(spawnSync('git', ['init', '-q', temp]).status, 0);
+ const scriptDir = path.join(temp, 'scripts/ios'); await fs.mkdir(scriptDir, { recursive: true });
+ const capture = path.join(temp, 'captured-build-number');
+ await fs.writeFile(path.join(scriptDir, 'build-local.sh'), `#!/usr/bin/env bash\nprintf '%s' "$COCREATE_IOS_BUILD_NUMBER" > '${capture}'\n`);
+ await fs.chmod(path.join(scriptDir, 'build-local.sh'), 0o755);
+ spawnSync('git', ['-C', temp, 'add', '.']);
+ spawnSync('git', ['-C', temp, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture']);
+ const revision = spawnSync('git', ['-C', temp, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+ const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-remote.sh'), temp, 'archive', 'CoCreateApps', '', '', '', revision, '', '73'], { cwd: root, encoding: 'utf8' });
+ assert.equal(result.status, 0, result.stderr);
+ assert.equal(await fs.readFile(capture, 'utf8'), '73');
 });
 test('app preparation preserves exact native authorization entries and defaults to deny', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-auth-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
