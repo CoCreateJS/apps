@@ -678,6 +678,11 @@ test('Xcode target compiles the configuration loader and packages prepared web a
  const build = await fs.readFile(path.join(root, 'scripts/ios/build-local.sh'), 'utf8');
  assert.match(project, /AppConfiguration\.swift in Sources/);
  assert.match(project, /NativeAuthorization\.swift in Sources/);
+ assert.match(project, /NativeInvocationAdapter\.m in Sources/);
+ assert.match(project, /NativeInvocationBridgingHeader\.h/);
+ assert.equal([...project.matchAll(/CLANG_ENABLE_OBJC_ARC = YES/g)].length, 2);
+ assert.equal([...project.matchAll(/SWIFT_OBJC_BRIDGING_HEADER = App\/NativeInvocationBridgingHeader\.h/g)].length, 2);
+ assert.match(project, /IPHONEOS_DEPLOYMENT_TARGET = 16\.0/);
  const appConfiguration = await fs.readFile(path.join(root, 'src/native/ios/App/AppConfiguration.swift'), 'utf8');
  assert.match(appConfiguration, /Self\.nativeAuthorization\(from: manifest\)/);
  assert.match(appConfiguration, /NativeAuthorization\(entries: entries\)/);
