@@ -3,6 +3,7 @@ import Foundation
 struct AppConfiguration {
     let webDirectory: URL
     let entry: URL
+    let nativeAuthorization: NativeAuthorization
 
     static func load(bundle: Bundle = .main) throws -> AppConfiguration {
         guard let resources = bundle.resourceURL else {
@@ -29,6 +30,8 @@ struct AppConfiguration {
             throw ConfigurationError.invalidEntry
         }
 
+        let nativeAuthorization = try Self.nativeAuthorization(from: manifest)
+
         let file = URL(fileURLWithPath: webDirectory.path + "/" + relativePath)
             .resolvingSymlinksInPath().standardizedFileURL
         let prefix = webDirectory.path.hasSuffix("/") ? webDirectory.path : webDirectory.path + "/"
@@ -41,7 +44,17 @@ struct AppConfiguration {
         entry.query = components.query
         entry.fragment = components.fragment
         guard let entryURL = entry.url else { throw ConfigurationError.invalidEntry }
-        return AppConfiguration(webDirectory: webDirectory, entry: entryURL)
+        return AppConfiguration(webDirectory: webDirectory, entry: entryURL, nativeAuthorization: nativeAuthorization)
+    }
+
+    static func nativeAuthorization(from manifest: [String: Any]) throws -> NativeAuthorization {
+        guard let value = manifest["nativeAuthorization"] else { return try NativeAuthorization() }
+        guard let entries = value as? [String] else { throw ConfigurationError.invalidNativeAuthorization }
+        do {
+            return try NativeAuthorization(entries: entries)
+        } catch {
+            throw ConfigurationError.invalidNativeAuthorization
+        }
     }
 
     enum ConfigurationError: LocalizedError {
@@ -49,6 +62,7 @@ struct AppConfiguration {
         case missingManifest
         case invalidEntry
         case missingEntry
+        case invalidNativeAuthorization
 
         var errorDescription: String? {
             switch self {
@@ -56,6 +70,7 @@ struct AppConfiguration {
             case .missingManifest: return "The packaged web directory is missing app.json."
             case .invalidEntry: return "app.json must contain a safe relative local entry path. Remote entries are not supported yet."
             case .missingEntry: return "The configured application entry file is missing."
+            case .invalidNativeAuthorization: return "app.json contains invalid native authorization entries."
             }
         }
     }

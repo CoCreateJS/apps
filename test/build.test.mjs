@@ -677,6 +677,10 @@ test('Xcode target compiles the configuration loader and packages prepared web a
  const project = await fs.readFile(path.join(root, 'src/native/ios/CoCreateApps.xcodeproj/project.pbxproj'), 'utf8');
  const build = await fs.readFile(path.join(root, 'scripts/ios/build-local.sh'), 'utf8');
  assert.match(project, /AppConfiguration\.swift in Sources/);
+ assert.match(project, /NativeAuthorization\.swift in Sources/);
+ const appConfiguration = await fs.readFile(path.join(root, 'src/native/ios/App/AppConfiguration.swift'), 'utf8');
+ assert.match(appConfiguration, /Self\.nativeAuthorization\(from: manifest\)/);
+ assert.match(appConfiguration, /NativeAuthorization\(entries: entries\)/);
  assert.match(project, /Package prepared web assets/);
  assert.match(project, /scripts\/ios\/copy-assets\.sh/);
  assert.match(project, /COCREATE_IOS_ASSET_CATALOG/);
@@ -684,24 +688,36 @@ test('Xcode target compiles the configuration loader and packages prepared web a
  assert.match(build, /prepare-icon\.mjs.*METADATA_FILE/);
  assert.match(await fs.readFile(path.join(root, 'scripts/ios/generate-app-icon.swift'), 'utf8'), /hasAlpha: false/);
  assert.match(await fs.readFile(path.join(root, 'scripts/ios/generate-app-icon.swift'), 'utf8'), /min\(side \/ image\.size\.width, side \/ image\.size\.height\)/);
- assert.match(await fs.readFile(path.join(root, 'src/native/ios/App/HostViewController.swift'), 'utf8'), /loadFileURL\(app\.entry, allowingReadAccessTo: app\.webDirectory\)/);
+ const host = await fs.readFile(path.join(root, 'src/native/ios/App/HostViewController.swift'), 'utf8');
+ assert.match(host, /loadFileURL\(app\.entry, allowingReadAccessTo: app\.webDirectory\)/);
+ assert.match(host, /NativeRequests\(capabilities: \[\], executor: nil\)/);
 });
 test('app preparation preserves exact native authorization entries and defaults to deny', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-auth-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  await fs.mkdir(path.join(temp, 'app')); await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head></head></html>');
  await fs.writeFile(path.join(temp, 'native.js'), 'native bootstrap');
- const config = { appId: 'app.cocreate.auth', name: 'Test', version: '1.0.0', webDir: './app', entry: 'index.html', nativeAuthorization: ['com.example.NativeFixture', 'com.example.NativeFixture.run'] };
+ const config = { appId: 'app.cocreate.auth', name: 'Test', version: '1.0.0', webDir: './app', entry: 'index.html', nativeAuthorization: ['com.example.NativeFixture', 'com.example.NativeFixture.run', 'System.Math', 'System.Math.Max', 'NSString', 'NSString.stringWithString:', 'NSMutableArray.addObject:', 'UIViewController.presentViewController:animated:completion:'] };
  const configPath = path.join(temp, 'CoCreate.config.js');
  await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  Config.clear();
  const prepared = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  const written = JSON.parse(await fs.readFile(path.join(prepared.output, 'app.json'), 'utf8'));
  assert.deepEqual(written.nativeAuthorization, config.nativeAuthorization);
- config.nativeAuthorization = ['com.example.NativeFixture.*'];
- await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
- Config.clear();
- Config.delete('apps.nativeAuthorization');
- await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /exact fully qualified Java class or member names/);
+ for (const invalid of [
+  ['com.example.NativeFixture.*'],
+  ['NSString..description'],
+  ['NSString.description:debugDescription'],
+  ['NSString.description:debugDescription.foo'],
+  ['NSString.description::'],
+  ['NSString.description withSpace'],
+  ['NSString.description()'],
+  ['NSString.:description']
+ ]) {
+  config.nativeAuthorization = invalid;
+  await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+  Config.clear();
+  await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /valid selector components/);
+ }
  delete config.nativeAuthorization;
  await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  Config.clear();

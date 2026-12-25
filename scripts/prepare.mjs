@@ -57,7 +57,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  const publisher = optionalText(config.publisher, 'publisher');
  const publisherDisplayName = optionalText(config.publisherDisplayName, 'publisher display name');
  if (typeof config.entry !== 'string' || !config.entry) throw new Error('App configuration requires entry.');
- if (config.nativeAuthorization !== undefined && (!Array.isArray(config.nativeAuthorization) || config.nativeAuthorization.some(value => typeof value !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+$/.test(value)))) throw new Error('Native authorization entries must be exact fully qualified Java class or member names.');
+ if (config.nativeAuthorization !== undefined && (!Array.isArray(config.nativeAuthorization) || config.nativeAuthorization.some(value => typeof value !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:\.[A-Za-z_$][A-Za-z0-9_$]*(?::[A-Za-z_$][A-Za-z0-9_$]*)*:)?$/.test(value)))) throw new Error('Native authorization entries must be exact type or member names with valid selector components.');
  const remote = /^https:\/\//i.test(config.entry);
  const remoteUrl = remote ? new URL(config.entry) : null;
  if (remote && (remoteUrl.username || remoteUrl.password || !(config.allowedOrigins || []).includes(remoteUrl.origin))) throw new Error('Remote entry requires an explicitly allowed HTTPS origin without credentials.');

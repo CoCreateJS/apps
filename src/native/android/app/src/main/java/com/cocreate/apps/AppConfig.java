@@ -31,7 +31,7 @@ final class AppConfig {
     final Set<String> allowedOrigins;
     final Map<String, String> mimeTypes;
     private static final Pattern NATIVE_AUTHORIZATION_NAME = Pattern.compile(
-            "[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)+");
+            "[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*(?::[A-Za-z_$][A-Za-z0-9_$]*)*:)?");
 
     private AppConfig(JSONObject config) throws JSONException {
         appId = config.getString("appId");
