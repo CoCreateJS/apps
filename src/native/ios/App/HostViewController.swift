@@ -4,6 +4,7 @@ import WebKit
 @MainActor
 final class HostViewController: UIViewController {
     private let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+    private var nativeTransport: NativeTransport?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -18,6 +19,9 @@ final class HostViewController: UIViewController {
         ])
         do {
             let app = try AppConfiguration.load()
+            let transport = NativeTransport(entryURL: app.entry, webDirectory: app.webDirectory)
+            transport.install(on: webView)
+            nativeTransport = transport
             webView.loadFileURL(app.entry, allowingReadAccessTo: app.webDirectory)
         } catch {
             let message = UILabel()
@@ -32,5 +36,11 @@ final class HostViewController: UIViewController {
                 message.centerYAnchor.constraint(equalTo: view.centerYAnchor)
             ])
         }
+    }
+
+    func shutDown() {
+        nativeTransport?.tearDown()
+        nativeTransport = nil
+        webView.stopLoading()
     }
 }

@@ -72,12 +72,50 @@ function installNativeTransport({ target = globalThis, apps = Apps } = {}) {
 			}
 		});
 	}
+	const iosHandler = target.webkit?.messageHandlers?.cocreateApps;
+	let iosListener;
+	const iosReceiverName = "__cocreateAppsReceive";
+	function receiveIOS(raw) {
+		if (typeof raw !== "string") return;
+		let frame;
+		try { frame = JSON.parse(raw); } catch { return; }
+		if (frame?.type === "cocreate:challenge" && typeof frame.challengeId === "string" && frame.challengeId) {
+			iosHandler.postMessage(JSON.stringify({ type: "cocreate:ready", challengeId: frame.challengeId }));
+			return;
+		}
+		if (frame?.type === "cocreate:handshake" && typeof frame.connectionId === "string" && frame.connectionId && typeof frame.message === "string") {
+			if (connection?.connectionId === frame.connectionId) return;
+			let handshake;
+			try { handshake = JSON.parse(frame.message); } catch { return; }
+			if (!handshake || typeof handshake !== "object" || Array.isArray(handshake) ||
+				!Array.isArray(handshake.capabilities) || handshake.capabilities.some(value => value !== "apps.ios")) return;
+			attach({ ...handshake, connectionId: frame.connectionId }, {
+				connectionId: frame.connectionId,
+				listen(receive) { iosListener = receive; },
+				postMessage(message) {
+					iosHandler.postMessage(JSON.stringify({ connectionId: frame.connectionId, message }));
+				},
+				close() {
+					if (iosListener) iosHandler.postMessage(JSON.stringify({ connectionId: frame.connectionId, close: true }));
+					iosListener = undefined;
+				}
+			});
+			return;
+		}
+		if (typeof frame?.connectionId === "string" && frame.connectionId === connection?.connectionId &&
+			typeof frame.message === "string") iosListener?.(frame.message);
+	}
+	if (iosHandler && target.top === target) {
+		target[iosReceiverName] = receiveIOS;
+		iosHandler.postMessage(JSON.stringify({ type: "cocreate:connect" }));
+	}
 	webview?.addEventListener("message", connectWindows);
 	target.addEventListener("message", connect);
 	target.addEventListener("pagehide", disconnect);
 	if (webview && target.top === target)
 		webview.postMessage(JSON.stringify({ type: "cocreate:connect" }));
 	return () => {
+		if (target[iosReceiverName] === receiveIOS) delete target[iosReceiverName];
 		webview?.removeEventListener("message", connectWindows);
 		target.removeEventListener("message", connect);
 		target.removeEventListener("pagehide", disconnect);
