@@ -4,12 +4,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
 import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
-import { createIOSBuildSettings, writeIOSBuildSettings, resolveLocalEntry, resolveIconSource } from '../scripts/ios/build-metadata.mjs';
+import { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry, resolveIconSource } from '../scripts/ios/build-metadata.mjs';
 import { createAssetCatalog } from '../scripts/ios/prepare-icon.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -49,6 +49,10 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  assert.equal(a.manifest.publisher, undefined);
  assert.equal(a.manifest.publisherDisplayName, undefined);
  assert.equal(a.manifest.icon, undefined);
+ const isolatedOutput = path.join(temp, 'build/ios-input/app.cocreate.test/1.0.0/build-1/Debug/simulator/test-run/web');
+ const isolated = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js'), outputDir: isolatedOutput });
+ assert.equal(isolated.output, isolatedOutput);
+ assert.equal(await fs.readFile(path.join(isolated.output, '_cocreate/apps.js'), 'utf8'), 'native bootstrap');
  const html = await fs.readFile(path.join(a.output, 'index.html'), 'utf8');
  assert(html.indexOf('data-cocreate-apps') < html.indexOf('src="app.js"'));
  assert.equal(await fs.readFile(path.join(a.output, '_cocreate/apps.js'), 'utf8'), 'native bootstrap');
@@ -214,12 +218,21 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
   PRODUCT_BUNDLE_IDENTIFIER: first.appId, APP_DISPLAY_NAME: first.name,
   MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: firstRoot,
   COCREATE_IOS_ICON_SOURCE: path.join(firstRoot, 'images/icon.png'),
-  COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/asset-catalogs', first.appId, first.version, '1', 'Assets.xcassets')
+  COCREATE_IOS_BUILD_ROOT: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator'),
+  COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets'),
+  COCREATE_IOS_DERIVED_DATA: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'DerivedData'),
+  COCREATE_IOS_ARCHIVE_PATH: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'archive', `${first.appId}-${first.version}-1.xcarchive`),
+  COCREATE_IOS_EXPORT_PATH: path.join(root, 'dist/ios', first.appId, first.version, 'build-1')
  });
  assert.deepEqual(JSON.parse(await fs.readFile(secondOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: second.appId, APP_DISPLAY_NAME: second.name,
   MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: secondRoot,
-  COCREATE_IOS_ICON_SOURCE: '', COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/asset-catalogs', second.appId, second.version, '1', 'Assets.xcassets')
+  COCREATE_IOS_ICON_SOURCE: '',
+  COCREATE_IOS_BUILD_ROOT: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator'),
+  COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets'),
+  COCREATE_IOS_DERIVED_DATA: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator', 'DerivedData'),
+  COCREATE_IOS_ARCHIVE_PATH: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator', 'archive', `${second.appId}-${second.version}-1.xcarchive`),
+  COCREATE_IOS_EXPORT_PATH: path.join(root, 'dist/ios', second.appId, second.version, 'build-1')
  });
  assert.deepEqual(JSON.parse(await fs.readFile(path.join(firstRoot, 'app.json'), 'utf8')), first);
  assert.deepEqual(JSON.parse(await fs.readFile(path.join(secondRoot, 'app.json'), 'utf8')), second);
@@ -230,8 +243,74 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
   `PRODUCT_BUNDLE_IDENTIFIER=${first.appId}`, `APP_DISPLAY_NAME=${first.name}`,
   `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1', `COCREATE_APPS_ASSETS=${firstRoot}`,
   `COCREATE_IOS_ICON_SOURCE=${path.join(firstRoot, 'images/icon.png')}`,
-  `COCREATE_IOS_ASSET_CATALOG=${path.join(root, 'build/ios/asset-catalogs', first.appId, first.version, '1', 'Assets.xcassets')}`
+  `COCREATE_IOS_BUILD_ROOT=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator')}`,
+  `COCREATE_IOS_ASSET_CATALOG=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets')}`,
+  `COCREATE_IOS_DERIVED_DATA=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'DerivedData')}`,
+  `COCREATE_IOS_ARCHIVE_PATH=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'archive', `${first.appId}-${first.version}-1.xcarchive`)}`,
+  `COCREATE_IOS_EXPORT_PATH=${path.join(root, 'dist/ios', first.appId, first.version, 'build-1')}`
  ]);
+});
+
+test('iOS paths isolate application, version, build, configuration, destination, and remote runs', () => {
+ const app = { appId: 'com.example.one', name: 'One', version: '1.2.3' };
+ const options = { buildNumber: '7', runId: 'run-a', buildDirectory: '/tmp/ios-build', distributionDirectory: '/tmp/ios-dist', remoteRoot: '/remote/apps' };
+ const debug = createIOSBuildPaths(app, { ...options, action: 'simulator' });
+ const debugRepeated = createIOSBuildPaths(app, { ...options, action: 'simulator', runId: 'run-b' });
+ const archive = createIOSBuildPaths(app, { ...options, action: 'archive' });
+ const otherBuild = createIOSBuildPaths(app, { ...options, action: 'archive', buildNumber: '8' });
+ const otherVersion = createIOSBuildPaths({ ...app, version: '1.2.4' }, { ...options, action: 'archive' });
+ const otherApp = createIOSBuildPaths({ ...app, appId: 'com.example.two' }, { ...options, action: 'archive' });
+ const exportPaths = createIOSBuildPaths(app, { ...options, action: 'export' });
+ assert.equal(debug.configuration, 'Debug'); assert.equal(debug.destination, 'simulator');
+ assert.equal(archive.configuration, 'Release'); assert.equal(archive.destination, 'device');
+ assert.equal(debug.buildRoot, debugRepeated.buildRoot);
+ assert.notEqual(debug.remoteAssetsPath, debugRepeated.remoteAssetsPath);
+ assert.notEqual(debug.buildRoot, archive.buildRoot);
+ assert.notEqual(archive.buildRoot, otherBuild.buildRoot);
+ assert.notEqual(archive.buildRoot, otherVersion.buildRoot);
+ assert.notEqual(archive.buildRoot, otherApp.buildRoot);
+ assert.equal(exportPaths.archivePath, archive.archivePath);
+ assert.equal(exportPaths.exportPath, path.join('/tmp/ios-dist/ios', app.appId, app.version, 'build-7'));
+ assert.equal(debug.localStagingPath, path.join('/tmp/ios-build/ios-input', app.appId, app.version, 'build-7', 'Debug', 'simulator', 'run-a', 'web'));
+ assert.equal(debug.remoteAssetsPath, path.join('/remote/apps/build/ios-input', app.appId, app.version, 'build-7', 'Debug', 'simulator', 'run-a', 'web'));
+});
+
+test('iOS output reset removes only the selected build and preserves explicit overrides and unrelated apps', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-reset-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const build = path.join(temp, 'build/ios/apps/one/1.0.0/build-1/Release/device');
+ const unrelated = path.join(temp, 'build/ios/apps/two/1.0.0/build-1/Release/device/keep');
+ const derived = path.join(build, 'DerivedData');
+ const archive = path.join(build, 'archive/app.xcarchive'); const exported = path.join(temp, 'dist/ios/one/1.0.0/build-1');
+ for (const directory of [derived, archive, exported, path.dirname(unrelated)]) await fs.mkdir(directory, { recursive: true });
+ await fs.writeFile(unrelated, 'keep'); await fs.writeFile(path.join(derived, 'stale'), 'stale'); await fs.writeFile(path.join(archive, 'stale'), 'stale');
+ const reset = (action, archiveOverride = '', exportOverride = '') => spawnSync('bash', [path.join(root, 'scripts/ios/reset-build-outputs.sh'), action, derived, archive, archiveOverride, exported, exportOverride], { encoding: 'utf8' });
+ let result = reset('archive'); assert.equal(result.status, 0, result.stderr);
+ for (const directory of [derived, archive]) await assert.rejects(fs.stat(directory));
+ assert.equal(await fs.readFile(unrelated, 'utf8'), 'keep');
+ await fs.mkdir(archive, { recursive: true }); await fs.writeFile(path.join(archive, 'custom'), 'keep override');
+ await fs.mkdir(exported, { recursive: true }); await fs.writeFile(path.join(exported, 'custom'), 'keep export override');
+ result = reset('archive', archive, exported); assert.equal(result.status, 0, result.stderr);
+ assert.equal(await fs.readFile(path.join(archive, 'custom'), 'utf8'), 'keep override');
+ assert.equal(await fs.readFile(path.join(exported, 'custom'), 'utf8'), 'keep export override');
+ result = reset('export'); assert.equal(result.status, 0, result.stderr); await assert.rejects(fs.stat(exported));
+});
+
+test('iOS build locks serialize identical builds and shared explicit output overrides', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-lock-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const lockScript = path.join(root, 'scripts/ios/build-lock.sh');
+ const buildRoot = path.join(temp, 'build/one'); const sharedOutput = path.join(temp, 'custom/archive.xcarchive');
+ const ready = path.join(temp, 'ready');
+ const command = `source "$1"; acquire_ios_build_lock "$2" "$3"; touch "$4"; sleep 0.4`;
+ const owner = spawn('/bin/bash', ['-c', command, 'lock-test', lockScript, buildRoot, sharedOutput, ready], { stdio: 'ignore' });
+ for (let i = 0; i < 100; i++) { try { await fs.stat(ready); break; } catch { await new Promise(resolve => setTimeout(resolve, 5)); } }
+ await fs.stat(ready);
+ let conflict = spawnSync('/bin/bash', ['-c', 'source "$1"; acquire_ios_build_lock "$2" "$3"', 'lock-test', lockScript, buildRoot, path.join(temp, 'other.xcarchive')], { encoding: 'utf8' });
+ assert.notEqual(conflict.status, 0); assert.match(conflict.stderr, /already owns output lock/);
+ conflict = spawnSync('/bin/bash', ['-c', 'source "$1"; acquire_ios_build_lock "$2" "$3"', 'lock-test', lockScript, path.join(temp, 'build/two'), sharedOutput], { encoding: 'utf8' });
+ assert.notEqual(conflict.status, 0); assert.match(conflict.stderr, /already owns output lock/);
+ await new Promise((resolve, reject) => { owner.once('error', reject); owner.once('close', code => code === 0 ? resolve() : reject(new Error(`lock owner exited ${code}`))); });
+ conflict = spawnSync('/bin/bash', ['-c', 'source "$1"; acquire_ios_build_lock "$2"', 'lock-test', lockScript, buildRoot], { encoding: 'utf8' });
+ assert.equal(conflict.status, 0, conflict.stderr);
 });
 
 test('iOS artwork paths are confined to prepared assets and invalid configured artwork fails', async t => {
@@ -294,16 +373,20 @@ test('remote iOS build runner forwards explicit build number', { skip: process.p
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-runner-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  assert.equal(spawnSync('git', ['init', '-q', temp]).status, 0);
  const scriptDir = path.join(temp, 'scripts/ios'); await fs.mkdir(scriptDir, { recursive: true });
+ await fs.writeFile(path.join(temp, '.gitignore'), 'build/\ndist/\n');
  const capture = path.join(temp, 'captured-build-settings');
- await fs.writeFile(path.join(scriptDir, 'build-local.sh'), `#!/usr/bin/env bash\nprintf '%s\\n%s' "$COCREATE_IOS_BUILD_NUMBER" "$COCREATE_APPS_ASSETS" > '${capture}'\n`);
+ await fs.writeFile(path.join(scriptDir, 'build-local.sh'), `#!/usr/bin/env bash\nprintf '%s\\n%s\\n%s' "$COCREATE_IOS_BUILD_NUMBER" "$COCREATE_APPS_ASSETS" "$COCREATE_IOS_EXPORT_PATH" > '${capture}'\n`);
  await fs.chmod(path.join(scriptDir, 'build-local.sh'), 0o755);
  spawnSync('git', ['-C', temp, 'add', '.']);
  spawnSync('git', ['-C', temp, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture']);
  const revision = spawnSync('git', ['-C', temp, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
- const assets = path.join(temp, 'build/ios-input/web');
- const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-remote.sh'), temp, 'archive', 'CoCreateApps', '', '', '', revision, assets, '73'], { cwd: root, encoding: 'utf8' });
+ const assets = path.join(temp, 'build/ios-input/com.example.app/1.0.0/build-73/Release/device/run-1/web');
+ const exportPath = path.join(temp, 'dist/ios/com.example.app/1.0.0/build-73');
+ await fs.mkdir(assets, { recursive: true }); await fs.writeFile(path.join(assets, 'app.json'), '{}');
+ const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-remote.sh'), temp, 'archive', 'CoCreateApps', '', '', exportPath, revision, assets, '73'], { cwd: root, encoding: 'utf8' });
  assert.equal(result.status, 0, result.stderr);
- assert.equal(await fs.readFile(capture, 'utf8'), `73\n${assets}`);
+ assert.equal(await fs.readFile(capture, 'utf8'), `73\n${assets}\n${exportPath}`);
+ await assert.rejects(fs.stat(assets));
 });
 
 test('Xcode target compiles the configuration loader and packages prepared web assets', async () => {

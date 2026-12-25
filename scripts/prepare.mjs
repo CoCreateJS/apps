@@ -34,7 +34,7 @@ async function normalizeIcon(value, source) {
  return relative.split(path.sep).join('/');
 }
 
-export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
+export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir } = {}) {
  repoRoot ??= path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  configPath = path.resolve(configPath || path.join(repoRoot, 'CoCreate.config.js'));
  const { apps: config } = await Config.prompt({
@@ -70,7 +70,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  const icon = await normalizeIcon(config.icon, source);
  bundlePath ??= path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js');
  const bootstrap = await fs.readFile(bundlePath);
- const output = path.join(repoRoot, 'build', config.appId, 'web');
+	const output = outputDir ? path.resolve(outputDir) : path.join(repoRoot, 'build', config.appId, 'web');
  const relativeOutput = source ? path.relative(source, output) : null;
  if (source && !relativeOutput.startsWith('..' + path.sep) && relativeOutput !== '..' && !path.isAbsolute(relativeOutput)) throw new Error('Generated output must be outside webDir.');
  const paths = [];
@@ -86,7 +86,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
  if (source) await walk(source);
  const html = remote ? null : await fs.readFile(path.join(source, entry), 'utf8');
  if (!remote && !/<head(?:\s[^>]*)?>/i.test(html)) throw new Error('App entry must contain a head element for the native bootstrap.');
- const staging = path.join(repoRoot, 'build', config.appId, '.web-' + randomUUID());
+ const staging = path.join(path.dirname(output), '.web-' + randomUUID());
  await fs.mkdir(staging, { recursive: true });
  try {
   if (source) await fs.cp(source, staging, { recursive: true });
@@ -110,6 +110,10 @@ export async function prepareApp({ configPath, repoRoot, bundlePath } = {}) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
- try { console.log((await prepareApp()).output); }
+ try {
+  const args = process.argv.slice(2);
+  if (args.length && (args.length !== 2 || args[0] !== '--output')) throw new Error('Usage: prepare.mjs [--output <prepared-web-directory>]');
+  console.log((await prepareApp({ outputDir: args[1] })).output);
+ }
  catch (error) { console.error('Apps app preparation failed: ' + error.message); process.exitCode = 1; }
 }

@@ -10,13 +10,19 @@ EXPECTED_REVISION="${7:?Expected source revision is required}"
 ASSETS="${8:-}"
 BUILD_NUMBER="${9:-}"
 cd "$REMOTE_REPO"
+cleanup_staged_assets() {
+ case "$ASSETS" in
+  "$REMOTE_REPO/build/ios-input/"*) rm -rf -- "$ASSETS" ;;
+ esac
+}
+trap cleanup_staged_assets EXIT
 if [[ "$(git rev-parse HEAD)" != "$EXPECTED_REVISION" || -n "$(git status --porcelain)" ]]; then
  echo "Remote checkout must be clean and match revision $EXPECTED_REVISION. Update it before building." >&2
  exit 1
 fi
 for output in "$ARCHIVE_PATH" "$EXPORT_PATH"; do
- if [[ -n "$output" && "$output" != "$REMOTE_REPO/build/ios/"* ]]; then
-  echo "Remote custom outputs must stay under $REMOTE_REPO/build/ios for artifact collection." >&2; exit 1
+ if [[ -n "$output" && "$output" != "$REMOTE_REPO/build/ios/"* && "$output" != "$REMOTE_REPO/dist/ios/"* ]]; then
+  echo "Remote custom outputs must stay under $REMOTE_REPO/build/ios or $REMOTE_REPO/dist/ios." >&2; exit 1
  fi
 done
 COCREATE_IOS_SCHEME="$SCHEME" COCREATE_IOS_ARCHIVE_PATH="$ARCHIVE_PATH" \

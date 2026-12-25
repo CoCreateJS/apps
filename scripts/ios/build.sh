@@ -23,16 +23,32 @@ if ! command -v rsync >/dev/null 2>&1; then echo "rsync is required to collect r
 if ! REVISION="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null)" || [[ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]]; then
  echo "Remote builds require committed source and a clean local checkout." >&2; exit 1
 fi
-if [[ "$ACTION" != "export" && -z "${COCREATE_APPS_ASSETS:-}" ]]; then
+RUN_ID="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')"
+METADATA_SCRIPT="$SCRIPT_DIR/build-metadata.mjs"
+build_path() { node -e 'process.stdout.write(JSON.parse(process.argv[1])[process.argv[2]])' "$1" "$2"; }
+LOCAL_ASSET_STAGE=""
+cleanup_local_assets() { if [[ -n "$LOCAL_ASSET_STAGE" ]]; then rm -rf -- "$LOCAL_ASSET_STAGE"; fi; }
+if [[ "$ACTION" == "export" ]]; then
+	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR")"
+elif [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
 	(cd -- "$REPO_ROOT" && npm run build:native)
-	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs)"
+	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR")"
+	LOCAL_ASSET_STAGE="$(build_path "$BUILD_PATHS" localStagingPath)"
+	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --output "$LOCAL_ASSET_STAGE")"
+else
+	if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"; fi
+	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR")"
 fi
+BUILD_ROOT="$(build_path "$BUILD_PATHS" buildRoot)"
+source "$SCRIPT_DIR/build-lock.sh"
+acquire_ios_build_lock "$BUILD_ROOT" "${COCREATE_IOS_ARCHIVE_PATH:-}" "${COCREATE_IOS_EXPORT_PATH:-}"
+trap 'cleanup_local_assets; for lock_path in "${IOS_BUILD_LOCK_PATHS[@]}"; do rmdir -- "$lock_path" 2>/dev/null || true; done' EXIT
 REMOTE_ASSETS=""
 if [[ -n "${COCREATE_APPS_ASSETS:-}" ]]; then
 	if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"; fi
  if [[ ! -f "$COCREATE_APPS_ASSETS/app.json" ]]; then echo "Prepared app assets are missing app.json." >&2; exit 1; fi
 	COCREATE_APPS_ASSETS="$(cd -- "$COCREATE_APPS_ASSETS" && pwd -P)"
- REMOTE_ASSETS="$COCREATE_IOS_REMOTE_DIR/build/ios-input/web"
+ REMOTE_ASSETS="$(build_path "$BUILD_PATHS" remoteAssetsPath)"
  printf -v CREATE_ASSETS 'mkdir -p -- %q' "$REMOTE_ASSETS"
  ssh "$COCREATE_IOS_SSH_HOST" "$CREATE_ASSETS"
  rsync -a --delete --protect-args -- "$COCREATE_APPS_ASSETS/" "$COCREATE_IOS_SSH_HOST:$REMOTE_ASSETS/"
