@@ -7,21 +7,24 @@
 		A10000000000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* AppDelegate.swift */; };
 		A10000000000000000000002 /* HostViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* HostViewController.swift */; };
 		A10000000000000000000003 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* SceneDelegate.swift */; };
+		A10000000000000000000004 /* AppConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* AppConfiguration.swift */; };
 		A20000000000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* HostViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostViewController.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000004 /* CoCreateApps.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CoCreateApps.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000005 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
-		A30000000000000000000001 /* App */ = {isa = PBXGroup; children = (A20000000000000000000001 /* AppDelegate.swift */, A20000000000000000000002 /* HostViewController.swift */, A20000000000000000000005 /* SceneDelegate.swift */, A20000000000000000000003 /* Info.plist */, ); path = App; sourceTree = "<group>"; };
+		A20000000000000000000006 /* AppConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfiguration.swift; sourceTree = "<group>"; };
+		A30000000000000000000001 /* App */ = {isa = PBXGroup; children = (A20000000000000000000001 /* AppDelegate.swift */, A20000000000000000000002 /* HostViewController.swift */, A20000000000000000000005 /* SceneDelegate.swift */, A20000000000000000000006 /* AppConfiguration.swift */, A20000000000000000000003 /* Info.plist */, ); path = App; sourceTree = "<group>"; };
 		A30000000000000000000002 = {isa = PBXGroup; children = (A30000000000000000000001 /* App */, A30000000000000000000003 /* Products */, ); sourceTree = "<group>"; };
 		A30000000000000000000003 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000004 /* CoCreateApps.app */, ); name = Products; sourceTree = "<group>"; };
-		A40000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* AppDelegate.swift in Sources */, A10000000000000000000002 /* HostViewController.swift in Sources */, A10000000000000000000003 /* SceneDelegate.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		A40000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001 /* AppDelegate.swift in Sources */, A10000000000000000000002 /* HostViewController.swift in Sources */, A10000000000000000000003 /* SceneDelegate.swift in Sources */, A10000000000000000000004 /* AppConfiguration.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 		A40000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		A40000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A40000000000000000000004 /* Package prepared web assets */ = {isa = PBXShellScriptBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "\"${SRCROOT}/../../../scripts/ios/copy-assets.sh\"\n"; };
 		A50000000000000000000001 /* CoCreateApps */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A70000000000000000000002 /* Build configuration list for PBXNativeTarget "CoCreateApps" */;
-			buildPhases = (A40000000000000000000001 /* Sources */, A40000000000000000000002 /* Frameworks */, A40000000000000000000003 /* Resources */, );
+			buildPhases = (A40000000000000000000001 /* Sources */, A40000000000000000000002 /* Frameworks */, A40000000000000000000003 /* Resources */, A40000000000000000000004 /* Package prepared web assets */, );
 			buildRules = ();
 			dependencies = ();
 			name = CoCreateApps;

@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
 import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
-import { createIOSBuildSettings, writeIOSBuildSettings } from '../scripts/ios/build-metadata.mjs';
+import { createIOSBuildSettings, writeIOSBuildSettings, resolveLocalEntry } from '../scripts/ios/build-metadata.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
 test('webpack selects separate native entry/output and uploads only with explicit flag', async () => {
@@ -198,44 +198,90 @@ test('iOS metadata maps prepared identity and validates Apple bundle and version
 });
 test('iOS metadata files isolate applications and preserve prepared app.json', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-metadata-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
- const first = { appId: 'com.example.first', name: 'First App', version: '1.0.0', description: 'First description', capabilities: ['apps.ios'] };
- const second = { appId: 'com.example.second', name: 'Second App', version: '2.3.4', description: 'Second description', capabilities: ['apps.ios'] };
- const firstPath = path.join(temp, 'first.json'); const secondPath = path.join(temp, 'second.json');
- await fs.writeFile(firstPath, JSON.stringify(first)); await fs.writeFile(secondPath, JSON.stringify(second));
+ const first = { appId: 'com.example.first', name: 'First App', version: '1.0.0', entry: 'nested/index.html#home', description: 'First description', capabilities: ['apps.ios'] };
+ const second = { appId: 'com.example.second', name: 'Second App', version: '2.3.4', entry: 'index.html', description: 'Second description', capabilities: ['apps.ios'] };
+ const firstRoot = path.join(temp, 'first'); const secondRoot = path.join(temp, 'second');
+ await fs.mkdir(path.join(firstRoot, 'nested'), { recursive: true }); await fs.mkdir(secondRoot);
+ await fs.writeFile(path.join(firstRoot, 'app.json'), JSON.stringify(first)); await fs.writeFile(path.join(firstRoot, 'nested/index.html'), '<html>first</html>');
+ await fs.writeFile(path.join(secondRoot, 'app.json'), JSON.stringify(second)); await fs.writeFile(path.join(secondRoot, 'index.html'), '<html>second</html>');
  const outputRoot = path.join(temp, 'metadata');
- const firstOutput = await writeIOSBuildSettings(firstPath, { outputRoot });
- const secondOutput = await writeIOSBuildSettings(secondPath, { outputRoot });
+ const firstOutput = await writeIOSBuildSettings(path.join(firstRoot, 'app.json'), { outputRoot });
+ const secondOutput = await writeIOSBuildSettings(path.join(secondRoot, 'app.json'), { outputRoot });
  assert.notEqual(firstOutput, secondOutput);
  assert.deepEqual(JSON.parse(await fs.readFile(firstOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: first.appId, APP_DISPLAY_NAME: first.name,
-  MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1'
+  MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: firstRoot
  });
  assert.deepEqual(JSON.parse(await fs.readFile(secondOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: second.appId, APP_DISPLAY_NAME: second.name,
-  MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1'
+  MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: secondRoot
  });
- assert.deepEqual(JSON.parse(await fs.readFile(firstPath, 'utf8')), first);
- assert.deepEqual(JSON.parse(await fs.readFile(secondPath, 'utf8')), second);
+ assert.deepEqual(JSON.parse(await fs.readFile(path.join(firstRoot, 'app.json'), 'utf8')), first);
+ assert.deepEqual(JSON.parse(await fs.readFile(path.join(secondRoot, 'app.json'), 'utf8')), second);
  const encoded = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--xcodebuild', firstOutput]);
  assert.equal(encoded.status, 0, encoded.stderr.toString());
  assert.deepEqual(encoded.stdout.toString().split('\0').filter(Boolean), [
   `PRODUCT_BUNDLE_IDENTIFIER=${first.appId}`, `APP_DISPLAY_NAME=${first.name}`,
-  `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1'
+  `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1', `COCREATE_APPS_ASSETS=${firstRoot}`
  ]);
+});
+
+test('iOS prepared asset copy preserves complete tree and removes stale files', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-copy-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const source = path.join(temp, 'prepared app'); const target = path.join(temp, 'build');
+ await fs.mkdir(path.join(source, '_cocreate'), { recursive: true });
+ await fs.mkdir(path.join(source, 'images/nested'), { recursive: true });
+ for (const [name, bytes] of [['app.json', '{"entry":"index.html"}\n'], ['index.html', '<script src="_cocreate/apps.js"></script>'], ['_cocreate/apps.js', 'bridge\0bytes'], ['images/nested/a.bin', Buffer.from([0, 1, 2, 255])], ['.hidden', 'hidden']]) {
+  const file = path.join(source, name); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, bytes);
+ }
+ const destination = path.join(target, 'Products/CoCreateApps.app/web');
+ await fs.mkdir(destination, { recursive: true }); await fs.writeFile(path.join(destination, 'stale.txt'), 'stale');
+ const script = path.join(root, 'scripts/ios/copy-assets.sh');
+ const runCopy = () => spawnSync('bash', [script], { encoding: 'utf8', env: { ...process.env, COCREATE_APPS_ASSETS: source, TARGET_BUILD_DIR: path.join(target, 'Products'), UNLOCALIZED_RESOURCES_FOLDER_PATH: 'CoCreateApps.app' } });
+ let result = runCopy(); assert.equal(result.status, 0, result.stderr);
+ for (const name of ['app.json', 'index.html', '_cocreate/apps.js', 'images/nested/a.bin', '.hidden'])
+  assert.deepEqual(await fs.readFile(path.join(destination, name)), await fs.readFile(path.join(source, name)), name);
+ await assert.rejects(fs.stat(path.join(destination, 'stale.txt')));
+ await fs.rm(source, { recursive: true }); await fs.mkdir(source); await fs.writeFile(path.join(source, 'app.json'), '{}'); await fs.writeFile(path.join(source, 'index.html'), 'second app');
+ result = runCopy(); assert.equal(result.status, 0, result.stderr);
+ assert.equal(await fs.readFile(path.join(destination, 'index.html'), 'utf8'), 'second app');
+ await assert.rejects(fs.stat(path.join(destination, '_cocreate/apps.js')));
+ await fs.rm(source, { recursive: true }); result = runCopy(); assert.notEqual(result.status, 0); assert.match(result.stderr, /prepared web directory/);
+});
+
+test('iOS entry validation accepts nested fragments and rejects remote, traversal, missing, and escaping paths', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-entry-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ await fs.mkdir(path.join(temp, 'nested')); await fs.writeFile(path.join(temp, 'nested/index.html'), 'ok');
+ const entry = await resolveLocalEntry(temp, 'nested/index.html#section');
+ assert.equal(entry.path, path.join(temp, 'nested/index.html')); assert.equal(entry.fragment, '#section');
+ for (const value of ['https://example.com/index.html', 'https://ios-entry.invalid/index.html', '../outside.html', '%2e%2e/outside.html', '/absolute.html', 'missing.html'])
+  await assert.rejects(resolveLocalEntry(temp, value));
+ const outside = path.join(os.tmpdir(), `apps-ios-link-${process.pid}`); await fs.writeFile(outside, 'outside');
+ try { await fs.symlink(outside, path.join(temp, 'escape')); await assert.rejects(resolveLocalEntry(temp, 'escape')); }
+ finally { await fs.rm(outside, { force: true }); }
 });
 test('remote iOS build runner forwards explicit build number', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-runner-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  assert.equal(spawnSync('git', ['init', '-q', temp]).status, 0);
  const scriptDir = path.join(temp, 'scripts/ios'); await fs.mkdir(scriptDir, { recursive: true });
- const capture = path.join(temp, 'captured-build-number');
- await fs.writeFile(path.join(scriptDir, 'build-local.sh'), `#!/usr/bin/env bash\nprintf '%s' "$COCREATE_IOS_BUILD_NUMBER" > '${capture}'\n`);
+ const capture = path.join(temp, 'captured-build-settings');
+ await fs.writeFile(path.join(scriptDir, 'build-local.sh'), `#!/usr/bin/env bash\nprintf '%s\\n%s' "$COCREATE_IOS_BUILD_NUMBER" "$COCREATE_APPS_ASSETS" > '${capture}'\n`);
  await fs.chmod(path.join(scriptDir, 'build-local.sh'), 0o755);
  spawnSync('git', ['-C', temp, 'add', '.']);
  spawnSync('git', ['-C', temp, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture']);
  const revision = spawnSync('git', ['-C', temp, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
- const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-remote.sh'), temp, 'archive', 'CoCreateApps', '', '', '', revision, '', '73'], { cwd: root, encoding: 'utf8' });
+ const assets = path.join(temp, 'build/ios-input/web');
+ const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-remote.sh'), temp, 'archive', 'CoCreateApps', '', '', '', revision, assets, '73'], { cwd: root, encoding: 'utf8' });
  assert.equal(result.status, 0, result.stderr);
- assert.equal(await fs.readFile(capture, 'utf8'), '73');
+ assert.equal(await fs.readFile(capture, 'utf8'), `73\n${assets}`);
+});
+
+test('Xcode target compiles the configuration loader and packages prepared web assets', async () => {
+ const project = await fs.readFile(path.join(root, 'src/native/ios/CoCreateApps.xcodeproj/project.pbxproj'), 'utf8');
+ assert.match(project, /AppConfiguration\.swift in Sources/);
+ assert.match(project, /Package prepared web assets/);
+ assert.match(project, /scripts\/ios\/copy-assets\.sh/);
+ assert.match(await fs.readFile(path.join(root, 'src/native/ios/App/HostViewController.swift'), 'utf8'), /loadFileURL\(app\.entry, allowingReadAccessTo: app\.webDirectory\)/);
 });
 test('app preparation preserves exact native authorization entries and defaults to deny', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-auth-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));

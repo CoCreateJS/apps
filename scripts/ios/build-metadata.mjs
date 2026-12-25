@@ -30,13 +30,40 @@ function createIOSBuildSettings(app, { action = 'simulator', buildNumber } = {})
 }
 
 async function writeIOSBuildSettings(manifestPath, { action = 'simulator', buildNumber, outputRoot = path.join(root, 'build', 'ios', 'metadata') } = {}) {
+	const assetsPath = path.resolve(path.dirname(manifestPath));
 	const app = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+	await resolveLocalEntry(assetsPath, app.entry);
 	const settings = createIOSBuildSettings(app, { action, buildNumber });
+	settings.COCREATE_APPS_ASSETS = assetsPath;
 	const output = path.join(outputRoot, app.appId, app.version,
 		`${settings.CURRENT_PROJECT_VERSION}.json`);
 	await fs.mkdir(path.dirname(output), { recursive: true });
 	await fs.writeFile(output, JSON.stringify(settings, null, 2) + '\n');
 	return output;
+}
+
+async function resolveLocalEntry(assetsPath, entry) {
+	if (typeof entry !== 'string' || !entry.trim() || entry.includes('\\') || path.isAbsolute(entry) || path.win32.isAbsolute(entry))
+		throw new Error('iOS app entry must be a relative local file path.');
+	if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(entry) || entry.startsWith('//'))
+		throw new Error('Remote iOS app entries are not supported yet; remote loading is deferred to IOS02.');
+	let parsed;
+	try { parsed = new URL(entry, 'https://ios-entry.invalid/'); }
+	catch { throw new Error('iOS app entry is invalid.'); }
+	if (parsed.origin !== 'https://ios-entry.invalid' || parsed.pathname.startsWith('//'))
+		throw new Error('Remote iOS app entries are not supported yet; remote loading is deferred to IOS02.');
+	let decodedPath;
+	try { decodedPath = decodeURIComponent(entry.split(/[?#]/, 1)[0]); }
+	catch { throw new Error('iOS app entry contains invalid path encoding.'); }
+	if (!decodedPath || decodedPath.startsWith('/') || decodedPath.split('/').some(part => part === '..' || part === '.'))
+		throw new Error('iOS app entry must remain within the prepared web directory.');
+	const rootPath = await fs.realpath(assetsPath);
+	const entryPath = await fs.realpath(path.join(rootPath, ...decodedPath.split('/')));
+	const relative = path.relative(rootPath, entryPath);
+	if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+		throw new Error('iOS app entry must remain within the prepared web directory.');
+	if (!(await fs.stat(entryPath)).isFile()) throw new Error('iOS app entry must be a file.');
+	return { path: entryPath, fragment: parsed.hash };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -55,4 +82,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 	}
 }
 
-export { createIOSBuildSettings, writeIOSBuildSettings };
+export { createIOSBuildSettings, writeIOSBuildSettings, resolveLocalEntry };

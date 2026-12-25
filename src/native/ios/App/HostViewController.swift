@@ -16,9 +16,21 @@ final class HostViewController: UIViewController {
             webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         ])
-        webView.loadHTMLString(
-            "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>CoCreate Apps</title></head><body><main><h1>CoCreate Apps</h1><p>iOS WebView host is ready.</p></main></body></html>",
-            baseURL: nil
-        )
+        do {
+            let app = try AppConfiguration.load()
+            webView.loadFileURL(app.entry, allowingReadAccessTo: app.webDirectory)
+        } catch {
+            let message = UILabel()
+            message.text = "Unable to load app: \(error.localizedDescription)"
+            message.numberOfLines = 0
+            message.textAlignment = .center
+            message.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(message)
+            NSLayoutConstraint.activate([
+                message.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+                message.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+                message.centerYAnchor.constraint(equalTo: view.centerYAnchor)
+            ])
+        }
     }
 }
