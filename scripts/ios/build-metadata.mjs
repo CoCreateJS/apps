@@ -76,6 +76,8 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configura
 		assetCatalogPath: path.join(buildRoot, 'Assets.xcassets'),
 		derivedDataPath: path.join(buildRoot, 'DerivedData'),
 		archivePath: path.join(buildRoot, 'archive', `${settings.PRODUCT_BUNDLE_IDENTIFIER}-${settings.MARKETING_VERSION}-${settings.CURRENT_PROJECT_VERSION}.xcarchive`),
+		archiveStagePath: path.join(buildRoot, 'archive-operations', runId, `${settings.PRODUCT_BUNDLE_IDENTIFIER}-${settings.MARKETING_VERSION}-${settings.CURRENT_PROJECT_VERSION}.xcarchive`),
+		exportStagePath: path.join(buildRoot, 'export-operations', runId),
 		exportPath: path.join(distributionDirectory, 'ios', settings.PRODUCT_BUNDLE_IDENTIFIER,
 			settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`),
 		remoteStageRoot,

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+release_ios_build_locks() {
+	for lock_path in "${IOS_BUILD_LOCK_PATHS[@]}"; do rmdir -- "$lock_path" 2>/dev/null || true; done
+}
+
 acquire_ios_build_lock() {
 	local build_root="$1" override_path lock_key
 	shift
@@ -21,5 +25,5 @@ acquire_ios_build_lock() {
 		fi
 		acquired+=("$lock_path")
 	done
-	trap 'for lock_path in "${IOS_BUILD_LOCK_PATHS[@]}"; do rmdir -- "$lock_path" 2>/dev/null || true; done' EXIT
+	trap 'release_ios_build_locks' EXIT
 }
