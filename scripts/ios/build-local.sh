@@ -5,6 +5,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 IOS_PROJECT="$REPO_ROOT/src/native/ios"
 ACTION="${1:-archive}"
+CONFIGURATION="${2:-}"
 SCHEME="${COCREATE_IOS_SCHEME:-CoCreateApps}"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -21,10 +22,20 @@ if [[ ! -d "$IOS_PROJECT" ]]; then
 fi
 
 PROJECT_ARGS=()
-case "$ACTION" in simulator|archive|export) ;; *) echo "Usage: $0 [simulator|archive|export]" >&2; exit 2 ;; esac
+case "$ACTION" in
+	simulator|device)
+		CONFIGURATION="${CONFIGURATION:-Debug}"
+		if [[ "$CONFIGURATION" != Debug && "$CONFIGURATION" != Release ]]; then echo "Configuration must be Debug or Release." >&2; exit 2; fi
+		;;
+	archive|export)
+		if [[ -n "$CONFIGURATION" && "$CONFIGURATION" != Release ]]; then echo "$ACTION requires Release configuration." >&2; exit 2; fi
+		CONFIGURATION=Release
+		;;
+	*) echo "Usage: $0 [simulator|device [Debug|Release]|archive|export]" >&2; exit 2 ;;
+esac
 RUN_ID="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')"
 if [[ "$ACTION" == "export" ]]; then
-	BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID")"
+	BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "" "$CONFIGURATION")"
 	BUILD_ROOT="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).buildRoot)' "$BUILD_PATHS")"
 	DEFAULT_ARCHIVE_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).archivePath)' "$BUILD_PATHS")"
 	DEFAULT_EXPORT_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).exportPath)' "$BUILD_PATHS")"
@@ -37,9 +48,9 @@ else
 			exit 1
 		fi
 		COCREATE_APPS_ASSETS="$(cd -- "$COCREATE_APPS_ASSETS" && pwd -P)"
-		BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID")"
+		BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "" "$CONFIGURATION")"
 	else
-		BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID")"
+		BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "" "$CONFIGURATION")"
 	fi
 	BUILD_ROOT="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).buildRoot)' "$BUILD_PATHS")"
 	DEFAULT_PREPARED_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).preparedAssetsPath)' "$BUILD_PATHS")"
@@ -59,7 +70,7 @@ else
 		exit 1
 	fi
 	COCREATE_APPS_ASSETS="$(cd -- "$COCREATE_APPS_ASSETS" && pwd -P)"
-	METADATA_FILE="$(node "$SCRIPT_DIR/build-metadata.mjs" "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}")"
+	METADATA_FILE="$(node "$SCRIPT_DIR/build-metadata.mjs" "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$CONFIGURATION")"
 	BUILD_ROOT="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).COCREATE_IOS_BUILD_ROOT)' "$(cat "$METADATA_FILE")")"
 	DERIVED_DATA_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).COCREATE_IOS_DERIVED_DATA)' "$(cat "$METADATA_FILE")")"
 	if [[ -z "${COCREATE_IOS_ARCHIVE_PATH:-}" ]]; then DEFAULT_ARCHIVE_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).COCREATE_IOS_ARCHIVE_PATH)' "$(cat "$METADATA_FILE")")"; fi
@@ -85,13 +96,18 @@ bash "$SCRIPT_DIR/reset-build-outputs.sh" "$ACTION" "$DERIVED_DATA_PATH" \
 
 case "$ACTION" in
 	simulator)
-		xcodebuild "${PROJECT_ARGS[@]}" -scheme "$SCHEME" -configuration Debug \
+		xcodebuild "${PROJECT_ARGS[@]}" -scheme "$SCHEME" -configuration "$CONFIGURATION" -sdk iphonesimulator \
 			-destination 'generic/platform=iOS Simulator' -derivedDataPath "$DERIVED_DATA_PATH" \
+			"${BUILD_SETTINGS[@]}" build
+		;;
+	device)
+		xcodebuild "${PROJECT_ARGS[@]}" -scheme "$SCHEME" -configuration "$CONFIGURATION" -sdk iphoneos \
+			-destination 'generic/platform=iOS' -derivedDataPath "$DERIVED_DATA_PATH" \
 			"${BUILD_SETTINGS[@]}" build
 		;;
 	archive)
 		mkdir -p "$(dirname -- "$ARCHIVE_PATH")"
-		xcodebuild "${PROJECT_ARGS[@]}" -scheme "$SCHEME" -configuration Release \
+		xcodebuild "${PROJECT_ARGS[@]}" -scheme "$SCHEME" -configuration "$CONFIGURATION" -sdk iphoneos \
 			-destination 'generic/platform=iOS' -derivedDataPath "$DERIVED_DATA_PATH" -archivePath "$ARCHIVE_PATH" \
 			"${BUILD_SETTINGS[@]}" archive
 		echo "iOS archive: $ARCHIVE_PATH"

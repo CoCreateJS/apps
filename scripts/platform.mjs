@@ -8,8 +8,10 @@ const platforms = ['android', 'ios', 'windows'];
 const actions = ['setup', 'doctor', 'build'];
 
 const [action, target, ...extra] = process.argv.slice(2);
-if (!actions.includes(action) || (target && !platforms.includes(target)) || extra.length) {
-	console.error('Usage: node scripts/platform.mjs setup|doctor|build [android|ios|windows]');
+const iosBuildArgs = action === 'build' && target === 'ios' &&
+	((extra.length === 0) || (['device', 'simulator'].includes(extra[0]) && (extra.length === 1 || (extra.length === 2 && ['Debug', 'Release'].includes(extra[1])))));
+if (!actions.includes(action) || (target && !platforms.includes(target)) || (extra.length && !iosBuildArgs)) {
+	console.error('Usage: node scripts/platform.mjs setup|doctor|build [android|ios|windows] [device|simulator [Debug|Release]]');
 	process.exit(2);
 }
 
@@ -39,7 +41,9 @@ let failed = false;
 for (const platform of selected) {
 	const command = 'apps:' + platform + ':' + action;
 	console.log('\n' + command);
-	const result = spawnSync(process.execPath, [npm, 'run', command], {
+	const npmArgs = [npm, 'run', command];
+	if (platform === 'ios' && extra.length) npmArgs.push('--', ...extra);
+	const result = spawnSync(process.execPath, npmArgs, {
 		cwd: root,
 		stdio: 'inherit'
 	});

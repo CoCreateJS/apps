@@ -23,7 +23,7 @@
     "apps:android:build": "bash scripts/android/build.sh release",
     "apps:android:build:debug": "bash scripts/android/build.sh debug",
     "apps:ios:setup": "bash scripts/ios/setup.sh",
-    "apps:ios:build": "bash scripts/ios/build.sh archive",
+    "apps:ios:build": "bash scripts/ios/build.sh",
     "apps:ios:build:simulator": "bash scripts/ios/build.sh simulator",
     "apps:ios:export": "bash scripts/ios/build.sh export",
     "apps:windows:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/setup.ps1",

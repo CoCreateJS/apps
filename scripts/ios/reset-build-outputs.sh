@@ -9,7 +9,7 @@ EXPORT_PATH="${5:?Default export path is required}"
 EXPORT_OVERRIDE="${6:-}"
 
 case "$ACTION" in
-	simulator) rm -rf -- "$DERIVED_DATA_PATH" ;;
+	simulator|device) rm -rf -- "$DERIVED_DATA_PATH" ;;
 	archive)
 		rm -rf -- "$DERIVED_DATA_PATH"
 		if [[ -z "$ARCHIVE_OVERRIDE" ]]; then rm -rf -- "$ARCHIVE_PATH"; fi

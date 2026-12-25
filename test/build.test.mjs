@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
+import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
@@ -44,7 +45,7 @@ test('app preparation copies assets, inserts native bootstrap first, and records
   PRODUCT_BUNDLE_IDENTIFIER: a.manifest.appId,
   APP_DISPLAY_NAME: a.manifest.name,
   MARKETING_VERSION: a.manifest.version,
-  CURRENT_PROJECT_VERSION: '1'
+  CURRENT_PROJECT_VERSION: '1', CODE_SIGNING_ALLOWED: 'NO', CODE_SIGNING_REQUIRED: 'NO', CODE_SIGN_IDENTITY: ''
  });
  assert.equal(a.manifest.publisher, undefined);
  assert.equal(a.manifest.publisherDisplayName, undefined);
@@ -182,14 +183,14 @@ test('iOS metadata maps prepared identity and validates Apple bundle and version
   PRODUCT_BUNDLE_IDENTIFIER: app.appId,
   APP_DISPLAY_NAME: app.name,
   MARKETING_VERSION: app.version,
-  CURRENT_PROJECT_VERSION: '1'
+  CURRENT_PROJECT_VERSION: '1', CODE_SIGNING_ALLOWED: 'NO', CODE_SIGNING_REQUIRED: 'NO', CODE_SIGN_IDENTITY: ''
  });
  assert.deepEqual(createIOSBuildSettings(app, { action: 'simulator' }), createIOSBuildSettings(app, { action: 'simulator' }));
  assert.deepEqual(createIOSBuildSettings(app, { action: 'archive', buildNumber: '42' }), {
   PRODUCT_BUNDLE_IDENTIFIER: app.appId,
   APP_DISPLAY_NAME: app.name,
   MARKETING_VERSION: app.version,
-  CURRENT_PROJECT_VERSION: '42'
+  CURRENT_PROJECT_VERSION: '42', CODE_SIGN_STYLE: 'Automatic'
  });
  for (const appId of ['com.example_name.app', '.com.example', 'com..example', 'com.example.', 'com.-example', 'com.example-', 'com example.app'])
   assert.throws(() => createIOSBuildSettings({ ...app, appId }), /bundle identifier/);
@@ -200,6 +201,28 @@ test('iOS metadata maps prepared identity and validates Apple bundle and version
  for (const buildNumber of [undefined, ''])
   assert.throws(() => createIOSBuildSettings(app, { action: 'archive', buildNumber }), /COCREATE_IOS_BUILD_NUMBER/);
  assert.throws(() => createIOSBuildSettings({ ...app, name: 'Bad $(PRODUCT_NAME)' }), /display name/);
+});
+test('iOS signing is external, validated for devices, and disabled for simulators', () => {
+ const app = { appId: 'com.example.signing', name: 'Signing', version: '1.0.0' };
+ const simulator = createIOSBuildSettings(app, { action: 'simulator', configuration: 'Release', signing: { developmentTeam: 'ABCDEFGHIJ' } });
+ assert.equal(simulator.CODE_SIGNING_ALLOWED, 'NO'); assert.equal(simulator.CODE_SIGN_IDENTITY, ''); assert.equal(simulator.DEVELOPMENT_TEAM, undefined);
+ for (const configuration of ['Debug', 'Release']) {
+  const automatic = createIOSBuildSettings(app, { action: 'device', configuration, signing: { developmentTeam: 'ABCDEFGHIJ' } });
+  assert.equal(automatic.CODE_SIGN_STYLE, 'Automatic'); assert.equal(automatic.DEVELOPMENT_TEAM, 'ABCDEFGHIJ');
+ }
+ const manual = createIOSBuildSettings(app, { action: 'device', signing: {
+  codeSignStyle: 'Manual', developmentTeam: 'ABCDEFGHIJ', codeSignIdentity: 'Apple Development: Example',
+  provisioningProfileSpecifier: 'CoCreate Development'
+ } });
+ assert.equal(manual.CODE_SIGN_STYLE, 'Manual'); assert.equal(manual.CODE_SIGN_IDENTITY, 'Apple Development: Example');
+ assert.equal(manual.PROVISIONING_PROFILE_SPECIFIER, 'CoCreate Development');
+ assert.throws(() => createIOSBuildSettings(app, { action: 'device', signing: { codeSignStyle: 'Manual' } }), /requires COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER/);
+ assert.throws(() => createIOSBuildSettings(app, { action: 'device', signing: { codeSignIdentity: 'Developer ID' } }), /Set COCREATE_IOS_CODE_SIGN_STYLE=Manual/);
+ assert.throws(() => createIOSBuildSettings(app, { action: 'device', signing: { codeSignStyle: 'Automatic', provisioningProfileSpecifier: 'Profile' } }), /Set COCREATE_IOS_CODE_SIGN_STYLE=Manual/);
+ assert.throws(() => createIOSBuildSettings(app, { action: 'device', signing: { codeSignStyle: 'sometimes' } }), /must be Automatic or Manual/);
+ assert.throws(() => createIOSBuildSettings(app, { action: 'device', signing: { developmentTeam: 'bad-team' } }), /10-character Apple team ID/);
+ assert.throws(() => createIOSBuildSettings(app, { action: 'device', configuration: 'Profile' }), /Debug or Release/);
+ assert.throws(() => createIOSBuildSettings(app, { action: 'archive', buildNumber: '8', configuration: 'Debug' }), /require Release/);
 });
 test('iOS metadata files isolate applications and preserve prepared app.json', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-metadata-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
@@ -216,7 +239,7 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
  assert.notEqual(firstOutput, secondOutput);
  assert.deepEqual(JSON.parse(await fs.readFile(firstOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: first.appId, APP_DISPLAY_NAME: first.name,
-  MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: firstRoot,
+  MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1', CODE_SIGNING_ALLOWED: 'NO', CODE_SIGNING_REQUIRED: 'NO', CODE_SIGN_IDENTITY: '', COCREATE_APPS_ASSETS: firstRoot,
   COCREATE_IOS_ICON_SOURCE: path.join(firstRoot, 'images/icon.png'),
   COCREATE_IOS_BUILD_ROOT: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator'),
   COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets'),
@@ -226,7 +249,7 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
  });
  assert.deepEqual(JSON.parse(await fs.readFile(secondOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: second.appId, APP_DISPLAY_NAME: second.name,
-  MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1', COCREATE_APPS_ASSETS: secondRoot,
+  MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1', CODE_SIGNING_ALLOWED: 'NO', CODE_SIGNING_REQUIRED: 'NO', CODE_SIGN_IDENTITY: '', COCREATE_APPS_ASSETS: secondRoot,
   COCREATE_IOS_ICON_SOURCE: '',
   COCREATE_IOS_BUILD_ROOT: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator'),
   COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets'),
@@ -241,7 +264,7 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
  assert.equal(encoded.status, 0, encoded.stderr.toString());
  assert.deepEqual(encoded.stdout.toString().split('\0').filter(Boolean), [
   `PRODUCT_BUNDLE_IDENTIFIER=${first.appId}`, `APP_DISPLAY_NAME=${first.name}`,
-  `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1', `COCREATE_APPS_ASSETS=${firstRoot}`,
+  `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGN_IDENTITY=', `COCREATE_APPS_ASSETS=${firstRoot}`,
   `COCREATE_IOS_ICON_SOURCE=${path.join(firstRoot, 'images/icon.png')}`,
   `COCREATE_IOS_BUILD_ROOT=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator')}`,
   `COCREATE_IOS_ASSET_CATALOG=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets')}`,
@@ -256,12 +279,19 @@ test('iOS paths isolate application, version, build, configuration, destination,
  const options = { buildNumber: '7', runId: 'run-a', buildDirectory: '/tmp/ios-build', distributionDirectory: '/tmp/ios-dist', remoteRoot: '/remote/apps' };
  const debug = createIOSBuildPaths(app, { ...options, action: 'simulator' });
  const debugRepeated = createIOSBuildPaths(app, { ...options, action: 'simulator', runId: 'run-b' });
+ const simulatorRelease = createIOSBuildPaths(app, { ...options, action: 'simulator', configuration: 'Release' });
+ const deviceDebug = createIOSBuildPaths(app, { ...options, action: 'device' });
+ const deviceRelease = createIOSBuildPaths(app, { ...options, action: 'device', configuration: 'Release' });
  const archive = createIOSBuildPaths(app, { ...options, action: 'archive' });
  const otherBuild = createIOSBuildPaths(app, { ...options, action: 'archive', buildNumber: '8' });
  const otherVersion = createIOSBuildPaths({ ...app, version: '1.2.4' }, { ...options, action: 'archive' });
  const otherApp = createIOSBuildPaths({ ...app, appId: 'com.example.two' }, { ...options, action: 'archive' });
  const exportPaths = createIOSBuildPaths(app, { ...options, action: 'export' });
  assert.equal(debug.configuration, 'Debug'); assert.equal(debug.destination, 'simulator');
+ assert.equal(simulatorRelease.configuration, 'Release'); assert.equal(simulatorRelease.destination, 'simulator');
+ assert.equal(deviceDebug.configuration, 'Debug'); assert.equal(deviceDebug.destination, 'device');
+ assert.equal(deviceRelease.configuration, 'Release'); assert.equal(deviceRelease.destination, 'device');
+ assert.notEqual(deviceDebug.buildRoot, deviceRelease.buildRoot); assert.notEqual(deviceDebug.buildRoot, debug.buildRoot);
  assert.equal(archive.configuration, 'Release'); assert.equal(archive.destination, 'device');
  assert.equal(debug.buildRoot, debugRepeated.buildRoot);
  assert.notEqual(debug.remoteAssetsPath, debugRepeated.remoteAssetsPath);
@@ -369,13 +399,13 @@ test('iOS entry validation accepts nested fragments and rejects remote, traversa
  try { await fs.symlink(outside, path.join(temp, 'escape')); await assert.rejects(resolveLocalEntry(temp, 'escape')); }
  finally { await fs.rm(outside, { force: true }); }
 });
-test('remote iOS build runner forwards explicit build number', { skip: process.platform === 'win32' }, async t => {
+test('remote iOS build runner forwards configuration and non-secret signing settings', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-runner-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  assert.equal(spawnSync('git', ['init', '-q', temp]).status, 0);
  const scriptDir = path.join(temp, 'scripts/ios'); await fs.mkdir(scriptDir, { recursive: true });
  await fs.writeFile(path.join(temp, '.gitignore'), 'build/\ndist/\n');
  const capture = path.join(temp, 'captured-build-settings');
- await fs.writeFile(path.join(scriptDir, 'build-local.sh'), `#!/usr/bin/env bash\nprintf '%s\\n%s\\n%s' "$COCREATE_IOS_BUILD_NUMBER" "$COCREATE_APPS_ASSETS" "$COCREATE_IOS_EXPORT_PATH" > '${capture}'\n`);
+ await fs.writeFile(path.join(scriptDir, 'build-local.sh'), `#!/usr/bin/env bash\nprintf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s' "$COCREATE_IOS_BUILD_NUMBER" "$COCREATE_APPS_ASSETS" "$COCREATE_IOS_EXPORT_PATH" "$COCREATE_IOS_DEVELOPMENT_TEAM" "$COCREATE_IOS_CODE_SIGN_STYLE" "$COCREATE_IOS_CODE_SIGN_IDENTITY" "$COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER" "$1" "$2" > '${capture}'\n`);
  await fs.chmod(path.join(scriptDir, 'build-local.sh'), 0o755);
  spawnSync('git', ['-C', temp, 'add', '.']);
  spawnSync('git', ['-C', temp, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture']);
@@ -383,10 +413,87 @@ test('remote iOS build runner forwards explicit build number', { skip: process.p
  const assets = path.join(temp, 'build/ios-input/com.example.app/1.0.0/build-73/Release/device/run-1/web');
  const exportPath = path.join(temp, 'dist/ios/com.example.app/1.0.0/build-73');
  await fs.mkdir(assets, { recursive: true }); await fs.writeFile(path.join(assets, 'app.json'), '{}');
- const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-remote.sh'), temp, 'archive', 'CoCreateApps', '', '', exportPath, revision, assets, '73'], { cwd: root, encoding: 'utf8' });
+ const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-remote.sh'), temp, 'archive', 'CoCreateApps', '', '', exportPath, revision, assets, '73', 'Release', 'ABCDEFGHIJ', 'Manual', 'Apple Development: Fixture', 'Fixture Profile'], { cwd: root, encoding: 'utf8' });
  assert.equal(result.status, 0, result.stderr);
- assert.equal(await fs.readFile(capture, 'utf8'), `73\n${assets}\n${exportPath}`);
+ assert.equal(await fs.readFile(capture, 'utf8'), `73\n${assets}\n${exportPath}\nABCDEFGHIJ\nManual\nApple Development: Fixture\nFixture Profile\narchive\nRelease`);
  await assert.rejects(fs.stat(assets));
+});
+
+test('iOS local build maps simulator, device, archive, configuration, and signing settings to mocked xcodebuild', { skip: process.platform === 'win32' }, async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-xcode-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const bin = path.join(temp, 'bin'); const assets = path.join(temp, 'web'); const capture = path.join(temp, 'xcode-args');
+ const appId = `com.example.command-${randomUUID().replaceAll('-', '')}`;
+ await fs.mkdir(bin); await fs.mkdir(assets);
+ await fs.writeFile(path.join(assets, 'app.json'), JSON.stringify({ appId, name: 'Command Fixture', version: '1.2.3', entry: 'index.html' }));
+ await fs.writeFile(path.join(assets, 'index.html'), '<html><head></head><body></body></html>');
+ const executable = async (name, source) => { const file = path.join(bin, name); await fs.writeFile(file, `#!/bin/sh\n${source}\n`); await fs.chmod(file, 0o755); };
+ await executable('uname', 'echo Darwin'); await executable('swift', 'exit 0');
+ await executable('xcodebuild', 'printf "%s\\0" "$@" > "$IOS_TEST_XCODE_CAPTURE"');
+ t.after(() => fs.rm(path.join(root, 'build/ios/apps', appId), { recursive: true, force: true }));
+ const cases = [
+  { action: 'simulator', configuration: 'Debug', sdk: 'iphonesimulator', destination: 'simulator', signing: 'CODE_SIGNING_ALLOWED=NO', command: 'build' },
+  { action: 'simulator', configuration: 'Release', sdk: 'iphonesimulator', destination: 'simulator', signing: 'CODE_SIGNING_ALLOWED=NO', command: 'build' },
+  { action: 'device', configuration: 'Debug', sdk: 'iphoneos', destination: 'iOS', signing: 'CODE_SIGN_STYLE=Automatic', command: 'build' },
+  { action: 'device', configuration: 'Release', sdk: 'iphoneos', destination: 'iOS', signing: 'CODE_SIGN_STYLE=Manual', command: 'build', manual: true },
+  { action: 'archive', configuration: 'Release', sdk: 'iphoneos', destination: 'iOS', signing: 'CODE_SIGN_STYLE=Automatic', command: 'archive' }
+ ];
+ for (const item of cases) {
+  const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-local.sh'), item.action, item.configuration], {
+   cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture,
+    COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '76', COCREATE_IOS_DEVELOPMENT_TEAM: 'ABCDEFGHIJ',
+    COCREATE_IOS_CODE_SIGN_STYLE: item.manual ? 'Manual' : 'Automatic',
+    COCREATE_IOS_CODE_SIGN_IDENTITY: item.manual ? 'Apple Development: Fixture' : '',
+    COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER: item.manual ? 'Fixture Profile' : '' }
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const args = (await fs.readFile(capture, 'utf8')).split('\0').filter(Boolean);
+  assert(args.includes('-sdk')); assert.equal(args[args.indexOf('-sdk') + 1], item.sdk);
+  assert(args.includes('-configuration')); assert.equal(args[args.indexOf('-configuration') + 1], item.configuration);
+  assert(args.includes(item.command)); assert(args.includes(`COCREATE_IOS_BUILD_ROOT=${path.join(root, 'build/ios/apps', appId, '1.2.3/build-76', item.configuration, item.destination === 'simulator' ? 'simulator' : 'device')}`));
+  assert(args.includes(item.signing));
+  if (item.destination === 'simulator') assert(!args.some(arg => arg.startsWith('DEVELOPMENT_TEAM=')));
+  else assert(args.includes('DEVELOPMENT_TEAM=ABCDEFGHIJ'));
+ }
+});
+
+test('native platform dispatcher forwards iOS destination and configuration while preserving the default command', { skip: process.platform === 'win32' }, async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-dispatch-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const capture = path.join(temp, 'npm-args'); const npm = path.join(temp, 'npm-mock.mjs');
+ await fs.writeFile(npm, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2)));`);
+ const dispatch = (args) => spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), ...args], { encoding: 'utf8', env: { ...process.env, npm_execpath: npm } });
+ let result = dispatch(['build', 'ios', 'device', 'Release']); assert.equal(result.status, 0, result.stderr);
+ assert.deepEqual(JSON.parse(await fs.readFile(capture, 'utf8')), ['run', 'apps:ios:build', '--', 'device', 'Release']);
+ result = dispatch(['build', 'ios']); assert.equal(result.status, 0, result.stderr);
+ assert.deepEqual(JSON.parse(await fs.readFile(capture, 'utf8')), ['run', 'apps:ios:build']);
+ result = dispatch(['build', 'ios', 'device', 'Profile']); assert.equal(result.status, 2);
+ const scripts = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).scripts;
+ assert.equal(scripts['apps:ios:build'], 'bash scripts/ios/build.sh');
+ assert.equal(scripts['apps:ios:build:simulator'], 'bash scripts/ios/build.sh simulator');
+});
+
+test('remote iOS dispatcher forwards device configuration and signing values without transferring credentials', { skip: process.platform === 'win32' }, async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-remote-dispatch-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const bin = path.join(temp, 'bin'); const capture = path.join(temp, 'remote-command'); const input = path.join(temp, 'remote-input');
+ const assets = path.join(temp, 'web'); const configPath = path.join(temp, 'CoCreate.config.js');
+ await fs.mkdir(bin); await fs.mkdir(assets);
+ const app = { appId: `com.example.remote-${randomUUID().replaceAll('-', '')}`, name: 'Remote', version: '1.0.0', entry: 'index.html' };
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: app }) + ';\n');
+ await fs.writeFile(path.join(assets, 'app.json'), JSON.stringify(app)); await fs.writeFile(path.join(assets, 'index.html'), '<html><head></head></html>');
+ const writeCommand = async (name, source) => { const file = path.join(bin, name); await fs.writeFile(file, `#!/bin/sh\n${source}\n`); await fs.chmod(file, 0o755); };
+ await writeCommand('git', 'case "$*" in *"rev-parse HEAD"*) echo 1111111111111111111111111111111111111111 ;; *"status --porcelain"*) exit 0 ;; *) exit 2 ;; esac');
+ await writeCommand('ssh', `if [ "$2" ]; then case "$2" in 'mkdir -p -- '*) bash -c "$2" ;; *) printf '%s' "$2" > '${capture}'; cat > '${input}' ;; esac; fi`);
+ await writeCommand('rsync', 'exit 0');
+ const remoteRoot = path.join(temp, 'remote host');
+ const result = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'device', 'Release'], {
+  cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture',
+   COCREATE_IOS_REMOTE_DIR: remoteRoot, COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91',
+   COCREATE_IOS_DEVELOPMENT_TEAM: 'ABCDEFGHIJ', COCREATE_IOS_CODE_SIGN_STYLE: 'Manual',
+   COCREATE_IOS_CODE_SIGN_IDENTITY: 'AppleDevelopmentFixture', COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER: 'Profile-91' }
+ });
+ assert.equal(result.status, 0, result.stderr || result.stdout);
+ const command = await fs.readFile(capture, 'utf8');
+ for (const value of ['device', 'Release', '91', 'ABCDEFGHIJ', 'Manual', 'AppleDevelopmentFixture', 'Profile-91']) assert(command.includes(value), value);
+ assert.equal(await fs.readFile(input, 'utf8'), await fs.readFile(path.join(root, 'scripts/ios/build-remote.sh'), 'utf8'));
 });
 
 test('Xcode target compiles the configuration loader and packages prepared web assets', async () => {

@@ -3,10 +3,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ACTION="${1:-archive}"
+CONFIGURATION="${2:-}"
 SCHEME="${COCREATE_IOS_SCHEME:-CoCreateApps}"
 
 if [[ "$(uname -s)" == "Darwin" ]]; then
-	exec bash "$SCRIPT_DIR/build-local.sh" "$ACTION"
+	exec bash "$SCRIPT_DIR/build-local.sh" "$ACTION" "$CONFIGURATION"
 fi
 
 if [[ -z "${COCREATE_IOS_SSH_HOST:-}" ]]; then
@@ -29,15 +30,15 @@ build_path() { node -e 'process.stdout.write(JSON.parse(process.argv[1])[process
 LOCAL_ASSET_STAGE=""
 cleanup_local_assets() { if [[ -n "$LOCAL_ASSET_STAGE" ]]; then rm -rf -- "$LOCAL_ASSET_STAGE"; fi; }
 if [[ "$ACTION" == "export" ]]; then
-	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR")"
+	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR" "$CONFIGURATION")"
 elif [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
+	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR" "$CONFIGURATION")"
 	(cd -- "$REPO_ROOT" && npm run build:native)
-	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR")"
 	LOCAL_ASSET_STAGE="$(build_path "$BUILD_PATHS" localStagingPath)"
 	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --output "$LOCAL_ASSET_STAGE")"
 else
 	if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"; fi
-	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR")"
+	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$COCREATE_IOS_REMOTE_DIR" "$CONFIGURATION")"
 fi
 BUILD_ROOT="$(build_path "$BUILD_PATHS" buildRoot)"
 source "$SCRIPT_DIR/build-lock.sh"
@@ -53,11 +54,12 @@ if [[ -n "${COCREATE_APPS_ASSETS:-}" ]]; then
  ssh "$COCREATE_IOS_SSH_HOST" "$CREATE_ASSETS"
  rsync -a --delete --protect-args -- "$COCREATE_APPS_ASSETS/" "$COCREATE_IOS_SSH_HOST:$REMOTE_ASSETS/"
 fi
-printf -v REMOTE_COMMAND 'bash -s -- %q %q %q %q %q %q %q %q' \
+printf -v REMOTE_COMMAND 'bash -s -- %q %q %q %q %q %q %q %q %q %q %q %q %q %q' \
  "$COCREATE_IOS_REMOTE_DIR" "$ACTION" "$SCHEME" \
  "${COCREATE_IOS_ARCHIVE_PATH:-}" "${COCREATE_IOS_EXPORT_OPTIONS:-}" \
- "${COCREATE_IOS_EXPORT_PATH:-}" "$REVISION" "$REMOTE_ASSETS"
-REMOTE_COMMAND+=" $(printf '%q' "${COCREATE_IOS_BUILD_NUMBER:-}")"
+ "${COCREATE_IOS_EXPORT_PATH:-}" "$REVISION" "$REMOTE_ASSETS" "${COCREATE_IOS_BUILD_NUMBER:-}" "$CONFIGURATION" \
+ "${COCREATE_IOS_DEVELOPMENT_TEAM:-}" "${COCREATE_IOS_CODE_SIGN_STYLE:-}" \
+ "${COCREATE_IOS_CODE_SIGN_IDENTITY:-}" "${COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER:-}"
 ssh "$COCREATE_IOS_SSH_HOST" "$REMOTE_COMMAND" < "$SCRIPT_DIR/build-remote.sh"
 mkdir -p "$REPO_ROOT/build/ios"
 rsync -a --protect-args -- "$COCREATE_IOS_SSH_HOST:$COCREATE_IOS_REMOTE_DIR/build/ios/" "$REPO_ROOT/build/ios/"

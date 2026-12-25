@@ -5,7 +5,7 @@ import Config from '@cocreate/config';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
-function createIOSBuildSettings(app, { action = 'simulator', buildNumber } = {}) {
+function createIOSBuildSettings(app, { action = 'simulator', buildNumber, configuration, signing = {} } = {}) {
 	const appId = app?.appId;
 	if (typeof appId !== 'string' || !/^[A-Za-z0-9]+(?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9]+(?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(appId))
 		throw new Error('iOS appId must contain dot-separated alphanumeric or hyphenated bundle identifier components.');
@@ -13,40 +13,61 @@ function createIOSBuildSettings(app, { action = 'simulator', buildNumber } = {})
 		throw new Error('iOS app name must be a nonempty display name without control characters or build-setting expressions.');
 	if (typeof app.version !== 'string' || !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(app.version))
 		throw new Error('iOS version must be a stable three-component numeric version without prerelease or build metadata.');
-	if (!['simulator', 'archive', 'export'].includes(action)) throw new Error('Unsupported iOS metadata build action.');
+	if (!['simulator', 'device', 'archive', 'export'].includes(action)) throw new Error('Unsupported iOS metadata build action.');
 
 	if (buildNumber === undefined || buildNumber === '') {
-		if (action === 'archive') throw new Error('Set COCREATE_IOS_BUILD_NUMBER to a unique positive integer for Release archives.');
+		if (action === 'archive' || action === 'export') throw new Error('Set COCREATE_IOS_BUILD_NUMBER to a unique positive integer for Release archives and exports.');
 		buildNumber = '1';
 	}
 	if (typeof buildNumber !== 'string' || !/^[1-9]\d*$/.test(buildNumber) || !Number.isSafeInteger(Number(buildNumber)))
 		throw new Error('iOS build number must be a positive safe integer.');
 
-	return {
+	const isSimulator = action === 'simulator';
+	const buildConfiguration = configuration || (action === 'simulator' || action === 'device' ? 'Debug' : 'Release');
+	if (!['Debug', 'Release'].includes(buildConfiguration)) throw new Error('iOS build configuration must be Debug or Release.');
+	if ((action === 'archive' || action === 'export') && buildConfiguration !== 'Release') throw new Error('iOS archives and exports require Release configuration.');
+	const settings = {
 		PRODUCT_BUNDLE_IDENTIFIER: appId,
 		APP_DISPLAY_NAME: app.name,
 		MARKETING_VERSION: app.version,
 		CURRENT_PROJECT_VERSION: buildNumber
 	};
+	if (isSimulator) return { ...settings, CODE_SIGNING_ALLOWED: 'NO', CODE_SIGNING_REQUIRED: 'NO', CODE_SIGN_IDENTITY: '' };
+
+	const style = signing.codeSignStyle || 'Automatic';
+	if (!['Automatic', 'Manual'].includes(style)) throw new Error('COCREATE_IOS_CODE_SIGN_STYLE must be Automatic or Manual.');
+	if (signing.developmentTeam !== undefined && signing.developmentTeam !== '' &&
+		(typeof signing.developmentTeam !== 'string' || !/^[A-Z0-9]{10}$/.test(signing.developmentTeam)))
+		throw new Error('COCREATE_IOS_DEVELOPMENT_TEAM must be a 10-character Apple team ID.');
+	for (const [name, value] of Object.entries({ CODE_SIGN_IDENTITY: signing.codeSignIdentity, PROVISIONING_PROFILE_SPECIFIER: signing.provisioningProfileSpecifier })) {
+		if (value !== undefined && value !== '' && (typeof value !== 'string' || !value.trim() || /[\u0000-\u001f\u007f]|\$\(/.test(value))) throw new Error(`${name} must be a nonempty value without control characters or build-setting expressions.`);
+	}
+	if (style === 'Manual' && !signing.provisioningProfileSpecifier) throw new Error('Manual iOS signing requires COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER.');
+	if (style !== 'Manual' && (signing.codeSignIdentity || signing.provisioningProfileSpecifier)) throw new Error('Set COCREATE_IOS_CODE_SIGN_STYLE=Manual before specifying a signing identity or provisioning profile.');
+	settings.CODE_SIGN_STYLE = style;
+	if (signing.developmentTeam) settings.DEVELOPMENT_TEAM = signing.developmentTeam;
+	if (signing.codeSignIdentity) settings.CODE_SIGN_IDENTITY = signing.codeSignIdentity;
+	if (signing.provisioningProfileSpecifier) settings.PROVISIONING_PROFILE_SPECIFIER = signing.provisioningProfileSpecifier;
+	return settings;
 }
 
-function createIOSBuildPaths(app, { action = 'simulator', buildNumber, runId = 'local', buildDirectory = path.join(root, 'build'), distributionDirectory = path.join(root, 'dist'), remoteRoot = root } = {}) {
+function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configuration, runId = 'local', buildDirectory = path.join(root, 'build'), distributionDirectory = path.join(root, 'dist'), remoteRoot = root } = {}) {
 	const metadataAction = action === 'export' ? 'archive' : action;
-	const settings = createIOSBuildSettings(app, { action: metadataAction, buildNumber });
+	const settings = createIOSBuildSettings(app, { action: metadataAction, buildNumber, configuration });
 	if (!/^[A-Za-z0-9-]+$/.test(runId)) throw new Error('iOS build run ID must contain only letters, digits, or hyphens.');
-	const configuration = action === 'simulator' ? 'Debug' : 'Release';
+	const buildConfiguration = configuration || (action === 'simulator' || action === 'device' ? 'Debug' : 'Release');
 	const destination = action === 'simulator' ? 'simulator' : 'device';
 	const buildRoot = path.join(buildDirectory, 'ios', 'apps', settings.PRODUCT_BUNDLE_IDENTIFIER,
-		settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, configuration, destination);
+		settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, buildConfiguration, destination);
 	const stageSuffix = path.join(settings.PRODUCT_BUNDLE_IDENTIFIER,
-		settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, configuration, destination, runId);
+		settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, buildConfiguration, destination, runId);
 	const localStageRoot = path.join(buildDirectory, 'ios-input', stageSuffix);
 	const remoteStageRoot = path.join(remoteRoot, 'build', 'ios-input', stageSuffix);
 	return {
 		appId: settings.PRODUCT_BUNDLE_IDENTIFIER,
 		version: settings.MARKETING_VERSION,
 		buildNumber: settings.CURRENT_PROJECT_VERSION,
-		configuration,
+		configuration: buildConfiguration,
 		destination,
 		buildRoot,
 		preparedAssetsPath: path.join(buildRoot, 'prepared', 'web'),
@@ -63,12 +84,12 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, runId = '
 	};
 }
 
-async function writeIOSBuildSettings(manifestPath, { action = 'simulator', buildNumber, outputRoot = path.join(root, 'build', 'ios', 'metadata') } = {}) {
+async function writeIOSBuildSettings(manifestPath, { action = 'simulator', buildNumber, configuration, outputRoot = path.join(root, 'build', 'ios', 'metadata'), signing = {} } = {}) {
 	const assetsPath = path.resolve(path.dirname(manifestPath));
 	const app = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
 	await resolveLocalEntry(assetsPath, app.entry);
-	const settings = createIOSBuildSettings(app, { action, buildNumber });
-	const paths = createIOSBuildPaths(app, { action, buildNumber });
+	const settings = createIOSBuildSettings(app, { action, buildNumber, configuration, signing });
+	const paths = createIOSBuildPaths(app, { action, buildNumber, configuration });
 	settings.COCREATE_APPS_ASSETS = assetsPath;
 	settings.COCREATE_IOS_ICON_SOURCE = await resolveIconSource(assetsPath, app.icon);
 	settings.COCREATE_IOS_BUILD_ROOT = paths.buildRoot;
@@ -133,16 +154,22 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 			const settings = JSON.parse(await fs.readFile(process.argv[3], 'utf8'));
 			for (const [key, value] of Object.entries(settings)) process.stdout.write(`${key}=${value}\0`);
 		} else if (process.argv[2] === '--paths-config') {
-			const [action, buildNumber, runId, remoteRoot] = process.argv.slice(3);
-			console.log(JSON.stringify(createIOSBuildPaths(await loadConfiguredApp(), { action, buildNumber, runId, remoteRoot: remoteRoot || root })));
+			const [action, buildNumber, runId, remoteRoot, configuration] = process.argv.slice(3);
+			console.log(JSON.stringify(createIOSBuildPaths(await loadConfiguredApp(), { action, buildNumber, runId, remoteRoot: remoteRoot || root, configuration })));
 		} else if (process.argv[2] === '--paths') {
-			const [manifestPath, action, buildNumber, runId, remoteRoot] = process.argv.slice(3);
+			const [manifestPath, action, buildNumber, runId, remoteRoot, configuration] = process.argv.slice(3);
 			const app = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-			console.log(JSON.stringify(createIOSBuildPaths(app, { action, buildNumber, runId, remoteRoot: remoteRoot || root })));
+			console.log(JSON.stringify(createIOSBuildPaths(app, { action, buildNumber, runId, remoteRoot: remoteRoot || root, configuration })));
 		} else {
-			const [manifestPath, action, buildNumber] = process.argv.slice(2);
-			if (!manifestPath || !action) throw new Error('Usage: build-metadata.mjs <app.json> <simulator|archive> [build-number]');
-			console.log(await writeIOSBuildSettings(manifestPath, { action, buildNumber }));
+			const [manifestPath, action, buildNumber, configuration] = process.argv.slice(2);
+			if (!manifestPath || !action) throw new Error('Usage: build-metadata.mjs <app.json> <simulator|device|archive|export> [build-number] [Debug|Release]');
+			const signing = {
+				developmentTeam: process.env.COCREATE_IOS_DEVELOPMENT_TEAM,
+				codeSignStyle: process.env.COCREATE_IOS_CODE_SIGN_STYLE,
+				codeSignIdentity: process.env.COCREATE_IOS_CODE_SIGN_IDENTITY,
+				provisioningProfileSpecifier: process.env.COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER
+			};
+			console.log(await writeIOSBuildSettings(manifestPath, { action, buildNumber, configuration, signing }));
 		}
 	} catch (error) {
 		console.error(`iOS build metadata failed: ${error.message}`);
