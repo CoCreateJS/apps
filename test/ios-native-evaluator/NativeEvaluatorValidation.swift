@@ -11,7 +11,20 @@ struct NativeEvaluatorValidation {
         try await evaluatorAuthorizesDeclaringTypesAndProperties()
         try await evaluatorChecksCancellation()
         try await concurrentEvaluationsHaveIndependentScopes()
-        print("NativeEvaluatorValidation passed: 8 scenario groups")
+        try await evaluatorCreatesFunctionsWithoutRunningTheirBodies()
+        try await evaluatorValidatesFunctionDeclarations()
+        try await evaluatorBindsFunctionArgumentsAndEvaluatesThemInOrder()
+        try await evaluatorPreservesLexicalClosuresAndCapturedUpdates()
+        try await evaluatorSupportsNestedAndEscapingClosures()
+        try await evaluatorBindsReceiversAndPreservesIdentity()
+        try await evaluatorContainsFunctionReturns()
+        try await evaluatorInvokesAuthorizedNativeMethodsFromFunctions()
+        try await evaluatorRejectsFunctionsAtNativeAndResponseBoundaries()
+        try await evaluatorReleasesEscapingClosuresAndReportsRecursiveScopeCycle()
+        try await evaluatorChecksCancellationInsideFunctionBodies()
+        try await concurrentFunctionEvaluationsHaveIndependentScopes()
+        try await evaluatorSupportsRecursiveInvocation()
+        print("NativeEvaluatorValidation passed: 21 scenario groups")
     }
 
     private static func decoderPreservesOrderAndValues() throws {
@@ -197,6 +210,276 @@ struct NativeEvaluatorValidation {
         require((right as? [String: Any])?["read"] as? String == "second", "second root scope stays isolated")
     }
 
+    private static func evaluatorCreatesFunctionsWithoutRunningTheirBodies() async throws {
+        let result = try await NativeEvaluate().evaluate(
+            #"{"fn":{"$function":{"body":"$missing"}}}"#
+        )
+        require((result as? [String: Any])?["fn"] != nil,
+                "function creation captures the body without evaluating it")
+    }
+
+    private static func evaluatorValidatesFunctionDeclarations() async throws {
+        let evaluator = NativeEvaluate()
+        for declaration in [
+            #"{"$function":null}"#,
+            #"{"$function":{"params":[]}}"#,
+            #"{"$function":{"body":1,"params":"value"}}"#,
+            #"{"$function":{"body":1,"params":["value",2]}}"#,
+            #"{"$function":{"body":1,"async":false}}"#
+        ] {
+            try await expectError("INVALID_FUNCTION") { try await evaluator.evaluate(declaration) }
+        }
+
+        let nullParameters = try await evaluator.evaluate(
+            #"{"fn":{"$function":{"params":null,"body":7}},"empty":{"$fn":[]},"single":{"$fn":3}}"#
+        )
+        require((nullParameters as? [String: Any])?["empty"] as? Double == 7 &&
+                (nullParameters as? [String: Any])?["single"] as? Double == 7,
+                "null parameter declarations are accepted like omitted parameters")
+    }
+
+    private static func evaluatorBindsFunctionArgumentsAndEvaluatesThemInOrder() async throws {
+        let arguments = try await NativeEvaluate().evaluate(
+            #"{"fn":{"$function":{"params":["$first","second"],"body":{"$return":["$first","$second"]}}},"missing":{"$fn":[4]},"extra":{"$fn":[5,6,7]}}"#
+        )
+        guard let values = arguments as? [String: Any],
+              let missing = values["missing"] as? [Any], missing.count == 2,
+              missing[0] as? Double == 4, missing[1] is NSNull,
+              let extra = values["extra"] as? [Any], extra.count == 2,
+              extra[0] as? Double == 5, extra[1] as? Double == 6 else {
+            fatalError("parameter aliases, missing null values, and ignored extra arguments must match native semantics")
+        }
+
+        let box = InvocationFixtureObject(name: "initial")
+        let evaluator = NativeEvaluate(
+            authorization: try NativeAuthorization(entries: [
+                "Fixture.Box", "Fixture.Box.name", "Fixture.Box.setName:"
+            ]),
+            invocationRuntime: InvocationFixtureRuntime()
+        )
+        let ordered = try await evaluator.evaluate(
+            #"{"box":"$native","fn":{"$function":{"params":["first"],"body":"$first"}},"result":{"$fn":[{"$box.name":"one"},{"$box.name":"two"},{"$box.name":"three"}]}}"#,
+            initialBindings: ["native": box]
+        )
+        require((ordered as? [String: Any])?["result"] as? String == "one" &&
+                box.changes == ["one", "two", "three"],
+                "arguments run left to right, including evaluated extra arguments")
+    }
+
+    private static func evaluatorPreservesLexicalClosuresAndCapturedUpdates() async throws {
+        let result = try await NativeEvaluate().evaluate(
+            #"{"value":"outer","read":{"$function":{"body":"$value"}},"shadow":{"$function":{"params":["value"],"body":"$value"}},"$value":"updated","captured":{"$read":[]},"inner":{"$shadow":["parameter"]},"outer":"$value"}"#
+        )
+        guard let value = result as? [String: Any],
+              value["captured"] as? String == "updated",
+              value["inner"] as? String == "parameter",
+              value["outer"] as? String == "updated" else {
+            fatalError("closures must observe captured updates while parameters shadow without changing them")
+        }
+    }
+
+    private static func evaluatorSupportsNestedAndEscapingClosures() async throws {
+        let evaluator = NativeEvaluate()
+        let nested = try await evaluator.evaluate(
+            #"{"make":{"$function":{"params":["captured"],"body":{"$return":{"$function":{"params":["arg"],"body":{"$return":["$captured","$arg"]}}}}}},"inner":{"$make":["outer"]},"result":{"$inner":["inner"]}}"#
+        )
+        guard let result = (nested as? [String: Any])?["result"] as? [Any],
+              result.count == 2, result[0] as? String == "outer", result[1] as? String == "inner" else {
+            fatalError("returned nested closures must retain their lexical environment")
+        }
+
+        let escaping = try await evaluator.evaluate(
+            #"{"$return":{"$function":{"params":["value"],"body":"$value"}}}"#
+        )
+        let called = try await evaluator.evaluate(
+            #"{"$fn":[9]}"#, initialBindings: ["fn": escaping as Any]
+        )
+        require(called as? Double == 9, "escaped functions can be rebound and called in a later evaluation")
+
+        let passed = try await evaluator.evaluate(
+            #"{"apply":{"$function":{"params":["fn","value"],"body":{"$return":{"$fn":["$value"]}}}},"target":{"$function":{"params":["x"],"body":"$x"}},"result":{"$apply":["$target",11]}}"#
+        )
+        require((passed as? [String: Any])?["result"] as? Double == 11,
+                "function values can be passed between evaluator-defined functions")
+    }
+
+    private static func evaluatorBindsReceiversAndPreservesIdentity() async throws {
+        let box = InvocationFixtureObject(name: "bound")
+        let other = InvocationFixtureObject(name: "parameter")
+        let evaluator = NativeEvaluate(
+            authorization: try NativeAuthorization(entries: ["Fixture.Box", "Fixture.Box.name"]),
+            invocationRuntime: InvocationFixtureRuntime()
+        )
+        let result = try await evaluator.evaluate(
+            #"{"box":"$native","read":{"$function":{"bind":"$box","body":"$this.name"}},"identity":{"$function":{"bind":"$box","body":"$this"}},"parameter":{"$function":{"params":["$this"],"bind":"$box","body":"$this"}},"name":{"$read":[]},"same":{"$identity":[]},"override":{"$parameter":["$other"]}}"#,
+            initialBindings: ["native": box, "other": other]
+        )
+        guard let value = result as? [String: Any],
+              value["name"] as? String == "bound",
+              (value["same"] as? InvocationFixtureObject) === box,
+              (value["override"] as? InvocationFixtureObject) === other else {
+            fatalError("bound receivers, $this, parameter aliases, and native identity must be preserved")
+        }
+
+        let unbound = try await NativeEvaluate().evaluate(
+            #"{"fn":{"$function":{"body":"$this"}},"value":{"$fn":[]}}"#
+        )
+        require((unbound as? [String: Any])?["value"] is NSNull,
+                "an unbound receiver resolves to null")
+    }
+
+    private static func evaluatorContainsFunctionReturns() async throws {
+        let evaluator = NativeEvaluate()
+        let result = try await evaluator.evaluate(
+            #"{"fn":{"$function":{"body":{"before":1,"$return":{"nested":["returned",null]},"$missing":0}}},"called":{"$fn":[]},"after":2}"#
+        )
+        guard let value = result as? [String: Any],
+              let returned = value["called"] as? [String: Any],
+              let nested = returned["nested"] as? [Any], nested.count == 2,
+              nested[0] as? String == "returned", nested[1] is NSNull,
+              value["after"] as? Double == 2 else {
+            fatalError("function-local returns stop the body, preserve structured values, and leave the caller running")
+        }
+
+        let null = try await evaluator.evaluate(
+            #"{"fn":{"$function":{"body":{"$return":null}}},"result":{"$fn":[]}}"#
+        )
+        require((null as? [String: Any])?["result"] is NSNull,
+                "explicit null function returns remain null in the caller")
+
+        let implicit = try await evaluator.evaluate(
+            #"{"fn":{"$function":{"params":["value"],"body":{"captured":"$value"}}},"result":{"$fn":[13]}}"#
+        )
+        require(((implicit as? [String: Any])?["result"] as? [String: Any])?["captured"] as? Double == 13,
+                "a function without $return yields its body evaluation result")
+    }
+
+    private static func evaluatorInvokesAuthorizedNativeMethodsFromFunctions() async throws {
+        let box = InvocationFixtureObject(name: "native")
+        let authorization = try NativeAuthorization(entries: [
+            "Fixture.Box", "Fixture.Box.name", "Fixture.Tools", "Fixture.Tools.echo:"
+        ])
+        let evaluator = NativeEvaluate(authorization: authorization, invocationRuntime: InvocationFixtureRuntime())
+        let result = try await evaluator.evaluate(
+            #"{"fn":{"$function":{"params":["object"],"body":{"$return":{"$Fixture.Tools.echo:":["$object"]}}}},"identity":{"$fn":["$native"]},"bound":{"$function":{"bind":"$native","body":"$this.name"}},"name":{"$bound":[]}}"#,
+            initialBindings: ["native": box]
+        )
+        guard let value = result as? [String: Any],
+              (value["identity"] as? InvocationFixtureObject) === box,
+              value["name"] as? String == "native" else {
+            fatalError("native methods in closures preserve captured arguments, receivers, and object identity")
+        }
+
+        let denied = NativeEvaluate(
+            authorization: try NativeAuthorization(entries: ["Fixture.Tools"]),
+            invocationRuntime: InvocationFixtureRuntime()
+        )
+        try await expectError("NATIVE_AUTHORIZATION") {
+            _ = try await denied.evaluate(
+                #"{"fn":{"$function":{"body":{"$Fixture.Tools.echo:":["blocked"]}}},"result":{"$fn":[]}}"#
+            )
+        }
+    }
+
+    private static func evaluatorRejectsFunctionsAtNativeAndResponseBoundaries() async throws {
+        let evaluator = NativeEvaluate(
+            authorization: try NativeAuthorization(entries: ["Fixture.Tools", "Fixture.Tools.echo:"]),
+            invocationRuntime: InvocationFixtureRuntime()
+        )
+        try await expectError("UNSUPPORTED_CALLBACK") {
+            _ = try await evaluator.evaluate(
+                #"{"$Fixture.Tools.echo:":[{"$function":{"body":1}}]}"#
+            )
+        }
+
+        let function = try await NativeEvaluate().evaluate(
+            #"{"$return":{"$function":{"body":1}}}"#
+        )
+        let request = NativeRequestContext(uuid: "function-result", execute: "apps.ios", clientId: nil, frameId: nil)
+        do {
+            _ = try NativeResponse.resolve(request, function)
+            fatalError("function results must not be serialized as JSON")
+        } catch let error as NativeExecutionError {
+            require(error.code == "INVALID_NATIVE_RESULT", "the response boundary rejects evaluator functions")
+        }
+    }
+
+    private static func evaluatorReleasesEscapingClosuresAndReportsRecursiveScopeCycle() async throws {
+        weak var weakEscaped: LifetimeFixtureObject?
+        var escaped: Any?
+        do {
+            let object = LifetimeFixtureObject()
+            weakEscaped = object
+            escaped = try await NativeEvaluate().evaluate(
+                #"{"$return":{"$function":{"body":"$captured"}}}"#,
+                initialBindings: ["captured": object]
+            )
+        }
+        require(escaped != nil && weakEscaped != nil, "an escaping closure keeps its lexical bindings alive")
+        escaped = nil
+        require(weakEscaped == nil, "an unbound escaping closure releases its captured scope when released")
+
+        weak var weakCyclic: LifetimeFixtureObject?
+        do {
+            let object = LifetimeFixtureObject()
+            weakCyclic = object
+            _ = try await NativeEvaluate().evaluate(
+                #"{"captured":"$native","recursive":{"$function":{"body":"$captured"}}}"#,
+                initialBindings: ["native": object]
+            )
+        }
+        require(weakCyclic != nil,
+                "known ARC cycle: the scope strongly stores its named closure and the closure strongly captures the scope")
+    }
+
+    private static func evaluatorChecksCancellationInsideFunctionBodies() async throws {
+        let body = "[" + Array(repeating: "0", count: 250_000).joined(separator: ",") + "]"
+        let function = try await NativeEvaluate().evaluate(
+            #"{"$return":{"$function":{"body":\#(body)}}}"#
+        )
+        let task = Task<Void, Error> {
+            _ = try await NativeEvaluate().evaluate(#"{"$fn":[]}"#, initialBindings: ["fn": function as Any])
+        }
+        await Task.yield()
+        task.cancel()
+        do {
+            _ = try await task.value
+            fatalError("nested function evaluation must observe cooperative cancellation")
+        } catch is CancellationError {}
+    }
+
+    private static func concurrentFunctionEvaluationsHaveIndependentScopes() async throws {
+        let evaluator = NativeEvaluate()
+        async let first = evaluator.evaluate(
+            #"{"value":"first","read":{"$function":{"body":"$value"}},"result":{"$read":[]}}"#
+        )
+        async let second = evaluator.evaluate(
+            #"{"value":"second","read":{"$function":{"body":"$value"}},"result":{"$read":[]}}"#
+        )
+        let (left, right) = try await (first, second)
+        require((left as? [String: Any])?["result"] as? String == "first" &&
+                (right as? [String: Any])?["result"] as? String == "second",
+                "concurrent evaluator roots have independent closure scopes")
+    }
+
+    private static func evaluatorSupportsRecursiveInvocation() async throws {
+        let counter = InvocationFixtureObject(name: "counter")
+        let evaluator = NativeEvaluate(
+            authorization: try NativeAuthorization(entries: [
+                "Fixture.Box", "Fixture.Box.step"
+            ]),
+            invocationRuntime: InvocationFixtureRuntime()
+        )
+        try await expectError("NATIVE_INVOCATION_EXCEPTION") {
+            _ = try await evaluator.evaluate(
+                #"{"box":"$native","recurse":{"$function":{"body":{"$box.step":[],"$recurse":[]}}},"result":{"$recurse":[]}}"#,
+                initialBindings: ["native": counter]
+            )
+        }
+        require(counter.steps == 4,
+                "a closure can resolve and invoke its own named binding repeatedly")
+    }
+
     private static func require(_ condition: @autoclosure () -> Bool, _ message: String) {
         if !condition() { fatalError(message) }
     }
@@ -214,9 +497,13 @@ struct NativeEvaluatorValidation {
 private final class InvocationFixtureObject: NSObject {
     var name: String
     var child: InvocationFixtureObject?
+    var changes: [String] = []
+    var steps = 0
 
     init(name: String) { self.name = name }
 }
+
+private final class LifetimeFixtureObject: NSObject {}
 
 private struct InvocationFixtureRuntime: NativeInvocationRuntime {
     func containsPublicClass(named className: String) -> Bool {
@@ -236,7 +523,7 @@ private struct InvocationFixtureRuntime: NativeInvocationRuntime {
         let count = selector.filter { $0 == ":" }.count
         let supported = (typeName == "Fixture.Tools" && classMethod &&
                          ((selector == "echo:" && count == 1) || (selector == "fail" && count == 0))) ||
-            (typeName == "Fixture.Box" && !classMethod && ["name", "child", "setName:"].contains(selector)) ||
+            (typeName == "Fixture.Box" && !classMethod && ["name", "child", "setName:", "step"].contains(selector)) ||
             (typeName == "Fixture.ReadOnly" && !classMethod && selector == "name") ||
             (typeName == "Fixture.Child" && !classMethod && selector == "label")
         guard supported else { throw NativeInvocationFailure(code: 3) }
@@ -255,7 +542,16 @@ private struct InvocationFixtureRuntime: NativeInvocationRuntime {
         }
         if selector == "name" { return receiver.name as NSString }
         if selector == "child" { return receiver.child }
-        if selector == "setName:" { receiver.name = (arguments.first as? String) ?? ""; return NSNull() }
+        if selector == "setName:" {
+            receiver.name = (arguments.first as? String) ?? ""
+            receiver.changes.append(receiver.name)
+            return NSNull()
+        }
+        if selector == "step" {
+            receiver.steps += 1
+            if receiver.steps == 4 { throw NativeInvocationFailure(code: 12) }
+            return NSNull()
+        }
         if selector == "label" && expectedDeclaringType == "Fixture.Base" { return "inherited" as NSString }
         throw NativeInvocationFailure(code: 3)
     }
