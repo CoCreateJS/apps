@@ -25,8 +25,15 @@ struct NativeEvaluatorValidation {
             try await evaluatorChecksCancellationInsideFunctionBodies(evaluator)
             try await concurrentFunctionEvaluationsHaveIndependentScopes(evaluator)
             try await evaluatorSupportsRecursiveInvocation(evaluator)
+            try await evaluatorValidatesAndInvokesAsyncFunctions(evaluator)
+            try await evaluatorResolvesNestedAndRepeatedDeferredValues(evaluator)
+            try await evaluatorPreservesAsyncScopeReceiverAndIdentity(evaluator)
+            try await evaluatorResolvesAsyncArraysAndObjects(evaluator)
+            try await evaluatorPropagatesAsyncErrorsAndAuthorization(evaluator)
+            try await evaluatorCancelsOwnedAsyncWork(evaluator)
+            try await evaluatorSupportsConcurrentAsyncRootsAndResponses(evaluator)
         }
-        print("NativeEvaluatorValidation passed: 21 scenario groups")
+        print("NativeEvaluatorValidation passed: 21 existing and 7 asynchronous scenario groups")
     }
 
     private static func decoderPreservesOrderAndValues() throws {
@@ -687,7 +694,255 @@ struct NativeEvaluatorValidation {
                                   initialBindings: ["native": counter])
             require(counter.steps == 4,
                     "a closure can resolve and invoke its own named binding repeatedly")
+
+            let asyncCounter = InvocationFixtureObject(name: "async counter")
+            try await expectError("NATIVE_INVOCATION_EXCEPTION", evaluator: isolated,
+                                  source: #"{"box":"$native","recurse":{"$async":{"$function":{"body":{"$box.step":[],"$recurse":[]}}}},"result":{"$await":{"$recurse":[]}}}"#,
+                                  initialBindings: ["native": asyncCounter])
+            require(asyncCounter.steps == 4,
+                    "recursive async functions preserve their own return and error boundaries")
         }
+    }
+
+    private static func evaluatorValidatesAndInvokesAsyncFunctions(_ evaluator: isolated NativeEvaluate) async throws {
+        let result = try await evaluator.evaluate(
+            #"{"fn":{"$async":{"$function":{"params":["$value"],"body":{"$return":"$value"}}}},"$return":{"$await":{"$fn":[19,99]}}}"#
+        )
+        require((result as? NSNumber)?.intValue == 19,
+                "async functions bind parameter aliases, ignore extra arguments, and preserve local return")
+
+        let missing = try await evaluator.evaluate(
+            #"{"fn":{"$async":{"$function":{"params":["value"],"body":"$value"}}},"$return":{"$await":{"$fn":[]}}}"#
+        )
+        require(missing == nil, "async functions bind missing arguments to null")
+        let ordinary = try await evaluator.evaluate(#"{"$return":{"$await":7}}"#)
+        require((ordinary as? NSNumber)?.intValue == 7, "$await preserves ordinary values")
+
+        try await expectError("INVALID_FUNCTION", evaluator: evaluator,
+                              source: #"{"$async":{"$function":{"body":1,"async":true}}}"#)
+        try await expectError("INVALID_FUNCTION", evaluator: evaluator,
+                              source: #"{"$async":{"body":1}}"#)
+        try await expectError("INVALID_FUNCTION", evaluator: evaluator,
+                              source: #"{"$function":{"body":1,"async":true}}"#)
+
+        let calledBothWays = try await evaluator.evaluate(
+            #"{"ordinary":{"$function":{"params":["value"],"body":"$value"}},"work":{"$async":{"$function":{"params":["value"],"body":{"$ordinary":["$value"]}}}},"$return":{"$await":{"$work":[23]}}}"#
+        )
+        require((calledBothWays as? NSNumber)?.intValue == 23,
+                "async functions invoke ordinary functions through the existing lexical scope")
+
+        let ordinaryCallsAsync = try await evaluator.evaluate(
+            #"{"work":{"$async":{"$function":{"body":29}}},"ordinary":{"$function":{"body":{"$work":[]}}},"$return":{"$await":{"$ordinary":[]}}}"#
+        )
+        require((ordinaryCallsAsync as? NSNumber)?.intValue == 29,
+                "ordinary functions can return an async invocation for explicit awaiting")
+    }
+
+    private static func evaluatorResolvesNestedAndRepeatedDeferredValues(_ evaluator: isolated NativeEvaluate) async throws {
+        let nested = try await evaluator.evaluate(
+            #"{"inner":{"$async":{"$function":{"body":31}}},"middle":{"$async":{"$function":{"body":{"$inner":[]}}}},"outer":{"$async":{"$function":{"body":{"$middle":[]}}}},"$return":{"$await":{"$outer":[]}}}"#
+        )
+        require((nested as? NSNumber)?.intValue == 31,
+                "async functions can return nested deferred results that resolve repeatedly")
+
+        let chained = try await evaluator.evaluate(
+            #"{"make":{"$async":{"$function":{"body":{"answer":53}}}},"value":null,"$value":{"$make":[]},"$return":"$value.answer"}"#
+        )
+        require((chained as? NSNumber)?.intValue == 53,
+                "native and object member paths resolve a deferred intermediate receiver")
+
+        let authorization = try NativeAuthorization(entries: ["Fixture.Box", "Fixture.Box.step", "Fixture.Box.name"])
+        let configured = NativeEvaluate(authorization: authorization, invocationRuntime: InvocationFixtureRuntime())
+        try await configured.withValidationIsolation { isolated in
+            let native = InvocationFixtureObject(name: "deferred receiver")
+            let nativeMember = try await isolated.evaluate(
+                #"{"native":"$actual","make":{"$async":{"$function":{"body":"$native"}}},"value":null,"$value":{"$make":[]},"answer":"$value.name","$return":"$answer"}"#,
+                initialBindings: ["actual": native]
+            )
+            require(nativeMember as? String == "deferred receiver",
+                    "native member paths await a deferred native receiver and preserve object identity")
+
+            let box = InvocationFixtureObject(name: "once")
+            let reused = try await isolated.evaluate(
+                #"{"box":"$native","task":null,"fn":{"$async":{"$function":{"body":{"$box.step":[],"$return":9,"$Fixture.Tools.echo:":["unreachable"]}}}},"$task":{"$fn":[]},"first":{"$await":"$task"},"second":{"$await":{"$await":"$task"}}}"#,
+                initialBindings: ["native": box]
+            )
+            guard let result = reused as? [String: Any] else { fatalError("Repeated awaits should return an object") }
+            require((result["first"] as? NSNumber)?.intValue == 9 &&
+                    (result["second"] as? NSNumber)?.intValue == 9 && box.steps == 1,
+                    "completed deferred results can be awaited repeatedly without rerunning the body")
+        }
+
+        let importedHandle = try await evaluator.evaluate(
+            #"{"task":null,"fn":{"$async":{"$function":{"body":37}}},"$task":{"$fn":[]},"read":{"$function":{"body":"$task"}},"$return":"$read"}"#
+        )
+        guard let importedHandle else { fatalError("Expected an exported closure handle") }
+        let borrowedResult = try await evaluator.evaluate(
+            #"{"read":"$imported","$return":{"$await":{"$read":[]}}}"#,
+            initialBindings: ["imported": importedHandle]
+        )
+        require((borrowedResult as? NSNumber)?.intValue == 37,
+                "an imported closure can borrow a completed deferred value from its captured scope")
+    }
+
+    private static func evaluatorPreservesAsyncScopeReceiverAndIdentity(_ evaluator: isolated NativeEvaluate) async throws {
+        let native = NSObject()
+        let result = try await evaluator.evaluate(
+            #"{"count":0,"fn":{"$async":{"$function":{"bind":"$native","body":{"$count":8,"$return":"$this"}}}},"value":{"$fn":[]},"after":"$count"}"#,
+            initialBindings: ["native": native]
+        )
+        guard let object = result as? [String: Any] else { fatalError("Expected async result object") }
+        require((object["value"] as? NSObject) === native && (object["after"] as? NSNumber)?.intValue == 8,
+                "async closures preserve receiver identity and update their captured lexical scope")
+
+        let handle = try await evaluator.evaluate(#"{"$async":{"$function":{"body":41}}}"#)
+        guard let handle else { fatalError("Expected async function handle") }
+        let imported = try await evaluator.evaluate(
+            #"{"run":"$fn","$return":{"$await":{"$run":[]}}}"#,
+            initialBindings: ["fn": handle]
+        )
+        require((imported as? NSNumber)?.intValue == 41,
+                "imported async closures invoke within the current evaluator isolation domain")
+    }
+
+    private static func evaluatorResolvesAsyncArraysAndObjects(_ evaluator: isolated NativeEvaluate) async throws {
+        let array = try await evaluator.evaluate(
+            #"{"fn":{"$async":{"$function":{"params":["value"],"body":"$value"}}},"$return":[{"$fn":[1]},{"$fn":[2]},{"$fn":[3]}]}"#
+        )
+        guard let values = array as? [NSNumber] else { fatalError("Expected ordered async array") }
+        require(values.map(\.intValue) == [1, 2, 3],
+                "async array items are scheduled in AST order and resolve in their original positions")
+
+        let object = try await evaluator.evaluate(
+            #"{"fn":{"$async":{"$function":{"params":["value"],"body":"$value"}}},"first":{"$fn":[4]},"second":{"$fn":[5]},"$return":["$first","$second"]}"#
+        )
+        guard let results = object as? [NSNumber] else { fatalError("Expected resolved object values") }
+        require(results.map(\.intValue) == [4, 5],
+                "object entries resolve sequentially before later entries read their bindings")
+
+        let fanout = try await evaluator.evaluate(
+            #"{"inner":{"$async":{"$function":{"body":43}}},"wait":{"$async":{"$function":{"params":["task"],"body":{"$await":"$task"}}}},"fan":{"$async":{"$function":{"params":["task"],"body":[{"$wait":["$task"]},{"$wait":["$task"]}]}}},"$return":{"$await":{"$fan":[{"$inner":[]}]}}}"#
+        )
+        guard let shared = fanout as? [NSNumber] else { fatalError("Expected concurrent deferred waiters") }
+        require(shared.map(\.intValue) == [43, 43],
+                "multiple async functions can await the same deferred result with stable array order")
+    }
+
+    private static func evaluatorPropagatesAsyncErrorsAndAuthorization(_ evaluator: isolated NativeEvaluate) async throws {
+        try await expectError("INVALID_REFERENCE", evaluator: evaluator,
+                              source: #"{"fn":{"$async":{"$function":{"body":"$missing"}}},"$return":{"$await":{"$fn":[]}}}"#)
+        try await expectError("NATIVE_AUTHORIZATION", evaluator: evaluator,
+                              source: #"{"fn":{"$async":{"$function":{"body":{"$Fixture.Tools.echo:":["denied"]}}}},"$return":{"$await":{"$fn":[]}}}"#)
+
+        let context = NativeRequestContext(uuid: "async-result", execute: "apps.ios", clientId: "client", frameId: "frame")
+        let response = try await evaluator.evaluateResponse(
+            #"{"uuid":"async-result","execute":"apps.ios","clientId":"client","frameId":"frame","ios":{"fn":{"$async":{"$function":{"body":47}}},"$return":{"$await":{"$fn":[]}}}}"#,
+            context: context
+        )
+        let envelope = try JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any]
+        require(envelope?["uuid"] as? String == "async-result" &&
+                envelope?["clientId"] as? String == "client" &&
+                envelope?["frameId"] as? String == "frame" &&
+                (envelope?["ios"] as? NSNumber)?.intValue == 47,
+                "serialized responses resolve async values while preserving request correlation")
+
+        let functionResponse = NativeRequestContext(uuid: "async-function", execute: "apps.ios", clientId: nil, frameId: nil)
+        do {
+            _ = try await evaluator.evaluateResponse(
+                #"{"uuid":"async-function","execute":"apps.ios","ios":{"fn":{"$async":{"$function":{"body":{"$function":{"body":1}}}}},"$return":{"$await":{"$fn":[]}}}}"#,
+                context: functionResponse
+            )
+            fatalError("Function results must remain unsupported by the response serializer")
+        } catch let error as NativeExecutionError {
+            require(error.code == "INVALID_NATIVE_RESULT", "async function results reject at the existing response boundary")
+        }
+    }
+
+    private static func evaluatorCancelsOwnedAsyncWork(_ evaluator: isolated NativeEvaluate) async throws {
+        let authorization = try NativeAuthorization(entries: ["Fixture.Tools", "Fixture.Tools.echo:"])
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let configured = NativeEvaluate(authorization: authorization,
+                                        invocationRuntime: InvocationFixtureRuntime(startSignal: signal))
+        await configured.withValidationIsolation { isolated in
+            let body = "{\"$Fixture.Tools.echo:\":[\"started\"],\"values\":[" +
+                Array(repeating: "0", count: 120_000).joined(separator: ",") + "],\"$return\":\"$values\"}"
+            let source = #"{"uuid":"cancel-owned","execute":"apps.ios","ios":{"fn":{"$async":{"$function":{"body":BODY}}},"$return":{"$await":{"$fn":[]}}}}"#
+                .replacingOccurrences(of: "BODY", with: body)
+            let context = NativeRequestContext(uuid: "cancel-owned", execute: "apps.ios", clientId: nil, frameId: nil)
+            let evaluation = Task.detached { () -> String in
+                do {
+                    _ = try await isolated.evaluateResponse(source, context: context)
+                    return "completed"
+                } catch is CancellationError {
+                    return "cancelled"
+                } catch {
+                    return "failed: \(error)"
+                }
+            }
+            var iterator = started.makeAsyncIterator()
+            _ = await iterator.next()
+            evaluation.cancel()
+            let outcome = await evaluation.value
+            require(outcome == "cancelled",
+                    "request cancellation interrupts waiting and cancels evaluator-owned async work")
+
+            for _ in 0..<8 {
+                let raceSource = #"{"uuid":"completion-race","execute":"apps.ios","ios":{"fn":{"$async":{"$function":{"body":{"$Fixture.Tools.echo:":["race"],"$return":1}}}},"$return":{"$await":{"$fn":[]}}}}"#
+                var raceIterator = started.makeAsyncIterator()
+                let racing = Task.detached { () -> String in
+                    do {
+                        _ = try await isolated.evaluateResponse(raceSource, context: context)
+                        return "completed"
+                    } catch is CancellationError {
+                        return "cancelled"
+                    } catch {
+                        return "failed: \(error)"
+                    }
+                }
+                _ = await raceIterator.next()
+                racing.cancel()
+                let raceOutcome = await racing.value
+                require(raceOutcome == "completed" || raceOutcome == "cancelled",
+                        "async completion and request cancellation settle exactly once")
+            }
+        }
+        let afterCancellation = try await evaluator.evaluate("5")
+        require((afterCancellation as? NSNumber)?.intValue == 5,
+                "cancelled async work does not leak into the next independent evaluation")
+
+        for _ in 0..<300 {
+            let weakObject = try await discardedAsyncClosure(evaluator)
+            require(weakObject.value == nil, "completed async runs release captured native objects")
+        }
+    }
+
+    private static func discardedAsyncClosure(_ evaluator: isolated NativeEvaluate) async throws -> WeakLifetimeObject {
+        let object = LifetimeFixtureObject()
+        let weak = WeakLifetimeObject(object)
+        _ = try await evaluator.evaluate(
+            #"{"fn":{"$async":{"$function":{"bind":"$native","body":1}}},"$return":{"$await":{"$fn":[]}}}"#,
+            initialBindings: ["native": object]
+        )
+        return weak
+    }
+
+    private static func evaluatorSupportsConcurrentAsyncRootsAndResponses(_ evaluator: isolated NativeEvaluate) async throws {
+        let first = NativeRequestContext(uuid: "async-first", execute: "apps.ios", clientId: nil, frameId: nil)
+        let second = NativeRequestContext(uuid: "async-second", execute: "apps.ios", clientId: nil, frameId: nil)
+        async let left = evaluator.evaluateResponse(
+            #"{"uuid":"async-first","execute":"apps.ios","ios":{"value":"left","fn":{"$async":{"$function":{"body":"$value"}}},"$return":{"$await":{"$fn":[]}}}}"#,
+            context: first
+        )
+        async let right = evaluator.evaluateResponse(
+            #"{"uuid":"async-second","execute":"apps.ios","ios":{"value":"right","fn":{"$async":{"$function":{"body":"$value"}}},"$return":{"$await":{"$fn":[]}}}}"#,
+            context: second
+        )
+        let (leftResponse, rightResponse) = try await (left, right)
+        let leftObject = try JSONSerialization.jsonObject(with: Data(leftResponse.utf8)) as? [String: Any]
+        let rightObject = try JSONSerialization.jsonObject(with: Data(rightResponse.utf8)) as? [String: Any]
+        require(leftObject?["uuid"] as? String == "async-first" && leftObject?["ios"] as? String == "left" &&
+                rightObject?["uuid"] as? String == "async-second" && rightObject?["ios"] as? String == "right",
+                "concurrent async root evaluations preserve scope and request correlation")
     }
 
     private static func require(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -749,6 +1004,12 @@ private final class FunctionSlots {
 }
 
 private struct InvocationFixtureRuntime: NativeInvocationRuntime {
+    private let startSignal: AsyncStream<Void>.Continuation?
+
+    init(startSignal: AsyncStream<Void>.Continuation? = nil) {
+        self.startSignal = startSignal
+    }
+
     func containsPublicClass(named className: String) -> Bool {
         ["Fixture.Box", "Fixture.Tools"].contains(className)
     }
@@ -778,7 +1039,10 @@ private struct InvocationFixtureRuntime: NativeInvocationRuntime {
     func invoke(typeName: String, selector: String, classMethod: Bool, receiver: Any?, arguments: [Any],
                 expectedDeclaringType: String) throws -> Any? {
         guard let receiver = receiver as? InvocationFixtureObject else {
-            if classMethod && typeName == "Fixture.Tools" && selector == "echo:" { return arguments.first }
+            if classMethod && typeName == "Fixture.Tools" && selector == "echo:" {
+                startSignal?.yield(())
+                return arguments.first
+            }
             if classMethod && typeName == "Fixture.Tools" && selector == "fail" { throw NativeInvocationFailure(code: 12) }
             if typeName == "NSString" && selector == "description" { return (receiver as? NSString)?.description }
             throw NativeInvocationFailure(code: 4)

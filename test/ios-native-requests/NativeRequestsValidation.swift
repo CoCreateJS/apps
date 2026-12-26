@@ -170,7 +170,11 @@ struct NativeRequestsValidation {
             #"{"uuid":"serialized-function","execute":"apps.ios","ios":{"$return":{"$function":{"body":1}}}}"#,
             on: "live"
         )
-        await wait { sent.count == 3 }
+        requests.receive(
+            #"{"uuid":"serialized-async","execute":"apps.ios","clientId":"async-client","frameId":"async-frame","ios":{"fn":{"$async":{"$function":{"body":71}}},"$return":{"$await":{"$fn":[]}}}}"#,
+            on: "live"
+        )
+        await wait { sent.count == 4 }
         let responses = sent.map(object)
         precondition(responses.contains {
             $0["uuid"] as? String == "serialized-ok" && $0["clientId"] as? String == "client" &&
@@ -184,6 +188,10 @@ struct NativeRequestsValidation {
             $0["uuid"] as? String == "serialized-function" &&
             ($0["error"] as? [String: Any])?["code"] as? String == "INVALID_NATIVE_RESULT"
         }, "unsupported evaluator results are rejected at the response boundary")
+        precondition(responses.contains {
+            $0["uuid"] as? String == "serialized-async" && $0["clientId"] as? String == "async-client" &&
+            $0["frameId"] as? String == "async-frame" && ($0["ios"] as? NSNumber)?.intValue == 71
+        }, "async evaluator results resolve through the actual serialized request executor")
     }
 
     private static func object(_ serialized: String) -> [String: Any] {
