@@ -67,9 +67,9 @@ int main(void) {
                                                   classMethod:NO receiver:text error:&error];
         Require(metadata != nil && [metadata[@"receiverCompatible"] boolValue], @"class-cluster receiver matches its public surface");
         Require(!metadata[@"actualReceiverClass"], @"private runtime subclass names are not exposed");
-        Require([[NativeInvocationAdapter publicSurfaceForReceiver:text authorizedClassNames:@[@"NSString"]]
+        Require([[NativeInvocationAdapter publicSurfaceClassNameForReceiver:text authorizedClassNames:@[@"NSString"]]
                 isEqualToString:@"NSString"], @"class-cluster receiver maps to its approved public surface");
-        Require([NativeInvocationAdapter publicSurfaceForReceiver:text authorizedClassNames:@[]] == nil,
+        Require([NativeInvocationAdapter publicSurfaceClassNameForReceiver:text authorizedClassNames:@[]] == nil,
                 @"unapproved runtime subclasses do not become public surfaces");
         Require([Invoke(@"NSString", @"length", NO, text, @[], &error) unsignedLongLongValue] == 6,
                 @"instance method lookup and unsigned result");
