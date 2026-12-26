@@ -230,10 +230,10 @@ static BOOL ResolveMethod(NSString *className, NSString *selectorName, BOOL clas
     if (!SignatureUsesSupportedABI(methodSignature))
         return Fail(error, NativeInvocationErrorUnsupportedSignature, @"Native method uses an unsupported Objective-C type encoding.");
 
-    const NativeReviewedSignature *review = ReviewedSignature(nativeClass, nativeSelector, classMethod);
-    if (review == NULL)
+    const NativeReviewedSignature *reviewedSignature = ReviewedSignature(nativeClass, nativeSelector, classMethod);
+    if (reviewedSignature == NULL)
         return Fail(error, NativeInvocationErrorUnreviewedSignature, @"Native method signature is not reviewed for invocation.");
-    if (!SignatureMatches(methodSignature, review))
+    if (!SignatureMatches(methodSignature, reviewedSignature))
         return Fail(error, NativeInvocationErrorInvalidSignature, @"Native method signature does not match its reviewed ABI.");
 
     Class declaration = DeclaringClass(nativeClass, nativeSelector, classMethod);
@@ -244,7 +244,7 @@ static BOOL ResolveMethod(NSString *className, NSString *selectorName, BOOL clas
     if (declaringClass != NULL) *declaringClass = declaration;
     if (selector != NULL) *selector = nativeSelector;
     if (signature != NULL) *signature = methodSignature;
-    if (review != NULL) *review = review;
+    if (review != NULL) *review = reviewedSignature;
     return YES;
 }
 
@@ -433,14 +433,12 @@ static id ReadReturnValue(NSInvocation *invocation, const char *encoding, Native
         if (code == 'f') {
             float value = 0;
             [invocation getReturnValue:&value];
-            if (!isfinite(value)) break;
-            return @(value);
+            if (isfinite(value)) return @(value);
         }
         if (code == 'd') {
             double value = 0;
             [invocation getReturnValue:&value];
-            if (!isfinite(value)) break;
-            return @(value);
+            if (isfinite(value)) return @(value);
         }
     }
     Fail(error, NativeInvocationErrorUnsupportedReturn, @"Native return encoding is unsupported or nonfinite.");
