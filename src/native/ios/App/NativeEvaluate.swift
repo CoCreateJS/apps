@@ -82,14 +82,38 @@ struct NativeEvaluate: Sendable {
     fileprivate final class ASTFunction {
         fileprivate let parameters: [String]
         fileprivate let body: NativeASTValue
-        fileprivate let scope: Scope
+        fileprivate weak var scope: Scope?
+        fileprivate weak var context: EvaluationContext?
         fileprivate let receiver: NativeValue
 
-        fileprivate init(parameters: [String], body: NativeASTValue, scope: Scope, receiver: NativeValue) {
+        fileprivate init(parameters: [String], body: NativeASTValue, scope: Scope,
+                         context: EvaluationContext?, receiver: NativeValue) {
             self.parameters = parameters
             self.body = body
             self.scope = scope
+            self.context = context
             self.receiver = receiver
+        }
+    }
+
+    fileprivate final class EvaluationContext {
+        fileprivate var capturedScopes: [Scope] = []
+        fileprivate var retainedHandles: [NativeFunctionHandle] = []
+
+        // Later assignments can link owners in both directions; ARC cannot collect those cycles.
+        fileprivate func retainFunctions(in value: NativeValue) {
+            switch value {
+            case .function(let function):
+                guard let scope = function.scope, let context = function.context, context !== self else { return }
+                guard !retainedHandles.contains(where: { $0.function === function }) else { return }
+                retainedHandles.append(NativeFunctionHandle(function: function, scope: scope, context: context))
+            case .array(let values):
+                for value in values { retainFunctions(in: value) }
+            case .object(let entries):
+                for entry in entries { retainFunctions(in: entry.value) }
+            default:
+                break
+            }
         }
     }
 
@@ -103,13 +127,14 @@ struct NativeEvaluate: Sendable {
     }
 
     func evaluate(_ ast: NativeASTValue, initialBindings: [String: Any] = [:]) async throws -> Any? {
+        var context: EvaluationContext?
         var values: [String: NativeValue] = [:]
-        for (name, value) in initialBindings { values[name] = wrap(value) }
+        for (name, value) in initialBindings { values[name] = wrap(value, context: &context) }
         let root = Scope(parent: nil, values: values)
-        return try await evaluateNode(ast, in: root).result.foundationValue
+        return try await evaluateNode(ast, in: root, context: &context).result.foundationValue(context: context)
     }
 
-    private func evaluateNode(_ ast: NativeASTValue, in scope: Scope) async throws -> EvaluationOutcome {
+    private func evaluateNode(_ ast: NativeASTValue, in scope: Scope, context: inout EvaluationContext?) async throws -> EvaluationOutcome {
         try Task.checkCancellation()
         switch ast {
         case .null: return .value(.null)
@@ -121,19 +146,19 @@ struct NativeEvaluate: Sendable {
             var values: [NativeValue] = []
             values.reserveCapacity(items.count)
             for item in items {
-                let result = try await evaluateNode(item, in: scope)
+                let result = try await evaluateNode(item, in: scope, context: &context)
                 if case .returned = result { return result }
                 values.append(result.result)
             }
             return .value(.array(values))
         case .object(let entries):
-            return try await evaluateObject(entries, in: scope)
+            return try await evaluateObject(entries, in: scope, context: &context)
         }
     }
 
-    private func evaluateObject(_ entries: [NativeASTEntry], in parent: Scope) async throws -> EvaluationOutcome {
+    private func evaluateObject(_ entries: [NativeASTEntry], in parent: Scope, context: inout EvaluationContext?) async throws -> EvaluationOutcome {
         if entries.count == 1, entries[0].key == "$function" {
-            return try await createFunction(entries[0].value, in: parent)
+            return try await createFunction(entries[0].value, in: parent, context: &context)
         }
         let local = Scope(parent: parent, values: [:])
         var result: [NativeRuntimeEntry] = []
@@ -141,7 +166,7 @@ struct NativeEvaluate: Sendable {
         for entry in entries {
             try Task.checkCancellation()
             if entry.key == "$return" {
-                let returned = try await evaluateNode(entry.value, in: local)
+                let returned = try await evaluateNode(entry.value, in: local, context: &context)
                 return returned.isReturn ? returned : .returned(returned.result)
             }
             if entry.key.first == "$" {
@@ -151,14 +176,15 @@ struct NativeEvaluate: Sendable {
                 }
                 if let binding = local.binding(path) {
                     if case .function(let function)? = binding.values[path] {
-                        let value = try await invoke(function, arguments: entry.value, in: local)
+                        let value = try await invoke(function, arguments: entry.value, in: local, context: &context)
                         if case .returned = value { return value }
                         if entries.count == 1 { return value }
                         result.append(NativeRuntimeEntry(key: entry.key, value: value.result))
                         continue
                     }
-                    let value = try await evaluateNode(entry.value, in: local)
+                    let value = try await evaluateNode(entry.value, in: local, context: &context)
                     if case .returned = value { return value }
+                    binding.context?.retainFunctions(in: value.result)
                     binding.values[path] = value.result
                     if entries.count == 1 { return .value(value.result) }
                     result.append(NativeRuntimeEntry(key: entry.key, value: value.result))
@@ -166,7 +192,7 @@ struct NativeEvaluate: Sendable {
                     guard authorization.allowsType(path) else { throw unauthorizedType() }
                     throw NativeExecutionError("NotSupportedError", "Native construction is unavailable", "UNSUPPORTED_CONSTRUCTOR")
                 } else if path.contains(".") {
-                    let value = try await evaluateNativeOperation(path, entry.value, in: local)
+                    let value = try await evaluateNativeOperation(path, entry.value, in: local, context: &context)
                     if case .returned = value { return value }
                     if entries.count == 1 { return value }
                     result.append(NativeRuntimeEntry(key: entry.key, value: value.result))
@@ -174,8 +200,9 @@ struct NativeEvaluate: Sendable {
                     throw NativeExecutionError("NotSupportedError", "Native operation is unavailable", "UNSUPPORTED_OPERATION")
                 }
             } else {
-                let value = try await evaluateNode(entry.value, in: local)
+                let value = try await evaluateNode(entry.value, in: local, context: &context)
                 if case .returned = value { return value }
+                local.context?.retainFunctions(in: value.result)
                 local.values[entry.key] = value.result
                 result.append(NativeRuntimeEntry(key: entry.key, value: value.result))
             }
@@ -183,7 +210,7 @@ struct NativeEvaluate: Sendable {
         return .value(.object(result))
     }
 
-    private func createFunction(_ definition: NativeASTValue, in scope: Scope) async throws -> EvaluationOutcome {
+    private func createFunction(_ definition: NativeASTValue, in scope: Scope, context: inout EvaluationContext?) async throws -> EvaluationOutcome {
         guard case .object(let entries) = definition,
               let body = entries.last(where: { $0.key == "body" })?.value,
               !entries.contains(where: { $0.key == "async" }) else {
@@ -208,16 +235,23 @@ struct NativeEvaluate: Sendable {
 
         var receiver = NativeValue.null
         if let binding = entries.last(where: { $0.key == "bind" }) {
-            let value = try await evaluateNode(binding.value, in: scope)
+            let value = try await evaluateNode(binding.value, in: scope, context: &context)
             if case .returned = value { return value }
             receiver = value.result
         }
-        return .value(.function(ASTFunction(parameters: parameters, body: body, scope: scope, receiver: receiver)))
+        let owner = context ?? EvaluationContext()
+        context = owner
+        let function = ASTFunction(parameters: parameters, body: body, scope: scope,
+                                   context: owner, receiver: receiver)
+        scope.context = owner
+        for value in scope.values.values { owner.retainFunctions(in: value) }
+        owner.capturedScopes.append(scope)
+        return .value(.function(function))
     }
 
     private func invoke(_ function: ASTFunction, arguments: NativeASTValue,
-                        in callerScope: Scope) async throws -> EvaluationOutcome {
-        let evaluated = try await evaluateArguments(arguments, in: callerScope)
+                        in callerScope: Scope, context: inout EvaluationContext?) async throws -> EvaluationOutcome {
+        let evaluated = try await evaluateArguments(arguments, in: callerScope, context: &context)
         if let returned = evaluated.returned { return .returned(returned) }
 
         var bindings = ["this": function.receiver, "$this": function.receiver]
@@ -226,8 +260,11 @@ struct NativeEvaluate: Sendable {
             bindings[parameter] = value
             bindings["$" + parameter] = value
         }
-        let invocationScope = Scope(parent: function.scope, values: bindings)
-        let result = try await evaluateNode(function.body, in: invocationScope)
+        guard let capturedScope = function.scope else {
+            throw NativeExecutionError("ReferenceError", "Function environment is unavailable", "INVALID_FUNCTION_SCOPE")
+        }
+        let invocationScope = Scope(parent: capturedScope, values: bindings)
+        let result = try await evaluateNode(function.body, in: invocationScope, context: &context)
         return .value(result.result)
     }
 
@@ -252,7 +289,7 @@ struct NativeEvaluate: Sendable {
     }
 
     private func evaluateNativeOperation(_ path: String, _ argumentAST: NativeASTValue,
-                                         in scope: Scope) async throws -> EvaluationOutcome {
+                                         in scope: Scope, context: inout EvaluationContext?) async throws -> EvaluationOutcome {
         let target = try nativeTarget(path, in: scope)
         let writesProperty = !target.selector.contains(":") && !isArgumentArray(argumentAST)
         let selector = writesProperty ? setterSelector(target.selector) : target.selector
@@ -260,27 +297,27 @@ struct NativeEvaluate: Sendable {
         let prepared = try prepare(target, selector: selector, argumentCount: argumentCount)
         let arguments: [NativeValue]
         if writesProperty {
-            let value = try await evaluateNode(argumentAST, in: scope)
+            let value = try await evaluateNode(argumentAST, in: scope, context: &context)
             if case .returned = value { return value }
             arguments = [value.result]
         } else {
-            let values = try await evaluateArguments(argumentAST, in: scope)
+            let values = try await evaluateArguments(argumentAST, in: scope, context: &context)
             if let returned = values.returned { return .returned(returned) }
             arguments = values.values
         }
-        let result = try invoke(prepared, arguments: arguments)
+        let result = try invoke(prepared, arguments: arguments, context: &context)
         return .value(writesProperty ? arguments[0] : result)
     }
 
-    private func evaluateArguments(_ ast: NativeASTValue, in scope: Scope) async throws -> (values: [NativeValue], returned: NativeValue?) {
+    private func evaluateArguments(_ ast: NativeASTValue, in scope: Scope, context: inout EvaluationContext?) async throws -> (values: [NativeValue], returned: NativeValue?) {
         guard case .array(let items) = ast else {
-            let value = try await evaluateNode(ast, in: scope)
+            let value = try await evaluateNode(ast, in: scope, context: &context)
             return (value.isReturn ? [] : [value.result], value.isReturn ? value.result : nil)
         }
         var values: [NativeValue] = []
         values.reserveCapacity(items.count)
         for item in items {
-            let value = try await evaluateNode(item, in: scope)
+            let value = try await evaluateNode(item, in: scope, context: &context)
             if case .returned(let returned) = value { return ([], returned) }
             values.append(value.result)
         }
@@ -330,7 +367,8 @@ struct NativeEvaluate: Sendable {
             throw NativeExecutionError("NotSupportedError", "Native member access is unavailable", "UNSUPPORTED_OPERATION")
         }
         let prepared = try prepare(target, selector: selector, argumentCount: 0)
-        return try invoke(prepared, arguments: [])
+        var context: EvaluationContext?
+        return try invoke(prepared, arguments: [], context: &context)
     }
 
     private func prepare(_ target: NativeTarget, selector: String, argumentCount: Int) throws -> PreparedNativeCall {
@@ -365,7 +403,8 @@ struct NativeEvaluate: Sendable {
         }
     }
 
-    private func invoke(_ prepared: PreparedNativeCall, arguments: [NativeValue]) throws -> NativeValue {
+    private func invoke(_ prepared: PreparedNativeCall, arguments: [NativeValue],
+                        context: inout EvaluationContext?) throws -> NativeValue {
         try Task.checkCancellation()
         guard arguments.count == prepared.inspection.argumentCount else {
             throw NativeExecutionError("TypeError", "Native argument count is invalid", "INVALID_ARGUMENT_COUNT")
@@ -377,7 +416,7 @@ struct NativeEvaluate: Sendable {
                 receiver: prepared.target.receiver, arguments: values,
                 expectedDeclaringType: prepared.inspection.declaringType)
             try Task.checkCancellation()
-            return wrap(result ?? NSNull())
+            return wrap(result ?? NSNull(), context: &context)
         } catch is CancellationError {
             throw CancellationError()
         } catch let failure as NativeInvocationFailure {
@@ -387,8 +426,8 @@ struct NativeEvaluate: Sendable {
         }
     }
 
-    private func wrap(_ value: Any) -> NativeValue {
-        let wrapped = NativeValue.wrap(value)
+    private func wrap(_ value: Any, context: inout EvaluationContext?) -> NativeValue {
+        let wrapped = NativeValue.wrap(value, context: &context)
         guard case .external(let object, _) = wrapped else { return wrapped }
         let surface = invocationRuntime?.publicSurface(for: object, authorizedTypes: authorization.authorizedTypeNames)
         return .external(object, publicType: surface)
@@ -434,6 +473,7 @@ struct NativeEvaluate: Sendable {
     fileprivate final class Scope {
         let parent: Scope?
         var values: [String: NativeValue]
+        weak var context: EvaluationContext?
 
         init(parent: Scope?, values: [String: NativeValue]) {
             self.parent = parent
@@ -517,6 +557,19 @@ private func invalidFunctionDefinition() -> NativeExecutionError {
     NativeExecutionError("TypeError", "Invalid AST function definition", "INVALID_FUNCTION")
 }
 
+fileprivate final class NativeFunctionHandle {
+    let function: NativeEvaluate.ASTFunction
+    let scope: NativeEvaluate.Scope
+    let context: NativeEvaluate.EvaluationContext
+
+    init(function: NativeEvaluate.ASTFunction, scope: NativeEvaluate.Scope,
+         context: NativeEvaluate.EvaluationContext) {
+        self.function = function
+        self.scope = scope
+        self.context = context
+    }
+}
+
 private struct NativeTarget {
     let typeName: String
     let selector: String
@@ -563,7 +616,13 @@ fileprivate indirect enum NativeValue {
     case nativeType(String)
     case external(Any, publicType: String?)
 
-    static func wrap(_ value: Any) -> NativeValue {
+    static func wrap(_ value: Any, context: inout NativeEvaluate.EvaluationContext?) -> NativeValue {
+        if let handle = value as? NativeFunctionHandle {
+            let owner = context ?? NativeEvaluate.EvaluationContext()
+            context = owner
+            owner.retainedHandles.append(handle)
+            return .function(handle.function)
+        }
         if let function = value as? NativeEvaluate.ASTFunction { return .function(function) }
         if value is NSNull { return .null }
         if let number = value as? NSNumber {
@@ -593,21 +652,27 @@ fileprivate indirect enum NativeValue {
         }
     }
 
-    var foundationValue: Any? { foundationValue(nested: false) }
+    var foundationValue: Any? { foundationValue(nested: false, context: nil) }
 
-    private func foundationValue(nested: Bool) -> Any? {
+    func foundationValue(context: NativeEvaluate.EvaluationContext?) -> Any? {
+        foundationValue(nested: false, context: context)
+    }
+
+    private func foundationValue(nested: Bool, context: NativeEvaluate.EvaluationContext?) -> Any? {
         switch self {
         case .null: return nested ? NSNull() : nil
         case .boolean(let value): return value
         case .number(let value): return value
         case .string(let value): return value
-        case .array(let values): return values.map { $0.foundationValue(nested: true) ?? NSNull() }
+        case .array(let values): return values.map { $0.foundationValue(nested: true, context: context) ?? NSNull() }
         case .object(let entries):
             var object: [String: Any] = [:]
             object.reserveCapacity(entries.count)
-            for entry in entries { object[entry.key] = entry.value.foundationValue(nested: true) ?? NSNull() }
+            for entry in entries { object[entry.key] = entry.value.foundationValue(nested: true, context: context) ?? NSNull() }
             return object
-        case .function(let function): return function
+        case .function(let function):
+            guard let scope = function.scope, let context else { return function }
+            return NativeFunctionHandle(function: function, scope: scope, context: context)
         case .nativeType: return nil
         case .external(let value, _): return value
         }

@@ -20,7 +20,7 @@ struct NativeEvaluatorValidation {
         try await evaluatorContainsFunctionReturns()
         try await evaluatorInvokesAuthorizedNativeMethodsFromFunctions()
         try await evaluatorRejectsFunctionsAtNativeAndResponseBoundaries()
-        try await evaluatorReleasesEscapingClosuresAndReportsRecursiveScopeCycle()
+        try await evaluatorReleasesUnreachableClosuresAndPreservesEscapes()
         try await evaluatorChecksCancellationInsideFunctionBodies()
         try await concurrentFunctionEvaluationsHaveIndependentScopes()
         try await evaluatorSupportsRecursiveInvocation()
@@ -404,32 +404,221 @@ struct NativeEvaluatorValidation {
         }
     }
 
-    private static func evaluatorReleasesEscapingClosuresAndReportsRecursiveScopeCycle() async throws {
-        weak var weakEscaped: LifetimeFixtureObject?
-        var escaped: Any?
-        do {
-            let object = LifetimeFixtureObject()
-            weakEscaped = object
-            escaped = try await NativeEvaluate().evaluate(
-                #"{"$return":{"$function":{"body":"$captured"}}}"#,
-                initialBindings: ["captured": object]
-            )
+    private static func evaluatorReleasesUnreachableClosuresAndPreservesEscapes() async throws {
+        let cases = [
+            ("named", #"{"captured":"$native","fn":{"$function":{"body":"$captured"}}}"#),
+            ("recursive", #"{"captured":"$native","fn":{"$function":{"body":{"$fn":[]}}}}"#),
+            ("mutual", #"{"captured":"$native","first":{"$function":{"body":"$second"}},"second":{"$function":{"body":"$first"}}}"#),
+            ("nested", #"{"captured":"$native","make":{"$function":{"body":{"$return":{"$function":{"body":"$captured"}}}}},"inner":{"$make":[]}}"#),
+            ("assigned", #"{"captured":"$native","slot":null,"assign":{"$function":{"body":{"$slot":{"$function":{"body":"$captured"}}}}},"result":{"$assign":[]}}"#),
+            ("collection", #"{"captured":"$native","functions":[{"$function":{"body":"$captured"}}]}"#),
+            ("bound receiver", #"{"reader":{"$function":{"bind":"$native","body":"$this"}}}"#)
+        ]
+        for (name, source) in cases {
+            let weakObject = try await discardedClosureCapture(source)
+            require(weakObject.value == nil, "unreachable \(name) closures release their captured native object")
         }
-        require(escaped != nil && weakEscaped != nil, "an escaping closure keeps its lexical bindings alive")
-        escaped = nil
-        require(weakEscaped == nil, "an unbound escaping closure releases its captured scope when released")
+        let repeated = try await repeatedNamedClosureCaptures()
+        require(repeated.count == 300 && repeated.allSatisfy({ $0.value == nil }),
+                "300 completed named-function evaluations release every captured object")
 
-        weak var weakCyclic: LifetimeFixtureObject?
+        let escaping = try await escapedNativeObjectClosure()
+        var result: Any? = try await NativeEvaluate().evaluate(
+            #"{"$fn":[]}"#, initialBindings: ["fn": escaping.function!]
+        )
+        require((result as AnyObject?) === escaping.object.value,
+                "an imported escaping closure preserves captured native object identity")
+        require(escaping.object.value != nil, "an externally held closure retains its capture")
+        result = nil
+        escaping.function = nil
+        require(escaping.object.value == nil, "releasing the exported handle releases its captured environment")
+
+        try await evaluatorRetainsImportedOwnerChains()
+
+        let functions = try await multipleEscapingClosures()
+        require(functions.objects.allSatisfy { $0.value != nil },
+                "multiple exported closures retain their required captured environments")
+        functions.handles = nil
+        require(functions.objects.allSatisfy { $0.value == nil },
+                "all captured environments release after the last exported handle is dropped")
+
+        let failed = try await failedClosureCapture()
+        require(failed.value == nil, "structured evaluation errors release captured scopes")
+
+        let denied = try await deniedClosureCapture()
+        require(denied.value == nil, "authorization failures release captured scopes")
+
+        let cancelled = try await cancelledClosureCapture()
+        require(cancelled.value == nil, "cancelled evaluation releases captured scopes")
+
+        let nestedError = try await nestedFunctionErrorCapture()
+        require(nestedError.value == nil, "nested function errors release captured scopes")
+    }
+
+    private static func discardedClosureCapture(_ source: String) async throws -> WeakLifetimeObject {
+        let object = LifetimeFixtureObject()
+        let weakObject = WeakLifetimeObject(object)
+        _ = try await NativeEvaluate().evaluate(source, initialBindings: ["native": object])
+        return weakObject
+    }
+
+    private static func failedClosureCapture() async throws -> WeakLifetimeObject {
+        let object = LifetimeFixtureObject()
+        let weakObject = WeakLifetimeObject(object)
         do {
-            let object = LifetimeFixtureObject()
-            weakCyclic = object
             _ = try await NativeEvaluate().evaluate(
-                #"{"captured":"$native","recursive":{"$function":{"body":"$captured"}}}"#,
+                #"{"captured":"$native","fn":{"$function":{"body":"$captured"}},"fail":"$missing"}"#,
                 initialBindings: ["native": object]
             )
+            fatalError("invalid reference must fail evaluation")
+        } catch let error as NativeExecutionError {
+            require(error.code == "INVALID_REFERENCE", "evaluation errors remain structured")
         }
-        require(weakCyclic != nil,
-                "known ARC cycle: the scope strongly stores its named closure and the closure strongly captures the scope")
+        return weakObject
+    }
+
+    private static func escapedNativeObjectClosure() async throws -> EscapedLifetimeFunction {
+        let object = LifetimeFixtureObject()
+        let weakObject = WeakLifetimeObject(object)
+        let function = try await NativeEvaluate().evaluate(
+            #"{"$return":{"$function":{"body":"$captured"}}}"#,
+            initialBindings: ["captured": object]
+        )
+        return EscapedLifetimeFunction(function, weakObject)
+    }
+
+    private static func evaluatorRetainsImportedOwnerChains() async throws {
+        let first = try await escapedNativeObjectClosure()
+        var secondFunction: Any? = try await NativeEvaluate().evaluate(
+            #"{"copy":"$first","relay":{"$function":{"body":"$copy"}},"$return":"$relay"}"#,
+            initialBindings: ["first": first.function!]
+        )
+        first.function = nil
+        var forwarded: Any? = try await NativeEvaluate().evaluate(
+            #"{"$relay":[]}"#, initialBindings: ["relay": secondFunction!]
+        )
+        var returned: Any? = try await NativeEvaluate().evaluate(
+            #"{"$fn":[]}"#, initialBindings: ["fn": forwarded!]
+        )
+        require((returned as AnyObject?) === first.object.value,
+                "a consuming owner retains imported closures through assigned bindings")
+        returned = nil
+        forwarded = nil
+        secondFunction = nil
+        require(first.object.value == nil,
+                "an acyclic imported-owner chain releases after its last exported handle is dropped")
+
+        try await evaluatorPreservesCrossOwnerAssignmentAndReportsOwnerCycles()
+    }
+
+    private static func evaluatorPreservesCrossOwnerAssignmentAndReportsOwnerCycles() async throws {
+        let slots = try await makeFunctionSlots()
+        let weakObject = try await assignClosureIntoOlderOwner(slots.store!)
+        var returnedFunction: Any? = try await NativeEvaluate().evaluate(
+            #"{"$read":[]}"#, initialBindings: ["read": slots.read!]
+        )
+        var returnedObject: Any? = try await NativeEvaluate().evaluate(
+            #"{"$fn":[]}"#, initialBindings: ["fn": returnedFunction!]
+        )
+        require((returnedObject as AnyObject?) === weakObject.value,
+                "a function assigned into an older captured scope keeps its environment callable")
+        returnedFunction = nil
+        returnedObject = nil
+        slots.store = nil
+        slots.read = nil
+        require(weakObject.value != nil,
+                "reciprocally retained evaluation owners can form an ARC cycle after external handles drop")
+    }
+
+    private static func makeFunctionSlots() async throws -> FunctionSlots {
+        let result = try await NativeEvaluate().evaluate(
+            #"{"slot":null,"store":{"$function":{"params":["value"],"body":{"$slot":"$value"}}},"read":{"$function":{"body":"$slot"}}}"#
+        ) as? [String: Any]
+        return FunctionSlots(result?["store"], result?["read"])
+    }
+
+    private static func assignClosureIntoOlderOwner(_ store: Any) async throws -> WeakLifetimeObject {
+        let object = LifetimeFixtureObject()
+        let weakObject = WeakLifetimeObject(object)
+        _ = try await NativeEvaluate().evaluate(
+            #"{"incoming":{"$function":{"body":"$native"}},"stored":{"$store":["$incoming"]}}"#,
+            initialBindings: ["store": store, "native": object]
+        )
+        return weakObject
+    }
+
+    private static func repeatedNamedClosureCaptures() async throws -> [WeakLifetimeObject] {
+        let evaluator = NativeEvaluate()
+        let source = #"{"captured":"$native","fn":{"$function":{"body":"$captured"}}}"#
+        var objects: [WeakLifetimeObject] = []
+        for _ in 0..<300 {
+            let object = LifetimeFixtureObject()
+            objects.append(WeakLifetimeObject(object))
+            _ = try await evaluator.evaluate(source, initialBindings: ["native": object])
+        }
+        return objects
+    }
+
+    private static func multipleEscapingClosures() async throws -> EscapedLifetimeFunctions {
+        let first = LifetimeFixtureObject()
+        let second = LifetimeFixtureObject()
+        let firstWeak = WeakLifetimeObject(first)
+        let secondWeak = WeakLifetimeObject(second)
+        let result = try await NativeEvaluate().evaluate(
+            #"{"first":{"value":"$firstNative","read":{"$function":{"body":"$value"}}},"second":{"value":"$secondNative","read":{"$function":{"body":"$value"}}}}"#,
+            initialBindings: ["firstNative": first, "secondNative": second]
+        ) as? [String: Any]
+        return EscapedLifetimeFunctions(result, [firstWeak, secondWeak])
+    }
+
+    private static func deniedClosureCapture() async throws -> WeakLifetimeObject {
+        let object = LifetimeFixtureObject()
+        let weakObject = WeakLifetimeObject(object)
+        do {
+            _ = try await NativeEvaluate(
+                authorization: .denyAll,
+                invocationRuntime: InvocationFixtureRuntime()
+            ).evaluate(
+                #"{"captured":"$native","fn":{"$function":{"body":"$captured"}},"$Fixture.Tools":[]}"#,
+                initialBindings: ["native": object]
+            )
+            fatalError("unauthorized native operation must fail")
+        } catch let error as NativeExecutionError {
+            require(error.code == "NATIVE_AUTHORIZATION", "unauthorized native operation retains its structured error")
+        }
+        return weakObject
+    }
+
+    private static func nestedFunctionErrorCapture() async throws -> WeakLifetimeObject {
+        let object = LifetimeFixtureObject()
+        let weakObject = WeakLifetimeObject(object)
+        do {
+            _ = try await NativeEvaluate().evaluate(
+                #"{"captured":"$native","fail":{"$function":{"body":"$missing"}},"result":{"$fail":[]}}"#,
+                initialBindings: ["native": object]
+            )
+            fatalError("nested function error must propagate")
+        } catch let error as NativeExecutionError {
+            require(error.code == "INVALID_REFERENCE", "nested function failures preserve their structured error")
+        }
+        return weakObject
+    }
+
+    private static func cancelledClosureCapture() async throws -> WeakLifetimeObject {
+        let object = LifetimeFixtureObject()
+        let weakObject = WeakLifetimeObject(object)
+        let body = "[" + Array(repeating: "0", count: 250_000).joined(separator: ",") + "]"
+        let source = #"{"captured":"$native","fn":{"$function":{"body":"$captured"}},"large":\#(body)}"#
+        let task = Task<Void, Error> {
+            _ = try await NativeEvaluate().evaluate(source, initialBindings: ["native": object])
+        }
+        await Task.yield()
+        task.cancel()
+        do {
+            _ = try await task.value
+            fatalError("cancelled closure evaluation must observe cancellation")
+        } catch is CancellationError {}
+        return weakObject
     }
 
     private static func evaluatorChecksCancellationInsideFunctionBodies() async throws {
@@ -503,7 +692,39 @@ private final class InvocationFixtureObject: NSObject {
     init(name: String) { self.name = name }
 }
 
-private final class LifetimeFixtureObject: NSObject {}
+private final class LifetimeFixtureObject: NSObject, @unchecked Sendable {}
+
+private final class WeakLifetimeObject {
+    weak var value: LifetimeFixtureObject?
+    init(_ value: LifetimeFixtureObject) { self.value = value }
+}
+
+private final class EscapedLifetimeFunction {
+    var function: Any?
+    let object: WeakLifetimeObject
+    init(_ function: Any?, _ object: WeakLifetimeObject) {
+        self.function = function
+        self.object = object
+    }
+}
+
+private final class EscapedLifetimeFunctions {
+    var handles: [String: Any]?
+    let objects: [WeakLifetimeObject]
+    init(_ handles: [String: Any]?, _ objects: [WeakLifetimeObject]) {
+        self.handles = handles
+        self.objects = objects
+    }
+}
+
+private final class FunctionSlots {
+    var store: Any?
+    var read: Any?
+    init(_ store: Any?, _ read: Any?) {
+        self.store = store
+        self.read = read
+    }
+}
 
 private struct InvocationFixtureRuntime: NativeInvocationRuntime {
     func containsPublicClass(named className: String) -> Bool {
