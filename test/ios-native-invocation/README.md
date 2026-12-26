@@ -24,6 +24,7 @@ xcrun --sdk macosx swiftc -swift-version 5 \
   src/native/ios/App/NativeAST.swift \
   src/native/ios/App/NativeResponse.swift \
   src/native/ios/App/NativeAuthorization.swift \
+  src/native/ios/App/NativeRequests.swift \
   src/native/ios/App/NativeEvaluate.swift \
   test/ios-native-invocation/NativeInvocationEvaluatorValidation.swift \
   /tmp/apps-native-invocation-adapter.o -framework Foundation \

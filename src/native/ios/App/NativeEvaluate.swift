@@ -75,7 +75,7 @@ private func defaultInvocationRuntime() -> NativeInvocationRuntime? {
     #endif
 }
 
-struct NativeEvaluate: Sendable {
+actor NativeEvaluate {
     private let authorization: NativeAuthorization
     private let invocationRuntime: NativeInvocationRuntime?
 
@@ -120,6 +120,16 @@ struct NativeEvaluate: Sendable {
     init(authorization: NativeAuthorization = .denyAll, invocationRuntime: NativeInvocationRuntime? = defaultInvocationRuntime()) {
         self.authorization = authorization
         self.invocationRuntime = invocationRuntime
+    }
+
+    func evaluateResponse(_ requestJSON: String, context: NativeRequestContext) async throws -> String {
+        guard context.execute == "apps.ios",
+              case .object(let entries) = try NativeASTDecoder.decode(requestJSON),
+              let payload = entries.last(where: { $0.key == "ios" })?.value else {
+            throw NativeExecutionError("TypeError", "Invalid native request payload", "INVALID_REQUEST")
+        }
+        let result = try await evaluate(payload)
+        return try NativeResponse.resolve(context, result)
     }
 
     func evaluate(_ json: String, initialBindings: [String: Any] = [:]) async throws -> Any? {

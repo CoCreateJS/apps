@@ -18,16 +18,17 @@ struct NativeRequestsValidation {
         await lateCompletionCannotRemoveReplacement()
         await borrowedTasksRemainIndependent()
         await structuredErrorsAndInvalidResultsReject()
+        await evaluatorHandlesSerializedRequestsAndStructuredFailures()
         print("NativeRequestsValidation passed")
     }
 
     private static func validConcurrentRequestsPreserveRawPayloadAndCorrelation() async {
         let log = RequestLog()
         var sent: [(String, String)] = []
-        let executor: NativeRequests.Executor = { raw in
+        let executor: NativeRequests.Executor = { raw, context in
             await log.append(raw)
             try await Task.sleep(nanoseconds: 15_000_000)
-            return ["ok": true]
+            return try NativeResponse.resolve(context, ["ok": true])
         }
         let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { connection, response in
             sent.append((connection, response))
@@ -62,9 +63,9 @@ struct NativeRequestsValidation {
 
     private static func duplicateRequestsDoNotReplaceActiveWork() async {
         var sent: [String] = []
-        let executor: NativeRequests.Executor = { _ in
+        let executor: NativeRequests.Executor = { _, context in
             try await Task.sleep(nanoseconds: 50_000_000)
-            return ["done": true]
+            return try NativeResponse.resolve(context, ["done": true])
         }
         let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in sent.append(response) }
         requests.openConnection("live")
@@ -77,9 +78,9 @@ struct NativeRequestsValidation {
 
     private static func cancellationAndCloseSuppressLateCompletions() async {
         var sent: [String] = []
-        let executor: NativeRequests.Executor = { _ in
+        let executor: NativeRequests.Executor = { _, context in
             try? await Task.sleep(nanoseconds: 100_000_000)
-            return "late"
+            return try NativeResponse.resolve(context, "late")
         }
         let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in sent.append(response) }
         requests.openConnection("live")
@@ -100,7 +101,7 @@ struct NativeRequestsValidation {
             return "shared"
         }
         var sent: [(String, String)] = []
-        let executor: NativeRequests.Executor = { _ in await shared.value }
+        let executor: NativeRequests.Executor = { _, context in try NativeResponse.resolve(context, await shared.value) }
         let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { connection, response in
             sent.append((connection, response))
         }
@@ -117,10 +118,10 @@ struct NativeRequestsValidation {
 
     private static func lateCompletionCannotRemoveReplacement() async {
         var sent: [String] = []
-        let executor: NativeRequests.Executor = { raw in
+        let executor: NativeRequests.Executor = { raw, context in
             let replacement = raw.contains("\"new\":true")
             try? await Task.sleep(nanoseconds: replacement ? 120_000_000 : 70_000_000)
-            return replacement ? "new" : "old"
+            return try NativeResponse.resolve(context, replacement ? "new" : "old")
         }
         let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in sent.append(response) }
         requests.openConnection("live")
@@ -133,9 +134,9 @@ struct NativeRequestsValidation {
 
     private static func structuredErrorsAndInvalidResultsReject() async {
         var sent: [String] = []
-        let executor: NativeRequests.Executor = { raw in
+        let executor: NativeRequests.Executor = { raw, context in
             if raw.contains("structured") { throw NativeExecutionError("SecurityError", "denied", "DENIED") }
-            return Date()
+            return try NativeResponse.resolve(context, Date())
         }
         let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in sent.append(response) }
         requests.openConnection("live")
@@ -145,6 +146,44 @@ struct NativeRequestsValidation {
         let responses = sent.map(object)
         precondition(responses.contains { ($0["error"] as? [String: Any])?["code"] as? String == "DENIED" })
         precondition(responses.contains { ($0["error"] as? [String: Any])?["code"] as? String == "INVALID_NATIVE_RESULT" })
+    }
+
+    private static func evaluatorHandlesSerializedRequestsAndStructuredFailures() async {
+        let evaluator = NativeEvaluate()
+        var sent: [String] = []
+        let executor: NativeRequests.Executor = { raw, context in
+            try await evaluator.evaluateResponse(raw, context: context)
+        }
+        let requests = NativeRequests(capabilities: ["apps.ios"], executor: executor) { _, response in
+            sent.append(response)
+        }
+        requests.openConnection("live")
+        requests.receive(
+            #"{"uuid":"serialized-ok","execute":"apps.ios","clientId":"client","frameId":"frame","ios":{"value":17,"$return":"$value"}}"#,
+            on: "live"
+        )
+        requests.receive(
+            #"{"uuid":"serialized-unsupported-operation","execute":"apps.ios","ios":{"$unsupported":[]}}"#,
+            on: "live"
+        )
+        requests.receive(
+            #"{"uuid":"serialized-function","execute":"apps.ios","ios":{"$return":{"$function":{"body":1}}}}"#,
+            on: "live"
+        )
+        await wait { sent.count == 3 }
+        let responses = sent.map(object)
+        precondition(responses.contains {
+            $0["uuid"] as? String == "serialized-ok" && $0["clientId"] as? String == "client" &&
+            $0["frameId"] as? String == "frame" && ($0["ios"] as? NSNumber)?.intValue == 17
+        }, "serialized evaluator results preserve request correlation")
+        precondition(responses.contains {
+            $0["uuid"] as? String == "serialized-unsupported-operation" &&
+            ($0["error"] as? [String: Any])?["code"] as? String == "UNSUPPORTED_OPERATION"
+        }, "unsupported AST operations become correlated structured rejections")
+        precondition(responses.contains {
+            $0["uuid"] as? String == "serialized-function" &&
+            ($0["error"] as? [String: Any])?["code"] as? String == "INVALID_NATIVE_RESULT"
+        }, "unsupported evaluator results are rejected at the response boundary")
     }
 
     private static func object(_ serialized: String) -> [String: Any] {

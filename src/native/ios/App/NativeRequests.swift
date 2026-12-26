@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class NativeRequests {
-    typealias Executor = @Sendable (String) async throws -> Any?
+    typealias Executor = @Sendable (String, NativeRequestContext) async throws -> String
 
     private struct Key: Hashable, Sendable {
         let connection: String
@@ -88,14 +88,7 @@ final class NativeRequests {
         pending.task = Task.detached(priority: .userInitiated) { [weak self] in
             guard !Task.isCancelled else { return }
             do {
-                let result = try await executor(serialized)
-                let response: String
-                do {
-                    response = try NativeResponse.resolve(context, result)
-                } catch {
-                    response = (try? NativeResponse.reject(context,
-                        NativeExecutionError("TypeError", "Native result is not JSON serializable", "INVALID_NATIVE_RESULT"))) ?? ""
-                }
+                let response = try await executor(serialized, context)
                 await self?.finish(response, key: key, identifier: identifier)
             } catch is CancellationError {
                 return
