@@ -31,9 +31,11 @@ LOCAL_ASSET_STAGE=""
 LOCAL_COLLECTION_DIR=""
 REMOTE_OPERATION_DIR=""
 REMOTE_OPERATION_CREATED=0
+REMOTE_OUTPUT_DIR=""
 cleanup_local_assets() {
 	if [[ -n "$LOCAL_ASSET_STAGE" ]]; then rm -rf -- "$LOCAL_ASSET_STAGE"; fi
 	if [[ -n "$LOCAL_COLLECTION_DIR" ]]; then rm -rf -- "$LOCAL_COLLECTION_DIR"; fi
+	if [[ -n "$REMOTE_OUTPUT_DIR" ]]; then rm -rf -- "$REMOTE_OUTPUT_DIR"; fi
 }
 cleanup_remote_operation() {
 	if [[ "$REMOTE_OPERATION_CREATED" == 1 && -n "$REMOTE_OPERATION_DIR" ]]; then
@@ -118,10 +120,24 @@ printf -v REMOTE_COMMAND 'bash -s -- %q %q %q %q %q %q %q %q %q %q %q %q %q %q %
 	"${COCREATE_IOS_EXPORT_PATH:-}" "$REVISION" "$REMOTE_ASSETS" "${COCREATE_IOS_BUILD_NUMBER:-}" "$CONFIGURATION" \
 	"${COCREATE_IOS_DEVELOPMENT_TEAM:-}" "${COCREATE_IOS_CODE_SIGN_STYLE:-}" \
 	"${COCREATE_IOS_CODE_SIGN_IDENTITY:-}" "${COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER:-}" "$REMOTE_OPERATION_DIR"
-REMOTE_OUTPUT="$(ssh "$COCREATE_IOS_SSH_HOST" "$REMOTE_COMMAND" < "$SCRIPT_DIR/build-remote.sh")"
-printf '%s\n' "$REMOTE_OUTPUT"
+REMOTE_OUTPUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cocreate-ios-remote-output.XXXXXX")"
+REMOTE_STDOUT_FILE="$REMOTE_OUTPUT_DIR/stdout"
+set +e
+ssh "$COCREATE_IOS_SSH_HOST" "$REMOTE_COMMAND" < "$SCRIPT_DIR/build-remote.sh" | tee "$REMOTE_STDOUT_FILE"
+REMOTE_PIPE_STATUS=("${PIPESTATUS[@]}")
+set -e
+REMOTE_STATUS="${REMOTE_PIPE_STATUS[0]}"
+TEE_STATUS="${REMOTE_PIPE_STATUS[1]}"
+if [[ "$TEE_STATUS" != 0 ]]; then
+	echo "Unable to preserve remote iOS build output (tee exit $TEE_STATUS)." >&2
+	exit "$TEE_STATUS"
+fi
+if [[ "$REMOTE_STATUS" != 0 ]]; then
+	echo "Remote iOS operation failed (exit $REMOTE_STATUS)." >&2
+	exit "$REMOTE_STATUS"
+fi
 ARTIFACT_PATHS=()
-while IFS= read -r artifact_path; do ARTIFACT_PATHS+=("$artifact_path"); done < <(printf '%s\n' "$REMOTE_OUTPUT" | sed -n 's/^IOS_ARTIFACT_PATH=//p')
+while IFS= read -r artifact_path; do ARTIFACT_PATHS+=("$artifact_path"); done < <(sed -n 's/^IOS_ARTIFACT_PATH=//p' "$REMOTE_STDOUT_FILE")
 if [[ ${#ARTIFACT_PATHS[@]} -ne 1 ]]; then echo "Remote operation did not report exactly one artifact path." >&2; exit 1; fi
 REMOTE_ARTIFACT_PATH="${ARTIFACT_PATHS[0]}"
 case "$REMOTE_ARTIFACT_PATH" in

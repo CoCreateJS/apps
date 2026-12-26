@@ -546,9 +546,10 @@ test('remote iOS dispatcher forwards device configuration and signing values wit
  await writeCommand('git', 'case "$*" in *"rev-parse HEAD"*) echo 1111111111111111111111111111111111111111 ;; *"status --porcelain"*) exit 0 ;; *) exit 2 ;; esac');
  const rsyncCapture = path.join(temp, 'rsync-args');
  await writeCommand('ssh', `if [ "$2" ]; then case "$2" in 'mkdir -p -- '*|'rm -rf -- '*) bash -c "$2" ;; *)
- if [ "$IOS_FAIL_REMOTE" = 1 ]; then exit 45; fi
+ if [ "$IOS_FAIL_REMOTE" = 1 ]; then printf 'remote compiler stdout failure fixture\\n'; printf 'remote compiler stderr failure fixture\\n' >&2; exit 45; fi
  printf '%s' "$2" > '${capture}'; cat > '${input}'
  case "$IOS_REMOTE_ARTIFACT" in *.app) mkdir -p "$IOS_REMOTE_ARTIFACT"; printf 'app' > "$IOS_REMOTE_ARTIFACT/fixture.txt" ;; *.xcarchive) mkdir -p "$IOS_REMOTE_ARTIFACT"; printf 'archive' > "$IOS_REMOTE_ARTIFACT/Info.plist" ;; *.ipa) mkdir -p "$(dirname "$IOS_REMOTE_ARTIFACT")"; printf 'ipa' > "$IOS_REMOTE_ARTIFACT" ;; esac
+ printf 'IOS_ARTIFACT_PATH=/diagnostic/stderr/must-not-be-used\\n' >&2
  printf 'IOS_ARTIFACT_PATH=%s\\n' "$IOS_REMOTE_ARTIFACT" ;; esac; fi`);
  await writeCommand('rsync', `printf '%s\\n' "$@" >> '${rsyncCapture}'
 for value in "$@"; do previous="$last"; last="$value"; done
@@ -586,7 +587,9 @@ esac`);
   ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
   COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91', IOS_REMOTE_ARTIFACT: remoteArtifact, IOS_FAIL_REMOTE: '1'
  } });
- assert.notEqual(failedRemote.status, 0);
+ assert.equal(failedRemote.status, 45);
+ assert(failedRemote.stdout.includes('remote compiler stdout failure fixture'));
+ assert(failedRemote.stderr.includes('remote compiler stderr failure fixture'));
  const failedTransfer = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'device', 'Release'], { cwd: root, encoding: 'utf8', env: {
   ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
   COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91', IOS_REMOTE_ARTIFACT: remoteArtifact, IOS_FAIL_RSYNC: 'artifact'

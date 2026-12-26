@@ -9,31 +9,11 @@ if [[ $# -gt 1 ]]; then
 	exit 2
 fi
 
-if [[ "$(uname -s)" != Darwin ]]; then
-	echo "Apple-native validation requires macOS and Xcode command-line tools." >&2
-	exit 2
-fi
-if ! command -v xcrun >/dev/null 2>&1; then
-	echo "Apple-native validation requires xcrun from a selected Xcode installation." >&2
-	exit 2
-fi
-
 SWIFT_FLAGS=(-swift-version 5)
 case "$MODE" in
 	swift5) ;;
 	strict5) SWIFT_FLAGS+=(-strict-concurrency=complete) ;;
 	swift6)
-		if ! SWIFT_VERSION_OUTPUT="$(xcrun --sdk macosx swiftc --version)"; then
-			printf '%s\n' "$SWIFT_VERSION_OUTPUT" >&2
-			echo "Unable to query the selected Apple Swift compiler." >&2
-			exit 2
-		fi
-		SWIFT_MAJOR="$(printf '%s\n' "$SWIFT_VERSION_OUTPUT" | sed -nE 's/.*Swift version ([0-9]+)\..*/\1/p' | head -n 1)"
-		if [[ ! "$SWIFT_MAJOR" =~ ^[0-9]+$ || "$SWIFT_MAJOR" -lt 6 ]]; then
-			printf '%s\n' "$SWIFT_VERSION_OUTPUT"
-			echo "Swift 6 validation was requested, but the selected Apple compiler is not Swift 6 or newer." >&2
-			exit 2
-		fi
 		SWIFT_FLAGS=(-swift-version 6)
 		;;
 	optimized5) SWIFT_FLAGS+=(-O) ;;
@@ -43,10 +23,54 @@ case "$MODE" in
 		;;
 esac
 
+if [[ "$(uname -s)" != Darwin ]]; then
+	SSH_HOST="${COCREATE_IOS_SSH_HOST:-}"
+	REMOTE_DIR="${COCREATE_IOS_REMOTE_DIR:-}"
+	if [[ -z "$SSH_HOST" && -z "$REMOTE_DIR" ]]; then
+		echo "Apple-native validation requires macOS or both COCREATE_IOS_SSH_HOST and COCREATE_IOS_REMOTE_DIR for a remote Mac." >&2
+		exit 2
+	fi
+	if [[ -z "$SSH_HOST" || -z "$REMOTE_DIR" ]]; then
+		echo "Remote iOS validation requires both COCREATE_IOS_SSH_HOST and COCREATE_IOS_REMOTE_DIR." >&2
+		exit 2
+	fi
+	if ! command -v ssh >/dev/null 2>&1; then
+		echo "ssh is required for remote Apple-native validation." >&2
+		exit 2
+	fi
+	if ! REVISION="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null)" || [[ -n "$(git -C "$REPO_ROOT" status --porcelain)" ]]; then
+		echo "Remote validation requires a committed source revision and a clean local checkout." >&2
+		exit 2
+	fi
+	REMOTE_REPO="$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]))' "$REMOTE_DIR")"
+	printf -v REMOTE_COMMAND 'bash -s -- %q %q %q' "$REMOTE_REPO" "$REVISION" "$MODE"
+	printf 'Running Apple-native validation on %s at %s (%s)\n' "$SSH_HOST" "$REVISION" "$MODE"
+	ssh "$SSH_HOST" "$REMOTE_COMMAND" < "$SCRIPT_DIR/validate-remote.sh"
+	exit $?
+fi
+
+if ! command -v xcrun >/dev/null 2>&1; then
+	echo "Apple-native validation requires xcrun from a selected Xcode installation." >&2
+	exit 2
+fi
+
 if [[ "$MODE" != swift6 ]]; then
 	if ! SWIFT_VERSION_OUTPUT="$(xcrun --sdk macosx swiftc --version)"; then
 		printf '%s\n' "$SWIFT_VERSION_OUTPUT" >&2
 		echo "Unable to query the selected Apple Swift compiler." >&2
+		exit 2
+	fi
+fi
+if [[ "$MODE" == swift6 ]]; then
+	if ! SWIFT_VERSION_OUTPUT="$(xcrun --sdk macosx swiftc --version)"; then
+		printf '%s\n' "$SWIFT_VERSION_OUTPUT" >&2
+		echo "Unable to query the selected Apple Swift compiler." >&2
+		exit 2
+	fi
+	SWIFT_MAJOR="$(printf '%s\n' "$SWIFT_VERSION_OUTPUT" | sed -nE 's/.*Swift version ([0-9]+)\..*/\1/p' | head -n 1)"
+	if [[ ! "$SWIFT_MAJOR" =~ ^[0-9]+$ || "$SWIFT_MAJOR" -lt 6 ]]; then
+		printf '%s\n' "$SWIFT_VERSION_OUTPUT"
+		echo "Swift 6 validation was requested, but the selected Apple compiler is not Swift 6 or newer." >&2
 		exit 2
 	fi
 fi
