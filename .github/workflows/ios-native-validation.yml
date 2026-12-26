@@ -1,0 +1,107 @@
+name: iOS Native Validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Validation mode
+        required: true
+        type: choice
+        default: swift5
+        options:
+          - swift5
+          - strict5
+          - swift6
+          - optimized5
+          - all
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Native fixtures
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Prepare diagnostic directory
+        env:
+          IOS_VALIDATION_LOG_DIR: ${{ runner.temp }}/ios-native-validation
+        run: |
+          mkdir -p "$IOS_VALIDATION_LOG_DIR"
+          printf 'revision=%s\n' "$(git rev-parse HEAD)" | tee "$IOS_VALIDATION_LOG_DIR/checkout.log"
+
+      - name: Select preinstalled Xcode 16.4 and report toolchain
+        shell: bash
+        env:
+          IOS_VALIDATION_LOG_DIR: ${{ runner.temp }}/ios-native-validation
+        run: |
+          xcode_app=/Applications/Xcode_16.4.app
+          if [[ ! -d "$xcode_app/Contents/Developer" ]]; then
+            echo "Expected preinstalled Xcode 16.4 at $xcode_app" >&2
+            exit 1
+          fi
+          export DEVELOPER_DIR="$xcode_app/Contents/Developer"
+          printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          {
+            echo "macOS: $(sw_vers -productVersion)"
+            echo "architecture: $(uname -m)"
+            echo "selected developer directory: $DEVELOPER_DIR"
+            echo 'Xcode:'
+            xcodebuild -version
+            echo 'Swift compiler:'
+            xcrun swiftc --version
+            echo 'Apple SDKs:'
+            xcodebuild -showsdks
+            echo 'iPhoneOS SDK:'
+            xcrun --sdk iphoneos --show-sdk-version
+            echo 'iOS Simulator SDK:'
+            xcrun --sdk iphonesimulator --show-sdk-version
+            echo 'Simulator runtimes:'
+            xcrun simctl list runtimes
+            echo 'Application deployment target declarations:'
+            grep -n 'IPHONEOS_DEPLOYMENT_TARGET' src/native/ios/CoCreateApps.xcodeproj/project.pbxproj
+            echo "checked-out revision: $(git rev-parse HEAD)"
+          } 2>&1 | tee "$IOS_VALIDATION_LOG_DIR/toolchain.log"
+
+      - name: Run selected validation modes
+        shell: bash
+        env:
+          IOS_VALIDATION_MODE: ${{ inputs.mode }}
+          IOS_VALIDATION_LOG_DIR: ${{ runner.temp }}/ios-native-validation
+        run: |
+          case "$IOS_VALIDATION_MODE" in
+            swift5|strict5|swift6|optimized5) modes=("$IOS_VALIDATION_MODE") ;;
+            all) modes=(swift5 strict5 swift6 optimized5) ;;
+            *) echo "Unsupported validation mode: $IOS_VALIDATION_MODE" >&2; exit 2 ;;
+          esac
+
+          overall_status=0
+          for mode in "${modes[@]}"; do
+            log_file="$IOS_VALIDATION_LOG_DIR/$mode.log"
+            printf '\n===== Validation mode: %s =====\n' "$mode" | tee "$log_file"
+            set +e
+            npm run apps:ios:validate -- "$mode" 2>&1 | tee -a "$log_file"
+            statuses=("${PIPESTATUS[@]}")
+            set -e
+            runner_status="${statuses[0]}"
+            tee_status="${statuses[1]}"
+            printf '\nmode=%s runner_exit=%s log_exit=%s\n' "$mode" "$runner_status" "$tee_status" | tee -a "$log_file"
+            if [[ "$runner_status" != 0 || "$tee_status" != 0 ]]; then
+              overall_status=1
+            fi
+          done
+          exit "$overall_status"
+
+      - name: Upload validation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-native-validation-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-native-validation/
+          if-no-files-found: warn
+          retention-days: 7

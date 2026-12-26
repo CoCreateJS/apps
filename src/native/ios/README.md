@@ -16,6 +16,8 @@ Local builds require macOS with full Xcode selected and first-launch setup compl
 
 On a Mac with Xcode command-line tools, run `npm run apps:ios:validate` to compile and execute the Objective-C Foundation invocation fixture, portable Swift evaluator and authorization fixtures, NativeRequests lifecycle fixture, and the Swift evaluator linked to the production Objective-C adapter. From another host, the same command can use `COCREATE_IOS_SSH_HOST` and `COCREATE_IOS_REMOTE_DIR` to invoke validation on a Mac. The remote checkout must be clean and match the local commit; the runner will not update or modify it. Optional modes are `strict5`, `swift6`, and `optimized5`; `swift5` is the default. The runner uses an isolated temporary directory, removes it after success or failure, and preserves compiler, fixture, and exit-status diagnostics. It needs no prepared web assets. These macOS Foundation tests do not build or launch the UIKit/WKWebView app; use the simulator build command below and launch the resulting app with `simctl` for that validation.
 
+The manually triggered **iOS Native Validation** GitHub Actions workflow runs the same fixtures on `macos-15` with its preinstalled Xcode 16.4. Its mode selector accepts each validation mode or `all`, and uploads logs even when validation fails. It is Foundation runtime validation, not simulator or device validation. GitHub only exposes manual dispatch after the workflow file exists on the repository default branch; see [workflow instructions](../../../scripts/README.md#ios-native-validation) for branch selection and usage details.
+
 Commands:
 
 - Simulator Debug: `npm run apps:ios:build:simulator`
