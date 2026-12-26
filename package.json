@@ -25,6 +25,7 @@
     "apps:ios:setup": "bash scripts/ios/setup.sh",
     "apps:ios:build": "bash scripts/ios/build.sh",
     "apps:ios:build:simulator": "bash scripts/ios/build.sh simulator",
+    "apps:ios:validate": "bash scripts/ios/validate-native.sh",
     "apps:ios:export": "bash scripts/ios/build.sh export",
     "apps:windows:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/setup.ps1",
     "apps:windows:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Package",

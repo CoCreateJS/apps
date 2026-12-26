@@ -15,6 +15,7 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 | `apps:ios:doctor` | Report local macOS/Xcode prerequisites, project/assets, signing configuration, and remote configuration without contacting a remote host. |
 | `apps:ios:setup` | Check full Xcode locally on macOS or over SSH. |
 | `apps:ios:build:simulator` / `apps:ios:build` | Build the simulator target or archive locally/on a Mac. |
+| `apps:ios:validate` | Compile and run the native iOS validation fixtures on macOS with Xcode. |
 | `apps:ios:export` | Export an archive with a build-host ExportOptions.plist. |
 | `apps:windows:doctor` | Report local Windows tools and project status. |
 | `apps:windows:setup` | Provision .NET 10 and validate winapp CLI without modifying app sources. |
@@ -38,5 +39,7 @@ Build resources are isolated below `build/ios/apps/<appId>/<version>/build-<numb
 Use `COCREATE_IOS_EXPORT_OPTIONS=/local/path/ExportOptions.plist` for a local export or to transfer that plist to a remote Mac for one export. For a plist already on the remote Mac, set `COCREATE_IOS_REMOTE_EXPORT_OPTIONS` to its absolute remote path instead. Do not set both. Exports reuse the archive matching the app identity, version, and build number; they do not regenerate prepared assets. `COCREATE_IOS_ARCHIVE_PATH` and `COCREATE_IOS_EXPORT_PATH` override output locations. Local iOS builds require macOS, full Xcode with first-launch setup complete, selected developer tools, Swift, and the iPhoneOS and iPhoneSimulator SDKs. A Linux host can use the configured remote Mac through `COCREATE_IOS_SSH_HOST` and `COCREATE_IOS_REMOTE_DIR`; doctor reports this configuration without connecting to it. `apps:ios:setup` checks Xcode locally on macOS or over SSH and does not install system tooling.
 
 Windows source and platform SDK references will live in the app project. Tool installation is separate from app initialization. The CLI is in preview and its version is checked. Final signing and Store packaging need a real Windows project and runner.
+
+Run `npm run apps:ios:validate` on macOS to compile and execute the Objective-C adapter, Swift evaluator, authorization, NativeRequests, and adapter-linked evaluator fixtures. Select `swift5` (default), `strict5`, `swift6`, or `optimized5` with `npm run apps:ios:validate -- <mode>`. The command requires Xcode command-line tools and uses `xcrun`; it does not require prepared web assets. Fixture binaries and adapter objects use a unique temporary directory and are removed on success or failure. Compiler and fixture output is preserved, and any failed step returns a nonzero status. These macOS Foundation tests do not replace an iOS simulator or device build and runtime check. Swift 6 mode requires an installed Swift 6 compiler and fails explicitly when unavailable.
 
 [App configuration (`apps` property)](../CoCreate.config.js), [review status](../docs/review.md), [roadmap](../docs/roadmap.md).

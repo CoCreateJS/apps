@@ -1,35 +1,11 @@
-# Apple runtime invocation fixture
+# Apple runtime invocation fixtures
 
-On macOS with Xcode command-line tools installed, build and run the Foundation runtime fixture with:
-
-```sh
-xcrun --sdk macosx clang -fobjc-arc \
-  -I src/native/ios/App \
-  src/native/ios/App/NativeInvocationAdapter.m \
-  test/ios-native-invocation/NativeInvocationValidation.m \
-  -framework Foundation \
-  -o /tmp/apps-native-invocation-validation
-/tmp/apps-native-invocation-validation
-```
-
-Build and run the evaluator integration fixture against the same production Objective-C adapter with:
+Run the unified suite on macOS with Xcode command-line tools:
 
 ```sh
-xcrun --sdk macosx clang -fobjc-arc \
-  -I src/native/ios/App \
-  -c src/native/ios/App/NativeInvocationAdapter.m \
-  -o /tmp/apps-native-invocation-adapter.o
-xcrun --sdk macosx swiftc -swift-version 5 \
-  -import-objc-header src/native/ios/App/NativeInvocationBridgingHeader.h \
-  src/native/ios/App/NativeAST.swift \
-  src/native/ios/App/NativeResponse.swift \
-  src/native/ios/App/NativeAuthorization.swift \
-  src/native/ios/App/NativeRequests.swift \
-  src/native/ios/App/NativeEvaluate.swift \
-  test/ios-native-invocation/NativeInvocationEvaluatorValidation.swift \
-  /tmp/apps-native-invocation-adapter.o -framework Foundation \
-  -o /tmp/apps-native-invocation-evaluator-validation
-/tmp/apps-native-invocation-evaluator-validation
+npm run apps:ios:validate
 ```
 
-The Objective-C fixture uses controlled classes outside production source. The evaluator fixture invokes the actual Swift evaluator and Objective-C adapter. Neither replaces an iOS simulator/device run. The adapter is registered in the iOS application target.
+Select `strict5`, `swift6`, or `optimized5` with `npm run apps:ios:validate -- <mode>`; the default is `swift5`. The runner compiles the production Objective-C adapter with ARC, executes this Foundation fixture, and executes the Swift evaluator integration fixture linked to that adapter. It also runs the evaluator, authorization, and NativeRequests fixtures. See the iOS host README for the full coverage and the difference between macOS Foundation validation and simulator validation.
+
+The Objective-C fixture uses controlled classes outside production source. These macOS tests do not replace an iOS simulator/device run. The adapter is registered in the iOS application target.

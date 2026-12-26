@@ -12,6 +12,10 @@ The build generates an `Assets.xcassets` AppIcon catalog from the prepared `app.
 
 Local builds require macOS with full Xcode selected and first-launch setup complete, Swift, and both the iPhoneOS and iPhoneSimulator SDKs. `npm run apps:ios:doctor` reports host, Xcode/tool availability, SDKs, simulator runtimes, project/scheme, prepared assets, artwork tooling, signing configuration, and remote configuration. It does not contact a remote host. `npm run apps:ios:setup` checks Xcode locally or over the configured SSH connection; it does not install tooling.
 
+## Native validation fixtures
+
+On a Mac with Xcode command-line tools, run `npm run apps:ios:validate` to compile and execute the Objective-C Foundation invocation fixture, portable Swift evaluator and authorization fixtures, NativeRequests lifecycle fixture, and the Swift evaluator linked to the production Objective-C adapter. Optional modes are `strict5`, `swift6`, and `optimized5`; `swift5` is the default. The runner uses an isolated temporary directory, removes it after success or failure, and preserves compiler and fixture diagnostics. It needs no prepared web assets. These macOS Foundation tests do not build or launch the UIKit/WKWebView app; use the simulator build command below and launch the resulting app with `simctl` for that validation.
+
 Commands:
 
 - Simulator Debug: `npm run apps:ios:build:simulator`
