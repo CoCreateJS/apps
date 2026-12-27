@@ -8,7 +8,7 @@ yarn apps:windows:build:debug
 yarn apps:windows:build
 ```
 
-The build script builds the native JavaScript bootstrap and prepares web assets from CoCreate.config.js before invoking winapp. The project consumes the prepared directory through CoCreateWebDir. Shared `apps.description`, `apps.publisher`, `apps.publisherDisplayName`, and optional `apps.icon` values are normalized into `app.json` for package preparation. Windows logos are generated from the configured raster icon or use the generated name-based fallback.
+The build script builds the native JavaScript bootstrap and prepares web assets from CoCreate.config.js before invoking winapp. The project consumes the prepared directory through CoCreateWebDir. Shared `apps.description`, `apps.publisher`, `apps.publisherDisplayName`, and optional `apps.icon` values are normalized into `app.json` for package preparation. Windows package artwork is selected and validated from exact-size PNG files, then copied byte-for-byte into the isolated package's `Assets` directory. Raster artwork is never resized or generated; see the Windows artwork mapping in the scripts guide.
 
 ## Package identity and version
 

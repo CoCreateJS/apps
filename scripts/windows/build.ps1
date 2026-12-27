@@ -47,6 +47,8 @@ try {
         Copy-Item -LiteralPath $_.FullName -Destination $packageDir -Recurse -Force
     }
     $project = Get-Item -LiteralPath (Join-Path $packageDir $project.Name)
+    & node (Join-Path $PSScriptRoot "prepare-artwork.mjs") $env:CoCreateWebDir $packageDir
+    if ($LASTEXITCODE -ne 0) { throw "Windows package artwork preparation failed." }
     & "$PSScriptRoot/prepare-package.ps1" -WebDir $env:CoCreateWebDir -ProjectDir $packageDir -PackageIdentityName $packageMetadata.appId -PackageVersion $packageMetadata.packageVersion
 } finally {
     Pop-Location
