@@ -291,11 +291,11 @@ static BOOL IsFiniteIntegralNumber(NSNumber *number, NSDecimalNumber *minimum, N
 
 static BOOL ReadInteger(NSNumber *number, const char *encoding, NativeABIKind kind,
                         long long *signedValue, unsigned long long *unsignedValue) {
-    NSDecimalNumber *minimum = nil;
-    NSDecimalNumber *maximum = nil;
+    if (IsBooleanNumber(number)) return NO;
     BOOL signedInteger = kind == NativeABISignedInteger;
+    long long low = 0, high = 0;
+    unsigned long long unsignedHigh = 0;
     if (signedInteger) {
-        long long low = 0, high = 0;
         switch (encoding[0]) {
             case 'c': low = SCHAR_MIN; high = SCHAR_MAX; break;
             case 's': low = SHRT_MIN; high = SHRT_MAX; break;
@@ -304,23 +304,48 @@ static BOOL ReadInteger(NSNumber *number, const char *encoding, NativeABIKind ki
             case 'q': low = LLONG_MIN; high = LLONG_MAX; break;
             default: return NO;
         }
-        minimum = [NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%lld", low]];
-        maximum = [NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%lld", high]];
     } else {
-        unsigned long long high = 0;
         switch (encoding[0]) {
-            case 'C': high = UCHAR_MAX; break;
-            case 'S': high = USHRT_MAX; break;
-            case 'I': high = UINT_MAX; break;
-            case 'L': high = ULONG_MAX; break;
-            case 'Q': high = ULLONG_MAX; break;
+            case 'C': unsignedHigh = UCHAR_MAX; break;
+            case 'S': unsignedHigh = USHRT_MAX; break;
+            case 'I': unsignedHigh = UINT_MAX; break;
+            case 'L': unsignedHigh = ULONG_MAX; break;
+            case 'Q': unsignedHigh = ULLONG_MAX; break;
             default: return NO;
         }
-        minimum = [NSDecimalNumber zero];
-        maximum = [NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%llu", high]];
     }
+
+    const char *source = number.objCType;
+    if (![number isKindOfClass:[NSDecimalNumber class]] && source != NULL &&
+        source[0] != '\0' && source[1] == '\0') {
+        if (strchr("csilq", source[0]) != NULL) {
+            long long value = number.longLongValue;
+            if (signedInteger) {
+                if (value < low || value > high) return NO;
+                if (signedValue != NULL) *signedValue = value;
+            } else {
+                if (value < 0 || (unsigned long long)value > unsignedHigh) return NO;
+                if (unsignedValue != NULL) *unsignedValue = (unsigned long long)value;
+            }
+            return YES;
+        }
+        if (strchr("CSILQ", source[0]) != NULL) {
+            unsigned long long value = number.unsignedLongLongValue;
+            if (value > (signedInteger ? (unsigned long long)high : unsignedHigh)) return NO;
+            if (signedInteger && signedValue != NULL) *signedValue = (long long)value;
+            if (!signedInteger && unsignedValue != NULL) *unsignedValue = value;
+            return YES;
+        }
+    }
+
+    NSDecimalNumber *minimum = signedInteger
+        ? [NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%lld", low]]
+        : [NSDecimalNumber zero];
+    NSDecimalNumber *maximum = signedInteger
+        ? [NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%lld", high]]
+        : [NSDecimalNumber decimalNumberWithString:[NSString stringWithFormat:@"%llu", unsignedHigh]];
     NSDecimalNumber *converted = nil;
-    if (IsBooleanNumber(number) || !IsFiniteIntegralNumber(number, minimum, maximum, &converted)) return NO;
+    if (!IsFiniteIntegralNumber(number, minimum, maximum, &converted)) return NO;
     if (signedInteger && signedValue != NULL) *signedValue = converted.longLongValue;
     if (!signedInteger && unsignedValue != NULL) *unsignedValue = converted.unsignedLongLongValue;
     return YES;
