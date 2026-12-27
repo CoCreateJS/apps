@@ -56,6 +56,10 @@ int main(void) {
         NSDictionary *metadata = [NativeInvocationAdapter inspectClassNamed:@"NSString"
                                                                  selectorName:@"stringWithString:"
                                                                  classMethod:YES receiver:nil error:&error];
+        if (metadata == nil || error != nil) {
+            NSLog(@"DIAGNOSTIC class method lookup: metadata=%@ errorDomain=%@ errorCode=%ld errorDescription=%@",
+                  metadata, error.domain, (long)error.code, error.localizedDescription);
+        }
         Require(metadata != nil && error == nil, @"class method lookup");
         Require([metadata[@"requestedPublicType"] isEqual:@"NSString"] &&
                 [metadata[@"classMethod"] boolValue] && [metadata[@"argumentEncodings"] count] == 1,
