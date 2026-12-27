@@ -81,10 +81,23 @@ int main(void) {
         NSNumber *signedNumber = Invoke(@"NSNumber", @"numberWithInt:", YES, nil, @[@42], &error);
         Require([Invoke(@"NSNumber", @"intValue", NO, signedNumber, @[], &error) intValue] == 42,
                 @"signed integer argument and return");
+        error = nil;
         NSNumber *unsignedNumber = Invoke(@"NSNumber", @"numberWithUnsignedLongLong:", YES, nil,
                                           @[@(ULLONG_MAX)], &error);
-        Require([Invoke(@"NSNumber", @"unsignedLongLongValue", NO, unsignedNumber, @[], &error)
-                 unsignedLongLongValue] == ULLONG_MAX, @"unsigned integer argument and return");
+        NSError *factoryError = error;
+        error = nil;
+        id unsignedResult = unsignedNumber == nil ? nil :
+            Invoke(@"NSNumber", @"unsignedLongLongValue", NO, unsignedNumber, @[], &error);
+        if (unsignedNumber == nil || unsignedResult == nil ||
+            [unsignedResult unsignedLongLongValue] != ULLONG_MAX || factoryError != nil || error != nil) {
+            NSLog(@"DIAGNOSTIC unsigned round trip: input=%llu factory=%@ factoryErrorDomain=%@ factoryErrorCode=%ld factoryErrorDescription=%@ getter=%@ getterErrorDomain=%@ getterErrorCode=%ld getterErrorDescription=%@",
+                  ULLONG_MAX, unsignedNumber, factoryError.domain, (long)factoryError.code,
+                  factoryError.localizedDescription, unsignedResult, error.domain, (long)error.code,
+                  error.localizedDescription);
+        }
+        Require(unsignedNumber != nil && factoryError == nil && unsignedResult != nil && error == nil &&
+                [unsignedResult unsignedLongLongValue] == ULLONG_MAX,
+                @"unsigned integer argument and return");
         NSNumber *boolean = Invoke(@"NSNumber", @"numberWithBool:", YES, nil, @[@YES], &error);
         Require([Invoke(@"NSNumber", @"boolValue", NO, boolean, @[], &error) boolValue],
                 @"Boolean argument and return");
