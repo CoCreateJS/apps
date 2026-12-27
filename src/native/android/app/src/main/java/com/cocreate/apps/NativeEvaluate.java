@@ -219,14 +219,93 @@ public final class NativeEvaluate {
         return type;
     }
     private static final java.util.regex.Pattern IDENTIFIER = java.util.regex.Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*");
+    private static final Object MISSING = new Object();
+    private static final class StructuredMap extends LinkedHashMap<String,Object> {}
+    private static final class StructuredList extends ArrayList<Object> {}
+    private record PathPart(String value, boolean index) {}
     private record Target(Class<?> type, Object receiver, String name) {}
-    private Target target(String path, Scope scope) throws ReflectiveOperationException {
-        String[] parts = path.split("\\.", -1);
-        if (parts.length < 2) throw new IllegalArgumentException("Expected member path: " + path);
-        for (String part : parts) {
-            if (!IDENTIFIER.matcher(part).matches())
-                throw new IllegalArgumentException("Invalid member path: " + path);
+
+    private static List<PathPart> pathParts(String path) {
+        List<PathPart> parts = new ArrayList<>();
+        int i = 0;
+        while (i < path.length()) {
+            int start = i;
+            while (i < path.length() && pathChar(path.charAt(i))) i++;
+            if (start == i) throw new IllegalArgumentException("Invalid reference path: " + path);
+            parts.add(new PathPart(path.substring(start, i), false));
+            while (i < path.length() && path.charAt(i) == '[') {
+                int number = ++i;
+                while (i < path.length() && path.charAt(i) >= '0' && path.charAt(i) <= '9') i++;
+                if (number == i || i == path.length() || path.charAt(i++) != ']')
+                    throw new IllegalArgumentException("Invalid reference path: " + path);
+                parts.add(new PathPart(path.substring(number, i - 1), true));
+            }
+            if (i == path.length()) break;
+            if (path.charAt(i++) != '.' || i == path.length())
+                throw new IllegalArgumentException("Invalid reference path: " + path);
         }
+        return parts;
+    }
+
+    private static boolean pathChar(char c) {
+        return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+                || c == '_' || c == '$' || c == '-';
+    }
+
+    private static Integer index(PathPart part) {
+        if (part.index || part.value.chars().allMatch(Character::isDigit)) {
+            try { return Integer.valueOf(part.value); }
+            catch (NumberFormatException ignored) { return -1; }
+        }
+        return null;
+    }
+
+    private static boolean structured(Object value) {
+        return value instanceof StructuredMap || value instanceof StructuredList || value != null && value.getClass().isArray();
+    }
+
+    private static Object structuredValue(Object value, PathPart part) {
+        if (value instanceof StructuredMap map)
+            return !part.index && map.containsKey(part.value) ? map.get(part.value) : MISSING;
+        Integer position = index(part);
+        if (position == null) return MISSING;
+        if (value instanceof StructuredList list)
+            return position >= 0 && position < list.size() ? list.get(position) : MISSING;
+        if (value != null && value.getClass().isArray())
+            return position >= 0 && position < Array.getLength(value) ? Array.get(value, position) : MISSING;
+        return MISSING;
+    }
+
+    private Object reference(String path, String original, Scope scope) throws ReflectiveOperationException {
+        List<PathPart> parts = pathParts(path);
+        if (parts.isEmpty()) throw new IllegalArgumentException("Invalid reference path: " + original);
+        Scope binding = scope.find(parts.get(0).value);
+        if (binding == null) {
+            if (parts.size() == 1) return scope.get(parts.get(0).value);
+            if (parts.stream().anyMatch(PathPart::index)) throw new IllegalArgumentException("Invalid reference path: " + original);
+            return read(target(path, scope));
+        }
+        Object value = binding.values.get(parts.get(0).value);
+        for (int i = 1; i < parts.size(); i++) {
+            value = await(value, scope);
+            PathPart part = parts.get(i);
+            if (structured(value)) {
+                value = structuredValue(value, part);
+                if (value == MISSING || value == null && i + 1 < parts.size()) return original;
+            } else if (part.index) {
+                throw new IllegalArgumentException("Invalid reference path: " + original);
+            } else {
+                if (value == null) throw new IllegalArgumentException("Null receiver");
+                value = read(new Target(value.getClass(), value, part.value));
+            }
+        }
+        return value;
+    }
+
+    private Target target(String path, Scope scope) throws ReflectiveOperationException {
+        List<PathPart> parsed = pathParts(path);
+        String[] parts = parsed.stream().map(PathPart::value).toArray(String[]::new);
+        if (parts.length < 2) throw new IllegalArgumentException("Expected member path: " + path);
         Object receiver = null;
         Class<?> owner = null;
         int i = 1;
@@ -234,6 +313,11 @@ public final class NativeEvaluate {
         if (binding != null) {
             receiver = binding.values.get(parts[0]);
         } else {
+            if (parsed.stream().anyMatch(PathPart::index)) throw new IllegalArgumentException("Invalid member path: " + path);
+            for (String part : parts) {
+                if (!IDENTIFIER.matcher(part).matches())
+                    throw new IllegalArgumentException("Invalid member path: " + path);
+            }
             // Find the longest authorized class prefix without initializing it.
             int end = path.length();
             for (i = parts.length - 1; i > 0; i--) {
@@ -245,6 +329,29 @@ public final class NativeEvaluate {
             }
             if (owner == null) throw new SecurityException("Unauthorized class path: " + path);
         }
+        if (binding != null) {
+            for (i = 1; i < parts.length; i++) {
+                PathPart part = parsed.get(i);
+                if (i == parts.length - 1) {
+                    if (part.index || !IDENTIFIER.matcher(part.value).matches())
+                        throw new IllegalArgumentException("Invalid member path: " + path);
+                    receiver = await(receiver, scope);
+                    if (receiver == null) throw new IllegalArgumentException("Null receiver");
+                    return new Target(receiver.getClass(), receiver, part.value);
+                }
+                receiver = await(receiver, scope);
+                if (structured(receiver)) {
+                    receiver = structuredValue(receiver, part);
+                    if (receiver == MISSING) throw new IllegalArgumentException("Invalid member path: " + path);
+                } else {
+                    if (part.index) throw new IllegalArgumentException("Invalid member path: " + path);
+                    if (receiver == null) throw new IllegalArgumentException("Null receiver");
+                    receiver = read(new Target(receiver.getClass(), receiver, part.value));
+                }
+            }
+            throw new IllegalArgumentException("Expected member path: " + path);
+        }
+        if (parsed.stream().anyMatch(PathPart::index)) throw new IllegalArgumentException("Invalid member path: " + path);
         for (; i < parts.length; i++) {
             if (owner == null) {
                 receiver = await(receiver, scope);
@@ -272,7 +379,7 @@ public final class NativeEvaluate {
         scope.tasks.check();
         if (ast instanceof String s && s.startsWith("$")) {
             String path = s.substring(1);
-            return path.contains(".") ? read(target(path,scope)) : scope.get(path);
+            return reference(path, s, scope);
         }
         if (ast instanceof Map<?,?> map) {
             if (map.size() == 1 && map.containsKey("$main")) {
@@ -288,7 +395,7 @@ public final class NativeEvaluate {
                 return function(nested.get("$function"), scope, true);
             }
             Scope local = new Scope(scope);
-            Map<String,Object> result = new LinkedHashMap<>();
+            Map<String,Object> result = new StructuredMap();
             for (var entry : map.entrySet()) {
                 if (!(entry.getKey() instanceof String))
                     throw new IllegalArgumentException("AST map keys must be strings");
@@ -306,7 +413,7 @@ public final class NativeEvaluate {
             return result;
         }
         if (ast instanceof List<?> list) {
-            List<Object> result = new ArrayList<>();
+            List<Object> result = new StructuredList();
             for (Object item : list) result.add(eval(item, scope));
             for (int i = 0; i < result.size(); i++) result.set(i, await(result.get(i), scope));
             return result;

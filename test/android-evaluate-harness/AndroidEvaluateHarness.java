@@ -19,7 +19,7 @@ public final class AndroidEvaluateHarness {
     private static int currentPassed;
     private static int currentErrors;
     private static int proposedPassed;
-    private static int proposedExpectedFailures;
+    private static int proposedExpectedErrors;
     private static int nativePassed;
 
     public static void main(String[] args) throws Exception {
@@ -32,8 +32,8 @@ public final class AndroidEvaluateHarness {
         runProposedCases(list(fixture.get("proposedStructuredReferences"), "proposed cases"));
         runNativeRegressions();
         System.out.printf("Android evaluator harness: current %d pass (%d expected errors); " +
-                "structured %d pass, %d expected gaps; Android regressions %d pass; unexpected %d.%n",
-                currentPassed, currentErrors, proposedPassed, proposedExpectedFailures, nativePassed, unexpected);
+                "structured %d pass, %d expected errors; Android regressions %d pass; unexpected %d.%n",
+                currentPassed, currentErrors, proposedPassed, proposedExpectedErrors, nativePassed, unexpected);
         if (unexpected != 0) throw new AssertionError("Android evaluator harness had " + unexpected + " unexpected failures");
     }
 
@@ -72,14 +72,12 @@ public final class AndroidEvaluateHarness {
         for (Object raw : cases) {
             Map<?, ?> item = asMap(raw, "proposed fixture case");
             String id = string(item.get("id"), "proposed case id");
-            if (item.containsKey("windowsExpectedFailure")) {
+            if (item.containsKey("expectedError")) {
+                Map<?, ?> expected = asMap(item.get("expectedError"), id + " expectedError");
+                String expectedType = androidException(string(expected.get("windows"), id + " Windows error"));
                 Throwable error = evaluateError(evaluator, item.get("ast"), Map.of());
-                String expectedType = androidException(string(item.get("windowsExpectedFailure"), id + " expected failure"));
-                if (error != null && error.getClass().getSimpleName().equals(expectedType)) {
-                    proposedExpectedFailures++;
-                } else {
-                    fail("proposed " + id + ": expected Android " + expectedType + ", got " + describe(error));
-                }
+                if (error != null && error.getClass().getSimpleName().equals(expectedType)) proposedExpectedErrors++;
+                else fail("proposed " + id + ": expected Android " + expectedType + ", got " + describe(error));
             } else {
                 try {
                     Object actual = evaluator.evaluate(item.get("ast"));
@@ -96,7 +94,7 @@ public final class AndroidEvaluateHarness {
         String type = NativeFixture.class.getName();
         String callback = IntMapper.class.getName();
         Set<String> grants = Set.of(type, type + ".staticEcho", type + ".add", type + ".value",
-                type + ".invoke", callback, callback + ".apply");
+                type + ".invoke", type + ".nativeMap", callback, callback + ".apply");
         NativeEvaluate evaluator = new NativeEvaluate(grants);
 
         nativeCheck("authorized static method", () -> {
@@ -115,6 +113,55 @@ public final class AndroidEvaluateHarness {
                     "$fixture.value", 8, "result", "$fixture.value"));
             return result instanceof Map<?, ?> values && equal(values.get("result"), 8);
         });
+
+        nativeCheck("mixed structured and authorized native traversal", () -> {
+            Object result = evaluator.evaluate(map("data", map("box", map("$" + type, List.of(6))),
+                    "result", "$data.box.value"));
+            return result instanceof Map<?, ?> values && equal(values.get("result"), 6);
+        });
+
+        nativeCheck("mixed structured native invocation", () -> {
+            Object result = evaluator.evaluate(map("data", map("box", map("$" + type, List.of(6))),
+                    "result", map("$data.box.add", List.of(4))));
+            return result instanceof Map<?, ?> values && equal(values.get("result"), 10);
+        });
+
+        nativeCheck("mixed structured native authorization remains enforced", () -> {
+            NativeEvaluate denied = new NativeEvaluate(Set.of(type));
+            return evaluateError(denied, map("data", map("box", map("$" + type, List.of(6))),
+                    "result", "$data.box.value"), Map.of()) instanceof SecurityException;
+        });
+
+        nativeCheck("native collection binding is not treated as structured AST", () -> {
+            Map<String, Object> nativeMap = new LinkedHashMap<>();
+            nativeMap.put("value", 8);
+            return evaluateError(new NativeEvaluate(Set.of()), "$native.value", Map.of("native", nativeMap))
+                    instanceof SecurityException;
+        });
+
+        nativeCheck("native-returned collection remains behind reflection authorization", () ->
+                evaluateError(evaluator, map("fixture", map("$" + type, List.of()),
+                        "native", map("$fixture.nativeMap", List.of()), "result", "$native.value"), Map.of())
+                        instanceof SecurityException);
+
+        nativeCheck("terminal structured null is preserved", () -> {
+            Object result = evaluator.evaluate(map("data", map("value", null), "result", "$data.value"));
+            return result instanceof Map<?, ?> values && values.containsKey("result") && values.get("result") == null;
+        });
+
+        nativeCheck("dotted numeric array index", () -> {
+            Object result = evaluator.evaluate(map("items", List.of("zero", "one"), "result", "$items.1"));
+            return result instanceof Map<?, ?> values && "one".equals(values.get("result"));
+        });
+
+        nativeCheck("native array index", () -> {
+            Object result = evaluator.evaluate("$items[1]", Map.of("items", new int[]{3, 7}));
+            return equal(result, 7);
+        });
+
+        nativeCheck("malformed reference path is rejected", () ->
+                evaluateError(new NativeEvaluate(Set.of()), "$data..name", Map.of("data", Map.of()))
+                        instanceof IllegalArgumentException);
 
         nativeCheck("unauthorized native access", () -> evaluateError(new NativeEvaluate(Set.of()),
                 map("$" + type + ".staticEcho", List.of("denied")), Map.of()) instanceof SecurityException);
@@ -253,6 +300,7 @@ public final class AndroidEvaluateHarness {
         public NativeFixture(int value) { this.value = value; }
         public static String staticEcho(String value) { return value; }
         public int add(int value) { return this.value + value; }
+        public Map<String, Object> nativeMap() { return Map.of("value", 8); }
         public int invoke(IntMapper mapper, int value) { return mapper.apply(value); }
     }
 
