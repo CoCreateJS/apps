@@ -24,6 +24,35 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 
 Application settings are resolved through `@cocreate/config` using the `apps` property in `CoCreate.config.js`, global configuration and environment values. Preparation and platform dispatch request required settings through Config's prompting interface. Configure `apps.platforms` with per-platform `enabled` flags. Pass an explicit target (for example, `npm run apps:setup -- android`) to override platform selection.
 
+### Native artwork discovery
+
+Native packaging consumers choose and validate only the artwork required by their target. Use `selectManifestResources()` to select an exact-size, purpose-compatible declaration from the prepared manifest's standard `icons` or `screenshots` collection. When no suitable declaration exists, a consumer may construct a declaration for the canonical path below and pass it to `resolveManifestResource()`. Neither helper scans directories. A canonical declaration can also be resolved when `app.json` has no `webManifest` property.
+
+```js
+const candidates = selectManifestResources(manifest?.icons, {
+	sizes: '512x512', purpose: 'any', type: 'image/png', icon: true
+});
+const canonical = {
+	src: '/assets/images/icons/512x512.png', sizes: '512x512', type: 'image/png'
+};
+let artwork;
+for (const declaration of candidates) {
+	artwork = await resolveManifestResource(webRoot, webManifestPath ?? 'app.json', declaration, {
+		type: 'image/png', dimensions: { width: 512, height: 512 }
+	});
+	if (artwork) break;
+}
+if (!artwork) artwork = await resolveManifestResource(webRoot, 'app.json', canonical, {
+	required: true, type: 'image/png', dimensions: { width: 512, height: 512 }
+});
+```
+
+Use the same resolver for required native-only roles by constructing a root-relative declaration, for example `/assets/images/icons/432x432-foreground.png` or `/assets/images/store/1024x500-google-play-feature.png`, with the role's exact dimensions. Missing optional declarations resolve to `undefined`; missing required files produce an error. Unsafe paths and symlinks remain errors. Resolve one role at a time so unrelated missing artwork does not block another package target.
+
+Canonical standard icon names use `assets/images/icons/{width}x{height}.png` (including 44, 50, 63, 75, 100, 150, 192, 200, 512, and 1024 pixel variants). The existing maskable icon remains `assets/images/icons/512x512-maskable.png`. The specialized Android foreground is `assets/images/icons/432x432-foreground.png`, and the Google Play feature graphic is `assets/images/store/1024x500-google-play-feature.png`. Screenshot conventions retain `screenshot-mobile-1.png`, `screenshot-mobile-2.png`, `screenshot-desktop-1.png`, `screenshot-iphone-1179x2556.png`, and `screenshot-ipad-2064x2752.png` under `assets/images/screenshots/`. Consumers address these paths directly; they do not scan the directory. No platform directory hierarchy or additional artwork configuration is required.
+
+`selectWebArtwork()` remains the preparation-time compatibility path for `app.json.icon` and `app.json.maskableIcon`; it selects the largest valid standard web icon. Native consumers with exact requirements should use the declaration selector and resolver directly rather than treating those compatibility fields as an inventory. PNG checks inspect the signature and IHDR dimensions, not complete decoding, transparency, or full-file integrity. No artwork is generated or transformed by these discovery helpers.
+
 The host projects remain to be implemented under `src/native/<platform>`. Build commands identify missing projects rather than claiming setup has made an app build possible.
 
 Android command-line tools are checksum-pinned in `android/setup-linux.sh`. Setup does not silently accept SDK licenses. Host project SDK/plugin versions will be pinned with the projects. Use `JAVA_HOME`/`ANDROID_SDK_ROOT` to select installed tools; invalid JAVA_HOME is reported explicitly.
