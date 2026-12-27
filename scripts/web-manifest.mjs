@@ -137,7 +137,7 @@ function parseSizes(value) {
 }
 
 // Select declaration candidates only; consumers resolve and validate their files.
-export function selectManifestResources(resources, { sizes, purpose, type, largest = false } = {}) {
+export function selectManifestResources(resources, { sizes, purpose, type, largest = false, icon = false } = {}) {
  if (!Array.isArray(resources)) return [];
  const requestedSizes = sizes === undefined ? undefined : parseSizes(sizes);
  if (sizes !== undefined && (!requestedSizes?.length || requestedSizes.some(size => size.value === 'any'))) return [];
@@ -145,14 +145,15 @@ export function selectManifestResources(resources, { sizes, purpose, type, large
  if (purpose !== undefined && !['any', 'maskable', 'monochrome'].includes(purpose)) return [];
  const matches = [];
  for (const [order, resource] of resources.entries()) {
-  if (!resource || typeof resource !== 'object' || Array.isArray(resource)) continue;
+  if (!resource || typeof resource !== 'object' || Array.isArray(resource) ||
+      typeof resource.src !== 'string' || !resource.src.trim()) continue;
   if (type !== undefined && resource.type !== undefined &&
       (typeof resource.type !== 'string' || resource.type.toLowerCase() !== type.toLowerCase())) continue;
-  if (purpose !== undefined) {
+  if (icon || purpose !== undefined) {
    const declared = resource.purpose === undefined ? ['any']
     : typeof resource.purpose === 'string' ? resource.purpose.trim().split(/\s+/) : [];
    const purposes = declared.filter(value => ['any', 'maskable', 'monochrome'].includes(value));
-   if (!purposes.includes(purpose)) continue;
+   if (!purposes.length || (purpose !== undefined && !purposes.includes(purpose))) continue;
   }
   const hasSizes = Object.hasOwn(resource, 'sizes');
   const declared = hasSizes ? parseSizes(resource.sizes) : [];
@@ -170,7 +171,7 @@ export async function selectWebArtwork(root, manifestPath, manifest) {
  const selected = {};
  if (!Array.isArray(manifest?.icons)) return selected;
  for (const [purpose, property] of [['any', 'icon'], ['maskable', 'maskableIcon']]) {
-  for (const icon of selectManifestResources(manifest.icons, { purpose, type: 'image/png', largest: true })) {
+  for (const icon of selectManifestResources(manifest.icons, { purpose, type: 'image/png', largest: true, icon: true })) {
    const resolved = await resolveManifestResource(root, manifestPath, icon, { type: 'image/png' });
    if (!resolved || resolved.width !== resolved.height) continue;
    selected[property] = resolved.path;
