@@ -106,9 +106,10 @@ compile_fixture() {
 run_fixture() {
 	local name="$1"
 	local executable="$2"
+	shift 2
 	local status=0
 	printf '\n==> Run %s\n' "$name"
-	if "$executable"; then
+	if "$executable" "$@"; then
 		PASSED=$((PASSED + 1))
 		return 0
 	else
@@ -137,7 +138,8 @@ compile_fixture "Swift evaluator fixture" \
 	"${EVALUATOR_SOURCES[@]}" \
 	"$REPO_ROOT/test/ios-native-evaluator/NativeEvaluatorValidation.swift" \
 	"$ADAPTER_OBJECT" -framework Foundation -o "$EVALUATOR_FIXTURE"
-run_fixture "Swift evaluator fixture" "$EVALUATOR_FIXTURE"
+run_fixture "Swift evaluator fixture" "$EVALUATOR_FIXTURE" \
+	"$REPO_ROOT/test/native-ast-conformance.json"
 
 AUTHORIZATION_FIXTURE="$WORK_DIR/authorization-validation"
 compile_fixture "Swift authorization fixture" \

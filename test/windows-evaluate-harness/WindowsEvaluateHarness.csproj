@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../native-ast-conformance.json" Link="native-ast-conformance.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../src/native/windows/NativeEvaluate.cs" Link="NativeEvaluate.cs" />
     <Compile Include="../../src/native/windows/NativeConfig.cs" Link="NativeConfig.cs" />
     <Compile Include="../../src/native/windows/NativeDispatcher.cs" Link="NativeDispatcher.cs" />

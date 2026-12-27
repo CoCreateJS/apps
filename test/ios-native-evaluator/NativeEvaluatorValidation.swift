@@ -3,6 +3,10 @@ import Foundation
 @main
 struct NativeEvaluatorValidation {
     static func main() async throws {
+        guard CommandLine.arguments.count == 2 else {
+            fatalError("Expected shared native AST conformance fixture path")
+        }
+        try await runSharedConformance(at: URL(fileURLWithPath: CommandLine.arguments[1]))
         try await NativeEvaluate().withValidationIsolation { evaluator in
             try decoderPreservesOrderAndValues()
             try await evaluatorResolvesOrderedBindings(evaluator)
@@ -34,6 +38,114 @@ struct NativeEvaluatorValidation {
             try await evaluatorSupportsConcurrentAsyncRootsAndResponses(evaluator)
         }
         print("NativeEvaluatorValidation passed: 21 existing and 7 asynchronous scenario groups")
+    }
+
+    private static func runSharedConformance(at url: URL) async throws {
+        let source = try String(contentsOf: url, encoding: .utf8)
+        try await NativeEvaluate().withValidationIsolation { evaluator in
+            guard case .object(let fixture) = try NativeASTDecoder.decode(source),
+                  case .string("cocreate-native-ast-conformance/v1")? = fixture.last(where: { $0.key == "format" })?.value,
+                  case .array(let cases)? = fixture.last(where: { $0.key == "cases" })?.value,
+                  case .array(let proposed)? = fixture.last(where: { $0.key == "proposedStructuredReferences" })?.value else {
+                fatalError("Invalid shared native AST conformance fixture")
+            }
+            for item in cases {
+                guard case .object(let fields) = item,
+                      case .string(let name)? = fields.last(where: { $0.key == "id" })?.value,
+                      let ast = fields.last(where: { $0.key == "ast" })?.value else {
+                    fatalError("Invalid shared conformance case")
+                }
+                if let errorObject = fields.last(where: { $0.key == "expectedError" })?.value {
+                    guard case .object(let errors) = errorObject,
+                          case .string(let expectedCode)? = errors.last(where: { $0.key == "ios" })?.value else {
+                        fatalError("Invalid shared error expectation: \(name)")
+                    }
+                    do {
+                        _ = try await evaluator.evaluate(ast)
+                        fatalError("Expected \(expectedCode): shared fixture \(name)")
+                    } catch let error as NativeExecutionError {
+                        require(error.code == expectedCode, "shared conformance \(name) error classification")
+                    }
+                    continue
+                }
+                guard let expected = fields.last(where: { $0.key == "expected" })?.value else {
+                    fatalError("Missing expected result: \(name)")
+                }
+                let bindings = fields.last(where: { $0.key == "initialBindings" })?.value
+                let actual = try await evaluator.evaluate(ast, initialBindings: fixtureBindings(bindings))
+                require(fixtureMatches(actual, expected), "shared conformance \(name)")
+            }
+
+            var expectedDifferences = 0
+            for item in proposed {
+                guard case .object(let fields) = item,
+                      case .string(let name)? = fields.last(where: { $0.key == "id" })?.value,
+                      let ast = fields.last(where: { $0.key == "ast" })?.value else {
+                    fatalError("Invalid proposed structured reference case")
+                }
+                if let expectedError = fields.last(where: { $0.key == "expectedError" })?.value {
+                    guard case .object(let errors) = expectedError,
+                          case .string(let expectedCode)? = errors.last(where: { $0.key == "ios" })?.value else {
+                        fatalError("Invalid proposed error expectation: \(name)")
+                    }
+                    do {
+                        _ = try await evaluator.evaluate(ast)
+                        fatalError("Expected \(expectedCode): proposed structured reference \(name)")
+                    } catch let error as NativeExecutionError {
+                        require(error.code == expectedCode, "proposed structured reference \(name) error classification")
+                    }
+                } else if case .string(let expectedCode)? = fields.last(where: { $0.key == "iosExpectedFailure" })?.value {
+                    do {
+                        _ = try await evaluator.evaluate(ast)
+                        fatalError("Expected current iOS difference \(expectedCode): proposed structured reference \(name)")
+                    } catch let error as NativeExecutionError {
+                        require(error.code == expectedCode, "proposed structured reference \(name) current iOS classification")
+                        expectedDifferences += 1
+                    }
+                } else if let expected = fields.last(where: { $0.key == "expected" })?.value {
+                    let actual = try await evaluator.evaluate(ast)
+                    require(fixtureMatches(actual, expected), "proposed structured reference \(name)")
+                } else {
+                    fatalError("Proposed structured reference has no expectation: \(name)")
+                }
+            }
+            print("Shared AST fixture passed: \(cases.count) current cases; \(proposed.count - expectedDifferences) proposed cases matched; " +
+                  "\(expectedDifferences) documented missing-reference differences reproduced")
+        }
+    }
+
+    private static func fixtureBindings(_ value: NativeASTValue?) -> [String: Any] {
+        guard case .object(let entries)? = value else { return [:] }
+        return Dictionary(uniqueKeysWithValues: entries.map { ($0.key, fixtureObject($0.value)) })
+    }
+
+    private static func fixtureObject(_ value: NativeASTValue) -> Any {
+        switch value {
+        case .null: return NSNull()
+        case .boolean(let value): return value
+        case .number(let value): return value
+        case .string(let value): return value
+        case .array(let values): return values.map(fixtureObject)
+        case .object(let entries):
+            return Dictionary(uniqueKeysWithValues: entries.map { ($0.key, fixtureObject($0.value)) })
+        }
+    }
+
+    private static func fixtureMatches(_ actual: Any?, _ expected: NativeASTValue) -> Bool {
+        switch expected {
+        case .null: return actual == nil || actual is NSNull
+        case .boolean(let value):
+            guard let number = actual as? NSNumber else { return false }
+            return CFGetTypeID(number) == CFBooleanGetTypeID() && number.boolValue == value
+        case .number(let value): return (actual as? NSNumber)?.doubleValue == value.doubleValue
+        case .string(let value): return actual as? String == value
+        case .array(let values):
+            guard let actualValues = actual as? [Any], actualValues.count == values.count else { return false }
+            return zip(actualValues, values).allSatisfy { fixtureMatches($0.0, $0.1) }
+        case .object(let entries):
+            guard let actualValues = actual as? [String: Any], actualValues.count == entries.count else { return false }
+            return entries.allSatisfy { fixtureMatches(actualValues[$0.key], $0.value) }
+        }
     }
 
     private static func decoderPreservesOrderAndValues() throws {

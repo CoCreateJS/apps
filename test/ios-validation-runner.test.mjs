@@ -42,6 +42,7 @@ else
 	{
 		printf '#!/usr/bin/env bash\\n'
 		printf 'echo "mock fixture executed: %s"\\n' "$name"
+		printf 'echo "fixture args: $*" >> "$IOS_VALIDATE_MOCK_LOG"\\n'
 		printf '[[ "\${IOS_VALIDATE_MOCK_FAIL_EXEC:-}" != "%s" ]] || exit 33\\n' "$name"
 	} > "$output"
 	chmod +x "$output"
@@ -112,6 +113,7 @@ for (const [mode, expectedFlag] of [
 		assert.match(commands, /NativeAuthorizationValidation\.swift/);
 		assert.match(commands, /NativeRequestsValidation\.swift/);
 		assert.match(commands, /NativeInvocationEvaluatorValidation\.swift/);
+		assert.match(commands, /test\/native-ast-conformance\.json/);
 		assert.deepEqual(fs.readdirSync(mock.work), [], 'fixture artifacts are removed after success');
 	});
 }
@@ -213,6 +215,7 @@ test('remote validation script rejects missing, mismatched, and dirty checkouts'
 	fs.mkdirSync(path.join(remote, 'scripts/ios'), { recursive: true });
 	fs.mkdirSync(path.join(remote, 'src/native/ios/App'), { recursive: true });
 	fs.mkdirSync(path.join(remote, 'test/ios-native-evaluator'), { recursive: true });
+	fs.mkdirSync(path.join(remote, 'test'), { recursive: true });
 	fs.mkdirSync(path.join(remote, 'test/ios-native-authorization'), { recursive: true });
 	fs.mkdirSync(path.join(remote, 'test/ios-native-requests'), { recursive: true });
 	fs.mkdirSync(path.join(remote, 'test/ios-native-invocation'), { recursive: true });
@@ -224,6 +227,7 @@ test('remote validation script rejects missing, mismatched, and dirty checkouts'
 		'src/native/ios/App/NativeEvaluate.swift', 'src/native/ios/App/NativeInvocationAdapter.m',
 		'src/native/ios/App/NativeInvocationBridgingHeader.h',
 		'test/ios-native-evaluator/NativeEvaluatorValidation.swift',
+		'test/native-ast-conformance.json',
 		'test/ios-native-authorization/NativeAuthorizationValidation.swift',
 		'test/ios-native-requests/NativeRequestsValidation.swift',
 		'test/ios-native-invocation/NativeInvocationValidation.m',

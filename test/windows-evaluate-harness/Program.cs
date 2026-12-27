@@ -862,6 +862,7 @@ await MemberLookupValidation.Run();
 await DelegateValidation.Run();
 await TypeResolutionValidation.Run();
 await AsyncResultValidation.Run();
+await RunSharedConformanceAsync();
 
 static IEnumerable<string> Grants(params (Type Type, string Member)[] members)
 {
@@ -921,3 +922,83 @@ static async Task AssertThrows<T>(Func<Task> action, string name) where T : Exce
     catch (T) { return; }
     throw new InvalidOperationException($"Expected {typeof(T).Name}: {name}");
 }
+
+static async Task RunSharedConformanceAsync()
+{
+    using var document = JsonDocument.Parse(await File.ReadAllTextAsync(
+        Path.Combine(AppContext.BaseDirectory, "native-ast-conformance.json")));
+    var root = document.RootElement;
+    Assert(root.GetProperty("format").GetString() == "cocreate-native-ast-conformance/v1",
+        "shared conformance fixture format");
+    var evaluator = new NativeEvaluate();
+    var passed = 0;
+    foreach (var item in root.GetProperty("cases").EnumerateArray())
+    {
+        var name = item.GetProperty("id").GetString()!;
+        var ast = FixtureValue(item.GetProperty("ast"));
+        IReadOnlyDictionary<string, object?> bindings = item.TryGetProperty("initialBindings", out var bindingElement)
+            ? (IReadOnlyDictionary<string, object?>)FixtureValue(bindingElement)!
+            : new Dictionary<string, object?>();
+        if (item.TryGetProperty("expectedError", out var errorElement))
+        {
+            var expected = errorElement.GetProperty("windows").GetString();
+            try
+            {
+                _ = await evaluator.EvaluateAsync(ast, bindings);
+                throw new InvalidOperationException($"Expected {expected}: shared fixture {name}");
+            }
+            catch (Exception error) when (error.GetType().Name == expected)
+            {
+                passed++;
+            }
+            continue;
+        }
+        var actual = await evaluator.EvaluateAsync(ast, bindings);
+        Assert(DeepEquals(actual, FixtureValue(item.GetProperty("expected"))),
+            $"shared conformance {name}");
+        passed++;
+    }
+
+    var expectedFailures = 0;
+    var proposedPassed = 0;
+    foreach (var item in root.GetProperty("proposedStructuredReferences").EnumerateArray())
+    {
+        var name = item.GetProperty("id").GetString()!;
+        var expectedException = item.TryGetProperty("windowsExpectedFailure", out var failureElement)
+            ? failureElement.GetString()
+            : null;
+        var ast = FixtureValue(item.GetProperty("ast"));
+        if (expectedException is null)
+        {
+            Assert(DeepEquals(await evaluator.EvaluateAsync(ast), FixtureValue(item.GetProperty("expected"))),
+                $"proposed structured reference {name}");
+            proposedPassed++;
+            continue;
+        }
+        try
+        {
+            _ = await evaluator.EvaluateAsync(ast);
+            throw new InvalidOperationException($"Expected {expectedException}: proposed structured reference {name}");
+        }
+        catch (Exception error) when (error.GetType().Name == expectedException)
+        {
+            expectedFailures++;
+        }
+    }
+    Console.WriteLine($"Shared AST fixture: {passed} current cases passed, {proposedPassed} structured-reference cases passed, " +
+        $"{expectedFailures} documented Windows structured-reference gaps reproduced.");
+}
+
+static object? FixtureValue(JsonElement value) => value.ValueKind switch
+{
+    JsonValueKind.Null => null,
+    JsonValueKind.True => true,
+    JsonValueKind.False => false,
+    JsonValueKind.String => value.GetString(),
+    JsonValueKind.Number when value.TryGetInt64(out var integer) => integer,
+    JsonValueKind.Number => value.GetDouble(),
+    JsonValueKind.Array => value.EnumerateArray().Select(FixtureValue).ToList(),
+    JsonValueKind.Object => value.EnumerateObject().ToDictionary(
+        item => item.Name, item => FixtureValue(item.Value), StringComparer.Ordinal),
+    _ => throw new InvalidOperationException($"Unsupported fixture JSON token: {value.ValueKind}")
+};

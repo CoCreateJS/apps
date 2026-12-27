@@ -38,6 +38,7 @@ REQUIRED_FILES=(
 	src/native/ios/App/NativeInvocationAdapter.m
 	src/native/ios/App/NativeInvocationBridgingHeader.h
 	test/ios-native-evaluator/NativeEvaluatorValidation.swift
+	test/native-ast-conformance.json
 	test/ios-native-authorization/NativeAuthorizationValidation.swift
 	test/ios-native-requests/NativeRequestsValidation.swift
 	test/ios-native-invocation/NativeInvocationValidation.m
