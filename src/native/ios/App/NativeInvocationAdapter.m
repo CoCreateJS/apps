@@ -154,7 +154,7 @@ static BOOL TypeMatches(const char *actual, const char *expected) {
 static BOOL SignatureMatches(NSMethodSignature *signature, const NativeReviewedSignature *review) {
     if (signature.numberOfArguments != review->argumentCount + 2 ||
         !TypeMatches(signature.methodReturnType, review->returnType)) return NO;
-    if (!TypeMatches([signature getArgumentTypeAtIndex:0], review->classMethod ? @encode(Class) : @encode(id)) ||
+    if (!TypeMatches([signature getArgumentTypeAtIndex:0], @encode(id)) ||
         !TypeMatches([signature getArgumentTypeAtIndex:1], @encode(SEL))) return NO;
     for (NSUInteger index = 0; index < review->argumentCount; index++) {
         if (!TypeMatches([signature getArgumentTypeAtIndex:index + 2], review->argumentTypes[index])) return NO;
