@@ -66,7 +66,6 @@ export function collectIOSDiagnostics({ repoRoot = root, host = process.platform
 	const schemeStatus = configuredProject ? (projectStatus === 'available' ? 'unverified' : projectStatus) : (fs.existsSync(schemePath) ? 'available' : 'missing');
 	const nativeBundle = fs.existsSync(path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js'));
 	const prepared = inspectPreparedApp(repoRoot, app);
-	const artworkGenerator = fs.existsSync(path.join(repoRoot, 'scripts/ios/generate-app-icon.swift'));
 	const signing = {
 		developmentTeam: typeof env.COCREATE_IOS_DEVELOPMENT_TEAM === 'string' && env.COCREATE_IOS_DEVELOPMENT_TEAM.length > 0,
 		codeSignStyle: env.COCREATE_IOS_CODE_SIGN_STYLE || 'Automatic',
@@ -112,7 +111,7 @@ export function collectIOSDiagnostics({ repoRoot = root, host = process.platform
 		},
 		project: { directory: fs.existsSync(projectDirectory), selectedProject: projectStatus, scheme, schemeStatus },
 		assets: { nativeBundle, prepared },
-		artwork: { generator: artworkGenerator, swiftAvailable: swift.available, configuredIcon: typeof app?.icon === 'string' && app.icon.length > 0, source: prepared.icon || 'unprepared' },
+		artwork: { generator: false, strategy: 'exact-1024x1024-png', swiftAvailable: swift.available, configuredIcon: typeof app?.icon === 'string' && app.icon.length > 0, source: prepared.icon || 'unprepared' },
 		signing: {
 			configuration: signingConfiguration === 'invalid' ? 'invalid' : (signingConfigured ? 'valid' : 'not-configured'),
 			...signing,

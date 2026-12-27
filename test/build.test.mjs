@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
 import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
-import { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry, resolveIconSource } from '../scripts/ios/build-metadata.mjs';
+import { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry } from '../scripts/ios/build-metadata.mjs';
 import { createAssetCatalog } from '../scripts/ios/prepare-icon.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -240,7 +240,6 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
  assert.deepEqual(JSON.parse(await fs.readFile(firstOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: first.appId, APP_DISPLAY_NAME: first.name,
   MARKETING_VERSION: first.version, CURRENT_PROJECT_VERSION: '1', CODE_SIGNING_ALLOWED: 'NO', CODE_SIGNING_REQUIRED: 'NO', CODE_SIGN_IDENTITY: '', COCREATE_APPS_ASSETS: firstRoot,
-  COCREATE_IOS_ICON_SOURCE: path.join(firstRoot, 'images/icon.png'),
   COCREATE_IOS_BUILD_ROOT: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator'),
   COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets'),
   COCREATE_IOS_DERIVED_DATA: path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'DerivedData'),
@@ -250,7 +249,6 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
  assert.deepEqual(JSON.parse(await fs.readFile(secondOutput, 'utf8')), {
   PRODUCT_BUNDLE_IDENTIFIER: second.appId, APP_DISPLAY_NAME: second.name,
   MARKETING_VERSION: second.version, CURRENT_PROJECT_VERSION: '1', CODE_SIGNING_ALLOWED: 'NO', CODE_SIGNING_REQUIRED: 'NO', CODE_SIGN_IDENTITY: '', COCREATE_APPS_ASSETS: secondRoot,
-  COCREATE_IOS_ICON_SOURCE: '',
   COCREATE_IOS_BUILD_ROOT: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator'),
   COCREATE_IOS_ASSET_CATALOG: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets'),
   COCREATE_IOS_DERIVED_DATA: path.join(root, 'build/ios/apps', second.appId, second.version, 'build-1', 'Debug', 'simulator', 'DerivedData'),
@@ -265,7 +263,6 @@ test('iOS metadata files isolate applications and preserve prepared app.json', a
  assert.deepEqual(encoded.stdout.toString().split('\0').filter(Boolean), [
   `PRODUCT_BUNDLE_IDENTIFIER=${first.appId}`, `APP_DISPLAY_NAME=${first.name}`,
   `MARKETING_VERSION=${first.version}`, 'CURRENT_PROJECT_VERSION=1', 'CODE_SIGNING_ALLOWED=NO', 'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGN_IDENTITY=', `COCREATE_APPS_ASSETS=${firstRoot}`,
-  `COCREATE_IOS_ICON_SOURCE=${path.join(firstRoot, 'images/icon.png')}`,
   `COCREATE_IOS_BUILD_ROOT=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator')}`,
   `COCREATE_IOS_ASSET_CATALOG=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'Assets.xcassets')}`,
   `COCREATE_IOS_DERIVED_DATA=${path.join(root, 'build/ios/apps', first.appId, first.version, 'build-1', 'Debug', 'simulator', 'DerivedData')}`,
@@ -348,17 +345,6 @@ test('iOS build locks serialize identical builds and shared explicit output over
  assert.equal(conflict.status, 0, conflict.stderr);
 });
 
-test('iOS artwork paths are confined to prepared assets and invalid configured artwork fails', async t => {
- const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-artwork-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
- await fs.mkdir(path.join(temp, 'images')); await fs.writeFile(path.join(temp, 'images/icon.png'), 'fixture');
- assert.equal(await resolveIconSource(temp, 'images/icon.png'), path.join(temp, 'images/icon.png'));
- assert.equal(await resolveIconSource(temp, undefined), '');
- for (const value of ['../outside.png', '/outside.png', 'missing.png']) await assert.rejects(resolveIconSource(temp, value));
- const outside = path.join(os.tmpdir(), `apps-ios-icon-link-${process.pid}`); await fs.writeFile(outside, 'outside');
- try { await fs.symlink(outside, path.join(temp, 'escape.png')); await assert.rejects(resolveIconSource(temp, 'escape.png')); }
- finally { await fs.rm(outside, { force: true }); }
-});
-
 test('iOS asset catalog generation is isolated, deterministic, and clears prior artwork', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-catalog-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  const first = path.join(temp, 'one', 'Assets.xcassets'); const second = path.join(temp, 'two', 'Assets.xcassets');
@@ -432,6 +418,10 @@ test('iOS local build maps simulator, device, archive, configuration, and signin
  await fs.mkdir(bin); await fs.mkdir(assets);
  await fs.writeFile(path.join(assets, 'app.json'), JSON.stringify({ appId, name: 'Command Fixture', version: '1.2.3', entry: 'index.html' }));
  await fs.writeFile(path.join(assets, 'index.html'), '<html><head></head><body></body></html>');
+ const icon = Buffer.alloc(33); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(icon);
+ icon.writeUInt32BE(13, 8); icon.write('IHDR', 12, 'ascii'); icon.writeUInt32BE(1024, 16); icon.writeUInt32BE(1024, 20);
+ await fs.mkdir(path.join(assets, 'assets/images/icons'), { recursive: true });
+ await fs.writeFile(path.join(assets, 'assets/images/icons/1024x1024.png'), icon);
  const executable = async (name, source) => { const file = path.join(bin, name); await fs.writeFile(file, `#!/bin/sh\n${source}\n`); await fs.chmod(file, 0o755); };
  await executable('uname', 'echo Darwin'); await executable('swift', 'exit 0');
  await executable('xcodebuild', `printf "%s\\0" "$@" > "$IOS_TEST_XCODE_CAPTURE"
@@ -694,8 +684,10 @@ test('Xcode target compiles the configuration loader and packages prepared web a
  assert.match(project, /COCREATE_IOS_ASSET_CATALOG/);
  assert.match(project, /ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon/);
  assert.match(build, /prepare-icon\.mjs.*METADATA_FILE/);
- assert.match(await fs.readFile(path.join(root, 'scripts/ios/generate-app-icon.swift'), 'utf8'), /hasAlpha: false/);
- assert.match(await fs.readFile(path.join(root, 'scripts/ios/generate-app-icon.swift'), 'utf8'), /min\(side \/ image\.size\.width, side \/ image\.size\.height\)/);
+ const iconPreparation = await fs.readFile(path.join(root, 'scripts/ios/prepare-icon.mjs'), 'utf8');
+ assert.match(iconPreparation, /resolveManifestResource/);
+ assert.match(iconPreparation, /1024x1024\.png/);
+ await assert.rejects(fs.stat(path.join(root, 'scripts/ios/generate-app-icon.swift')));
  const host = await fs.readFile(path.join(root, 'src/native/ios/App/HostViewController.swift'), 'utf8');
  assert.match(host, /loadFileURL\(app\.entry, allowingReadAccessTo: app\.webDirectory\)/);
  assert.match(host, /NativeRequests\(capabilities: \[\], executor: nil\)/);

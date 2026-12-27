@@ -1,9 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+import { resolveManifestResource, resolveWebAsset, selectManifestResources } from '../web-manifest.mjs';
 
 export async function createAssetCatalog(catalogPath) {
 	const iconSet = path.join(catalogPath, 'AppIcon.appiconset');
@@ -19,10 +17,31 @@ export async function createAssetCatalog(catalogPath) {
 async function prepareIcon(settingsPath) {
 	const settings = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
 	const output = await createAssetCatalog(settings.COCREATE_IOS_ASSET_CATALOG);
-	const swift = path.join(root, 'scripts/ios/generate-app-icon.swift');
-	const result = spawnSync('swift', [swift, settings.COCREATE_IOS_ICON_SOURCE || '', output, settings.APP_DISPLAY_NAME], { stdio: 'inherit' });
-	if (result.error) throw new Error(`Unable to generate the iOS AppIcon.png with Swift/AppKit: ${result.error.message}`);
-	if (result.status !== 0) throw new Error(`Swift/AppKit iOS icon generation failed with status ${result.status}.`);
+	const webRoot = settings.COCREATE_APPS_ASSETS;
+	if (typeof webRoot !== 'string' || !webRoot) throw new Error('iOS AppIcon preparation requires COCREATE_APPS_ASSETS.');
+	const app = JSON.parse(await fs.readFile(path.join(webRoot, 'app.json'), 'utf8'));
+	if (!app || typeof app !== 'object' || Array.isArray(app)) throw new Error('Prepared app.json must be an object.');
+	let manifestPath;
+	let manifest;
+	if (app.webManifest !== undefined) {
+		if (typeof app.webManifest !== 'string' || !app.webManifest.trim()) throw new Error('Prepared app.json webManifest must be a nonempty path when provided.');
+		manifestPath = await resolveWebAsset(webRoot, 'app.json', app.webManifest);
+		manifest = JSON.parse(await fs.readFile(path.join(webRoot, manifestPath), 'utf8'));
+	}
+	const dimensions = { width: 1024, height: 1024 };
+	const candidates = selectManifestResources(manifest?.icons, {
+		sizes: '1024x1024', purpose: 'any', type: 'image/png', icon: true
+	}).map(resource => [manifestPath, resource]);
+	if (typeof app.icon === 'string' && app.icon.trim()) candidates.push(['app.json', { src: app.icon, type: 'image/png' }]);
+	let icon;
+	for (const [from, resource] of candidates) {
+		icon = await resolveManifestResource(webRoot, from, resource, { type: 'image/png', dimensions });
+		if (icon) break;
+	}
+	icon ||= await resolveManifestResource(webRoot, 'app.json', {
+		src: '/assets/images/icons/1024x1024.png', sizes: '1024x1024', type: 'image/png'
+	}, { required: true, type: 'image/png', dimensions });
+	await fs.copyFile(path.join(webRoot, icon.path), output);
 	return settings.COCREATE_IOS_ASSET_CATALOG;
 }
 

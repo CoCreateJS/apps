@@ -22,8 +22,6 @@ async function fixture() {
 	await fs.writeFile(path.join(prepared, '_cocreate/apps.js'), 'bridge');
 	await fs.mkdir(path.join(repoRoot, 'dist/native'), { recursive: true });
 	await fs.writeFile(path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js'), 'bundle');
-	await fs.mkdir(path.join(repoRoot, 'scripts/ios'), { recursive: true });
-	await fs.writeFile(path.join(repoRoot, 'scripts/ios/generate-app-icon.swift'), '// fixture');
 	return { repoRoot, cleanup: () => fs.rm(repoRoot, { recursive: true, force: true }) };
 }
 
@@ -66,6 +64,8 @@ test('iOS doctor reports mocked macOS Xcode, SDK, simulator, scheme, and artwork
 	assert.equal(report.tools.sdks.iphoneos.status, 'available');
 	assert.deepEqual(report.tools.simulator.runtimes, ['iOS 18.5 (18.5 - 22F76) - com.apple.CoreSimulator.SimRuntime.iOS-18-5 (available)']);
 	assert.equal(report.project.schemeStatus, 'available');
+	assert.equal(report.artwork.generator, false);
+	assert.equal(report.artwork.strategy, 'exact-1024x1024-png');
 	assert.equal(report.artwork.configuredIcon, true);
 	assert.equal(report.artwork.source, 'available');
 });

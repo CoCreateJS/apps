@@ -93,7 +93,6 @@ async function writeIOSBuildSettings(manifestPath, { action = 'simulator', build
 	const settings = createIOSBuildSettings(app, { action, buildNumber, configuration, signing });
 	const paths = createIOSBuildPaths(app, { action, buildNumber, configuration });
 	settings.COCREATE_APPS_ASSETS = assetsPath;
-	settings.COCREATE_IOS_ICON_SOURCE = await resolveIconSource(assetsPath, app.icon);
 	settings.COCREATE_IOS_BUILD_ROOT = paths.buildRoot;
 	settings.COCREATE_IOS_ASSET_CATALOG = paths.assetCatalogPath;
 	settings.COCREATE_IOS_DERIVED_DATA = paths.derivedDataPath;
@@ -111,19 +110,6 @@ async function loadConfiguredApp(configPath = path.join(root, 'CoCreate.config.j
 	const { apps } = await Config.prompt({ apps: {} }, false, false, configPath);
 	if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('CoCreate configuration requires an apps object.');
 	return apps;
-}
-
-async function resolveIconSource(assetsPath, icon) {
-	if (icon === undefined || icon === null || icon === '') return '';
-	if (typeof icon !== 'string' || !icon.trim() || icon.includes('\\') || path.isAbsolute(icon) || path.win32.isAbsolute(icon))
-		throw new Error('Configured iOS app icon must be a relative file inside the prepared web directory.');
-	const rootPath = await fs.realpath(assetsPath);
-	const iconPath = await fs.realpath(path.join(rootPath, icon));
-	const relative = path.relative(rootPath, iconPath);
-	if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
-		throw new Error('Configured iOS app icon must remain inside the prepared web directory.');
-	if (!(await fs.stat(iconPath)).isFile()) throw new Error('Configured iOS app icon must be a file.');
-	return iconPath;
 }
 
 async function resolveLocalEntry(assetsPath, entry) {
@@ -179,4 +165,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 	}
 }
 
-export { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry, resolveIconSource };
+export { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry };
