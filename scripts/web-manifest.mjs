@@ -33,7 +33,7 @@ export async function resolveWebAsset(root, from, reference) {
 
 // A limited HTML scanner for static manifest links; skip comments and raw text.
 export async function discoverWebManifest(root, entry, html) {
- const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|template)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(link|base)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+ const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|template|noscript)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(link|base)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
  let href, base = false;
  for (const tag of html.matchAll(tags)) {
   if (!tag[2]) continue;
@@ -62,11 +62,12 @@ export async function discoverWebManifest(root, entry, html) {
 async function pngDimensions(filePath) {
  const file = await fs.open(filePath, 'r');
  try {
-  const header = Buffer.alloc(24);
+  const header = Buffer.alloc(33);
   const { bytesRead } = await file.read(header, 0, header.length, 0);
   if (bytesRead !== header.length || !header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
-      header.toString('ascii', 12, 16) !== 'IHDR') return undefined;
-  return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
+      header.readUInt32BE(8) !== 13 || header.toString('ascii', 12, 16) !== 'IHDR') return undefined;
+  const width = header.readUInt32BE(16), height = header.readUInt32BE(20);
+  return width && height && width <= 0x7fffffff && height <= 0x7fffffff ? { width, height } : undefined;
  } finally { await file.close(); }
 }
 
