@@ -70,6 +70,9 @@ public sealed class NativeFixture : FixtureBase
     public static int Bump() => ++BumpCount;
     public static FixtureChild CreateChild() => new();
     public FixtureChild Child => new();
+    public Dictionary<string, object?> NativeMap() => new(StringComparer.Ordinal) { ["value"] = 8 };
+    public List<int> NativeList() => [3, 7];
+    public NativeFixture[] NativeArray() => [new(7)];
 }
 
 public sealed class FixtureChild

@@ -72,6 +72,7 @@ var nativeEvaluator = new NativeEvaluate(Grants(
     (type, "Nullable"), (type, "Ambiguous"), (type, "Pack"), (type, "ParamsOnly"),
     (type, "First"), (type, "ArraySum"), (type, "Mode"), (type, "Throw"), (type, "ReadOnly"),
     (type, "WriteOnly"), (type, "CreateChild"), (type, "Child"),
+    (type, "NativeMap"), (type, "NativeList"), (type, "NativeArray"),
     (typeof(FixtureBase), "Inherited"), (type, "Inherited"),
     (typeof(FixtureBase), "BaseValue"), (type, "BaseValue"),
     (typeof(FixtureChild), "Name")));
@@ -122,6 +123,95 @@ var chained = new Dictionary<string, object?>
 var chainResult = (Dictionary<string, object?>)(await nativeEvaluator.EvaluateAsync(chained))!;
 Assert(Equals(chainResult["childName"], "child"), "chained native references");
 Assert(Equals(chainResult["directChildName"], "child"), "multi-step native member chain");
+
+var structuredReferences = (Dictionary<string, object?>)(await evaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["data"] = new Dictionary<string, object?>
+    {
+        ["name"] = "Ada",
+        ["items"] = new object?[] { new Dictionary<string, object?> { ["name"] = "first" } },
+        ["0"] = "zero",
+        ["null"] = null
+    },
+    ["items"] = new object?[] { "zero", "one" },
+    ["nullValue"] = null,
+    ["root"] = "$data",
+    ["name"] = "$data.name",
+    ["bracket"] = "$items[0]",
+    ["dottedIndex"] = "$items.1",
+    ["mixed"] = "$data.items[0].name",
+    ["numericKey"] = "$data.0",
+    ["missing"] = "$data.missing",
+    ["outOfRange"] = "$items[4]",
+    ["nullIntermediate"] = "$nullValue.name",
+    ["terminalNull"] = "$data.null"
+}))!;
+Assert(ReferenceEquals(structuredReferences["data"], structuredReferences["root"]),
+    "structured reference preserves root identity");
+Assert(Equals(structuredReferences["name"], "Ada") && Equals(structuredReferences["bracket"], "zero") &&
+       Equals(structuredReferences["dottedIndex"], "one") && Equals(structuredReferences["mixed"], "first") &&
+       Equals(structuredReferences["numericKey"], "zero"), "dotted, bracket, nested, and numeric reference paths");
+Assert(Equals(structuredReferences["missing"], "$data.missing") &&
+       Equals(structuredReferences["outOfRange"], "$items[4]") &&
+       Equals(structuredReferences["nullIntermediate"], "$nullValue.name") &&
+       structuredReferences["terminalNull"] is null, "structured unresolved and null behavior");
+await AssertThrows<ArgumentException>(() => evaluator.EvaluateAsync("$data..name",
+    new Dictionary<string, object?> { ["data"] = new Dictionary<string, object?>() }).AsTask(),
+    "malformed structured reference");
+Console.WriteLine("Windows structured-reference focused checks passed.");
+
+var structuredNative = (Dictionary<string, object?>)(await nativeEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["data"] = new Dictionary<string, object?>
+    {
+        ["box"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 8 } }
+    },
+    ["value"] = "$data.box.Value",
+    ["sum"] = new Dictionary<string, object?> { ["$data.box.Add"] = new object?[] { 4 } }
+}))!;
+Assert(Equals(structuredNative["value"], 8) && Equals(structuredNative["sum"], 12),
+    "structured-to-native property and method authorization");
+
+await AssertThrows<SecurityException>(() => new NativeEvaluate(new[] { typeName }).EvaluateAsync(
+    new Dictionary<string, object?>
+    {
+        ["data"] = new Dictionary<string, object?>
+        {
+            ["box"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 8 } }
+        },
+        ["value"] = "$data.box.Value"
+    }).AsTask(), "structured-to-native member default deny");
+
+await AssertThrows<SecurityException>(() => new NativeEvaluate().EvaluateAsync("$native.value",
+    new Dictionary<string, object?> { ["native"] = new Dictionary<string, object?> { ["value"] = 8 } }).AsTask(),
+    "initial native dictionary is not traversed as structured data");
+
+var nativeCollectionResult = (Dictionary<string, object?>)(await nativeEvaluator.EvaluateAsync(new Dictionary<string, object?>
+{
+    ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
+    ["nativeMap"] = new Dictionary<string, object?> { ["$fixture.NativeMap"] = Array.Empty<object?>() },
+    ["nativeList"] = new Dictionary<string, object?> { ["$fixture.NativeList"] = Array.Empty<object?>() },
+    ["nativeArray"] = new Dictionary<string, object?> { ["$fixture.NativeArray"] = Array.Empty<object?>() },
+    ["arrayValue"] = "$nativeArray[0].Value"
+}))!;
+Assert(Equals(nativeCollectionResult["arrayValue"], 7), "native array indexing preserves native member authorization");
+await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "NativeMap")))
+    .EvaluateAsync(new Dictionary<string, object?>
+    {
+        ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
+        ["native"] = new Dictionary<string, object?> { ["$fixture.NativeMap"] = Array.Empty<object?>() },
+        ["result"] = "$native.value"
+    }).AsTask(), "native-returned dictionary remains behind authorization");
+await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "NativeList")))
+    .EvaluateAsync(new Dictionary<string, object?>
+    {
+        ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
+        ["native"] = new Dictionary<string, object?> { ["$fixture.NativeList"] = Array.Empty<object?>() },
+        ["result"] = "$native.Count"
+    }).AsTask(), "native-returned list remains behind authorization");
+await AssertThrows<SecurityException>(() => new NativeEvaluate().EvaluateAsync("$array.Length",
+    new Dictionary<string, object?> { ["array"] = new[] { 1, 2 } }).AsTask(),
+    "native array member access remains authorized");
 
 var deniedEvaluator = new NativeEvaluate(new[] { typeName });
 await AssertThrows<SecurityException>(() => deniedEvaluator.EvaluateAsync(new Dictionary<string, object?>
@@ -911,6 +1001,15 @@ static bool DeepEquals(object? left, object? right)
     return Equals(left, right);
 }
 
+static string DescribeFixtureValue(object? value) => value switch
+{
+    IDictionary map => "object keys [" + string.Join(",", map.Keys.Cast<object>()) + "]",
+    IList list => $"array length {list.Count}",
+    string text => "string " + JsonSerializer.Serialize(text),
+    null => "null",
+    _ => value.GetType().Name
+};
+
 static void Assert(bool condition, string name)
 {
     if (!condition) throw new InvalidOperationException($"Failed: {name}");
@@ -932,6 +1031,11 @@ static async Task RunSharedConformanceAsync()
         "shared conformance fixture format");
     var evaluator = new NativeEvaluate();
     var passed = 0;
+    var expectedErrors = 0;
+    var proposedPassed = 0;
+    var proposedReferenceValuesPassed = 0;
+    var proposedErrors = 0;
+    var failures = new List<string>();
     foreach (var item in root.GetProperty("cases").EnumerateArray())
     {
         var name = item.GetProperty("id").GetString()!;
@@ -939,54 +1043,60 @@ static async Task RunSharedConformanceAsync()
         IReadOnlyDictionary<string, object?> bindings = item.TryGetProperty("initialBindings", out var bindingElement)
             ? (IReadOnlyDictionary<string, object?>)FixtureValue(bindingElement)!
             : new Dictionary<string, object?>();
-        if (item.TryGetProperty("expectedError", out var errorElement))
+        try
         {
-            var expected = errorElement.GetProperty("windows").GetString();
-            try
+            var actual = await evaluator.EvaluateAsync(ast, bindings);
+            if (item.TryGetProperty("expectedError", out var errorElement))
             {
-                _ = await evaluator.EvaluateAsync(ast, bindings);
-                throw new InvalidOperationException($"Expected {expected}: shared fixture {name}");
+                failures.Add($"{name}: expected {errorElement.GetProperty("windows").GetString()}, got success");
+                continue;
             }
-            catch (Exception error) when (error.GetType().Name == expected)
-            {
-                passed++;
-            }
-            continue;
+            if (DeepEquals(actual, FixtureValue(item.GetProperty("expected")))) passed++;
+            else failures.Add($"{name}: expected {DescribeFixtureValue(FixtureValue(item.GetProperty("expected")))}, " +
+                $"got {DescribeFixtureValue(actual)}");
         }
-        var actual = await evaluator.EvaluateAsync(ast, bindings);
-        Assert(DeepEquals(actual, FixtureValue(item.GetProperty("expected"))),
-            $"shared conformance {name}");
-        passed++;
+        catch (Exception error)
+        {
+            if (item.TryGetProperty("expectedError", out var errorElement) &&
+                error.GetType().Name == errorElement.GetProperty("windows").GetString()) expectedErrors++;
+            else failures.Add($"{name}: {error.GetType().Name}: {error.Message}");
+        }
     }
 
-    var expectedFailures = 0;
-    var proposedPassed = 0;
     foreach (var item in root.GetProperty("proposedStructuredReferences").EnumerateArray())
     {
         var name = item.GetProperty("id").GetString()!;
-        var expectedException = item.TryGetProperty("windowsExpectedFailure", out var failureElement)
-            ? failureElement.GetString()
-            : null;
         var ast = FixtureValue(item.GetProperty("ast"));
-        if (expectedException is null)
-        {
-            Assert(DeepEquals(await evaluator.EvaluateAsync(ast), FixtureValue(item.GetProperty("expected"))),
-                $"proposed structured reference {name}");
-            proposedPassed++;
-            continue;
-        }
         try
         {
-            _ = await evaluator.EvaluateAsync(ast);
-            throw new InvalidOperationException($"Expected {expectedException}: proposed structured reference {name}");
+            var actual = await evaluator.EvaluateAsync(ast);
+            if (item.TryGetProperty("expectedError", out var errorElement))
+            {
+                failures.Add($"{name}: expected {errorElement.GetProperty("windows").GetString()}, got success");
+                continue;
+            }
+            var expected = FixtureValue(item.GetProperty("expected"));
+            if (DeepEquals(actual, expected)) proposedPassed++;
+            else if (actual is IDictionary output && output.Contains("result") && DeepEquals(output["result"], expected))
+            {
+                proposedReferenceValuesPassed++;
+                failures.Add($"{name}: reference value matches, but full object contains named setup and result entries");
+            }
+            else failures.Add($"{name}: expected {DescribeFixtureValue(expected)}, got {DescribeFixtureValue(actual)}");
         }
-        catch (Exception error) when (error.GetType().Name == expectedException)
+        catch (Exception error)
         {
-            expectedFailures++;
+            if (item.TryGetProperty("expectedError", out var errorElement) &&
+                error.GetType().Name == errorElement.GetProperty("windows").GetString()) proposedErrors++;
+            else failures.Add($"{name}: {error.GetType().Name}: {error.Message}");
         }
     }
-    Console.WriteLine($"Shared AST fixture: {passed} current cases passed, {proposedPassed} structured-reference cases passed, " +
-        $"{expectedFailures} documented Windows structured-reference gaps reproduced.");
+    Console.WriteLine($"Shared AST fixture: {passed} current cases passed, {expectedErrors} expected current errors, " +
+        $"{proposedPassed} full structured-reference cases passed, {proposedReferenceValuesPassed} selected reference values passed, " +
+        $"{proposedErrors} expected structured errors, " +
+        $"{failures.Count} failures.");
+    if (failures.Count != 0)
+        throw new InvalidOperationException("Shared AST fixture failures: " + string.Join(" | ", failures));
 }
 
 static object? FixtureValue(JsonElement value) => value.ValueKind switch

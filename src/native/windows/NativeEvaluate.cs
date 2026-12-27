@@ -10,6 +10,19 @@ namespace CoCreate.Apps;
 
 internal sealed class NativeEvaluate
 {
+    private readonly record struct PathPart(string Value, bool Index);
+
+    // These collection types mark evaluator-created values; native collections stay on the reflection path.
+    private sealed class StructuredDictionary : Dictionary<string, object?>
+    {
+        internal StructuredDictionary() : base(StringComparer.Ordinal) { }
+    }
+
+    private sealed class StructuredList : List<object?>
+    {
+        internal StructuredList(int capacity) : base(capacity) { }
+    }
+
     private static long assemblyGeneration;
     private readonly object typeCacheLock = new();
     private readonly Dictionary<string, TypeCacheEntry> resolvedTypeCache = new(StringComparer.Ordinal);
@@ -76,7 +89,7 @@ internal sealed class NativeEvaluate
             }
 
             var local = new Scope(scope);
-            var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+            var result = new StructuredDictionary();
             foreach (DictionaryEntry entry in map)
             {
                 scope.CancellationToken.ThrowIfCancellationRequested();
@@ -108,7 +121,7 @@ internal sealed class NativeEvaluate
 
         if (ast is IList list)
         {
-            var result = new List<object?>(list.Count);
+            var result = new StructuredList(list.Count);
             foreach (var item in list)
             {
                 scope.CancellationToken.ThrowIfCancellationRequested();
@@ -125,7 +138,7 @@ internal sealed class NativeEvaluate
     private async ValueTask<object?> InvokeOperationAsync(string path, object? argument, Scope scope)
     {
         scope.CancellationToken.ThrowIfCancellationRequested();
-        if (!IsMemberPath(path)) throw new ArgumentException($"Invalid native member path: {path}");
+        var parts = ParsePath(path);
 
         var binding = scope.Find(path);
         if (binding is not null)
@@ -154,7 +167,7 @@ internal sealed class NativeEvaluate
         }
 
         if (!path.Contains('.')) throw new SecurityException($"Unauthorized constructor: {path}");
-        var target = await ResolveTargetAsync(path, scope).ConfigureAwait(scope.CaptureContext);
+        var target = await ResolveTargetAsync(path, scope, parts).ConfigureAwait(scope.CaptureContext);
         RequireMember(target.Type, target.Name);
 
         var methods = new List<MethodBase>();
@@ -276,16 +289,110 @@ internal sealed class NativeEvaluate
 
     private async ValueTask<object?> ReadPathAsync(string path, Scope scope)
     {
-        if (!path.Contains('.'))
+        if (path.Length == 0) throw new ArgumentException("Invalid native reference path: $");
+        if (!path.Contains('.') && !path.Contains('[') && !path.Contains(']'))
         {
-            if (scope.TryGet(path, out var value)) return value;
+            if (scope.TryGet(path, out var direct)) return direct;
             throw new ArgumentException($"Unknown scope reference: ${path}");
         }
-        if (!IsMemberPath(path)) throw new ArgumentException($"Invalid native member path: {path}");
+        var parts = ParsePath(path);
+        var binding = scope.Find(parts[0].Value);
+        if (binding is not null)
+        {
+            object? value = binding.Values[parts[0].Value];
+            if (value is null && parts.Count > 1) return "$" + path;
+            for (var i = 1; i < parts.Count; i++)
+            {
+                scope.CancellationToken.ThrowIfCancellationRequested();
+                value = await ResolveAsyncValueAsync(value, scope).ConfigureAwait(scope.CaptureContext);
+                var part = parts[i];
+                if (value is StructuredDictionary or StructuredList)
+                {
+                    if (!TryReadStructured(value, part, out var next)) return "$" + path;
+                    value = next;
+                    if (value is null && i + 1 < parts.Count) return "$" + path;
+                }
+                else if (value is Array && TryIndex(part, out _))
+                {
+                    if (!TryReadStructured(value, part, out var next)) return "$" + path;
+                    value = next;
+                    if (value is null && i + 1 < parts.Count) return "$" + path;
+                }
+                else if (value is null)
+                    throw new NullReferenceException($"Null native receiver in path: {path}");
+                else if (part.Index)
+                    throw new ArgumentException($"Invalid native reference path: ${path}");
+                else
+                    value = ReadMember(new Target(value.GetType(), value, part.Value));
+            }
+            return value;
+        }
+        if (!path.Contains('.')) throw new ArgumentException($"Unknown scope reference: ${path}");
+        if (parts.Any(part => part.Index)) throw new ArgumentException($"Invalid native reference path: ${path}");
 
-        var target = await ResolveTargetAsync(path, scope).ConfigureAwait(scope.CaptureContext);
+        var target = await ResolveTargetAsync(path, scope, parts).ConfigureAwait(scope.CaptureContext);
         return ReadMember(target);
     }
+
+    private static bool TryReadStructured(object? value, PathPart part, out object? result)
+    {
+        if (value is StructuredDictionary map && !part.Index)
+            return map.TryGetValue(part.Value, out result);
+        if (value is StructuredList list && TryIndex(part, out var listIndex))
+        {
+            if ((uint)listIndex < (uint)list.Count) { result = list[listIndex]; return true; }
+            result = null;
+            return false;
+        }
+        if (value is Array { Rank: 1 } array && TryIndex(part, out var arrayIndex))
+        {
+            if ((uint)arrayIndex < (uint)array.Length) { result = array.GetValue(arrayIndex); return true; }
+            result = null;
+            return false;
+        }
+        result = null;
+        return false;
+    }
+
+    private static bool IsStructuredValue(object? value) =>
+        value is StructuredDictionary or StructuredList;
+
+    private static bool TryIndex(PathPart part, out int index)
+    {
+        index = 0;
+        return (part.Index || part.Value.Length != 0 && part.Value.All(char.IsAsciiDigit)) &&
+            int.TryParse(part.Value, NumberStyles.None, CultureInfo.InvariantCulture, out index);
+    }
+
+    private static List<PathPart> ParsePath(string path)
+    {
+        var parts = new List<PathPart>();
+        if (path.Length == 0) throw new ArgumentException("Invalid native reference path: $");
+        var position = 0;
+        while (position < path.Length)
+        {
+            var start = position;
+            while (position < path.Length && IsPathCharacter(path[position])) position++;
+            if (position == start)
+                throw new ArgumentException($"Invalid native reference path: ${path}");
+            parts.Add(new PathPart(path[start..position], false));
+            while (position < path.Length && path[position] == '[')
+            {
+                var number = ++position;
+                while (position < path.Length && char.IsAsciiDigit(path[position])) position++;
+                if (number == position || position == path.Length || path[position++] != ']')
+                    throw new ArgumentException($"Invalid native reference path: ${path}");
+                parts.Add(new PathPart(path[number..(position - 1)], true));
+            }
+            if (position == path.Length) break;
+            if (path[position++] != '.' || position == path.Length)
+                throw new ArgumentException($"Invalid native reference path: ${path}");
+        }
+        return parts;
+    }
+
+    private static bool IsPathCharacter(char value) => value is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or
+        >= '0' and <= '9' or '_' or '$' or '-';
 
     private async ValueTask<ASTFunction> CreateFunctionAsync(object? definition, Scope scope, bool isAsync)
     {
@@ -442,22 +549,23 @@ internal sealed class NativeEvaluate
     private static MethodInfo DelegateMethod(string name) =>
         typeof(NativeEvaluate).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 
-    private async ValueTask<Target> ResolveTargetAsync(string path, Scope scope)
+    private async ValueTask<Target> ResolveTargetAsync(string path, Scope scope, IReadOnlyList<PathPart> parts)
     {
-        var parts = path.Split('.');
         object? receiver = null;
         Type? type = null;
         var next = 1;
-        var binding = scope.Find(parts[0]);
+        var binding = scope.Find(parts[0].Value);
         if (binding is not null)
         {
-            receiver = binding.Values[parts[0]];
+            receiver = binding.Values[parts[0].Value];
         }
         else
         {
-            for (var count = parts.Length - 1; count > 0; count--)
+            if (parts.Any(part => part.Index))
+                throw new ArgumentException($"Invalid native member path: {path}");
+            for (var count = parts.Count - 1; count > 0; count--)
             {
-                var typeName = string.Join(".", parts, 0, count);
+                var typeName = string.Join(".", parts.Take(count).Select(part => part.Value));
                 if (!authorization.Contains(typeName)) continue;
                 type = ResolveType(typeName);
                 if (type is null) continue;
@@ -467,17 +575,30 @@ internal sealed class NativeEvaluate
             if (type is null) throw new SecurityException($"Unauthorized class path: {path}");
         }
 
-        for (var i = next; i < parts.Length; i++)
+        for (var i = next; i < parts.Count; i++)
         {
             scope.CancellationToken.ThrowIfCancellationRequested();
+            var part = parts[i];
+            if (i == parts.Count - 1 && part.Index)
+                throw new ArgumentException($"Invalid native member path: {path}");
             if (type is null)
             {
                 receiver = await ResolveAsyncValueAsync(receiver, scope).ConfigureAwait(scope.CaptureContext);
                 if (receiver is null) throw new NullReferenceException($"Null native receiver in path: {path}");
-                type = receiver.GetType();
+                if (i == parts.Count - 1) return new Target(receiver.GetType(), receiver, part.Value);
+                if (IsStructuredValue(receiver) || receiver is Array && TryIndex(part, out _))
+                {
+                    if (!TryReadStructured(receiver, part, out var structuredValue))
+                        throw new MissingMemberException($"No structured value at path: {path}");
+                    receiver = structuredValue;
+                    if (receiver is null) throw new NullReferenceException($"Null native receiver in path: {path}");
+                    continue;
+                }
+                if (part.Index) throw new ArgumentException($"Invalid native member path: {path}");
             }
-            var target = new Target(type ?? receiver!.GetType(), receiver, parts[i]);
-            if (i == parts.Length - 1) return target;
+
+            var target = new Target(type ?? receiver!.GetType(), receiver, part.Value);
+            if (i == parts.Count - 1) return target;
             receiver = ReadMember(target);
             if (receiver is null) throw new NullReferenceException($"Null native receiver in path: {path}");
             type = null;
@@ -886,23 +1007,6 @@ internal sealed class NativeEvaluate
         for (; type is not null; type = type.BaseType) depth++;
         return depth;
     }
-
-    private static bool IsMemberPath(string path)
-    {
-        if (path.Length == 0) return false;
-        foreach (var part in path.Split('.'))
-        {
-            if (part.Length == 0 || !IsIdentifierStart(part[0])) return false;
-            for (var i = 1; i < part.Length; i++)
-                if (!IsIdentifierPart(part[i])) return false;
-        }
-        return true;
-    }
-
-    private static bool IsIdentifierStart(char value) =>
-        value is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or '_' or '$';
-
-    private static bool IsIdentifierPart(char value) => IsIdentifierStart(value) || value is >= '0' and <= '9';
 
     private static object? InvokeMember(MethodBase method, object? receiver, object?[] arguments)
     {
