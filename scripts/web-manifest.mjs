@@ -58,3 +58,51 @@ export async function discoverWebManifest(root, entry, html) {
   throw new Error('Web manifest must be a JSON object.');
  return { path: manifestPath, manifest };
 }
+
+async function pngDimensions(filePath) {
+ const file = await fs.open(filePath, 'r');
+ try {
+  const header = Buffer.alloc(24);
+  const { bytesRead } = await file.read(header, 0, header.length, 0);
+  if (bytesRead !== header.length || !header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+      header.toString('ascii', 12, 16) !== 'IHDR') return undefined;
+  return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
+ } finally { await file.close(); }
+}
+
+function declaredSizes(icon) {
+ if (icon.sizes === undefined || icon.sizes === '') return [];
+ if (typeof icon.sizes !== 'string') throw new Error('Web manifest icon sizes must be a string.');
+ return icon.sizes.trim().split(/\s+/).filter(size => size && size !== 'any').map(size => {
+  const match = /^(\d+)x(\d+)$/.exec(size);
+  if (!match || !Number(match[1]) || !Number(match[2])) throw new Error('Invalid web manifest icon size: ' + size);
+  return { width: Number(match[1]), height: Number(match[2]) };
+ });
+}
+
+// Choose declared local PNGs only; manifest order breaks equal-size ties.
+export async function selectWebArtwork(root, manifestPath, manifest) {
+ const selected = {};
+ if (!Array.isArray(manifest?.icons)) return selected;
+ for (const icon of manifest.icons) {
+  if (!icon || typeof icon !== 'object' || Array.isArray(icon) || typeof icon.src !== 'string') continue;
+  const purposes = icon.purpose === undefined ? ['any']
+   : typeof icon.purpose === 'string' ? icon.purpose.trim().split(/\s+/) : [];
+  const candidates = [];
+  if (purposes.includes('any')) candidates.push('icon');
+  if (purposes.includes('maskable')) candidates.push('maskableIcon');
+  if (!candidates.length) continue;
+  const relativePath = await resolveWebAsset(root, manifestPath, icon.src);
+  const dimensions = await pngDimensions(path.join(root, relativePath));
+  if (!dimensions) continue;
+  if (!dimensions.width || dimensions.width !== dimensions.height) continue;
+  const sizes = declaredSizes(icon);
+  if (sizes.some(size => size.width !== dimensions.width || size.height !== dimensions.height))
+   throw new Error(`Web manifest icon dimensions do not match ${relativePath}.`);
+  for (const purpose of candidates) {
+   if (!selected[purpose] || dimensions.width > selected[purpose].size)
+    selected[purpose] = { path: relativePath, size: dimensions.width };
+  }
+ }
+ return Object.fromEntries(Object.entries(selected).map(([purpose, value]) => [purpose, value.path]));
+}
