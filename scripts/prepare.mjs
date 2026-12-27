@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
+import { discoverWebManifest, selectWebArtwork } from './web-manifest.mjs';
 
 function optionalText(value, name) {
  if (value === undefined || value === '') return undefined;
@@ -67,7 +68,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  const source = !remote || config.webDir ? await fs.realpath(path.resolve(path.dirname(configPath), config.webDir)) : null;
  const entry = remote ? remoteUrl.href : path.normalize(config.entry);
  if (!remote && (path.isAbsolute(entry) || entry === '..' || entry.startsWith('..' + path.sep))) throw new Error('App entry must stay within webDir.');
- const icon = await normalizeIcon(config.icon, source);
+ const configuredIcon = await normalizeIcon(config.icon, source);
  bundlePath ??= path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js');
  const bootstrap = await fs.readFile(bundlePath);
 	const output = outputDir ? path.resolve(outputDir) : path.join(repoRoot, 'build', config.appId, 'web');
@@ -86,6 +87,9 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  if (source) await walk(source);
  const html = remote ? null : await fs.readFile(path.join(source, entry), 'utf8');
  if (!remote && !/<head(?:\s[^>]*)?>/i.test(html)) throw new Error('App entry must contain a head element for the native bootstrap.');
+ const webManifest = remote ? undefined : await discoverWebManifest(source, entry, html);
+ const artwork = webManifest ? await selectWebArtwork(source, webManifest.path, webManifest.manifest) : {};
+ const icon = configuredIcon ?? artwork.icon;
  const staging = path.join(path.dirname(output), '.web-' + randomUUID());
  await fs.mkdir(staging, { recursive: true });
  try {
@@ -101,7 +105,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
   for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-  const manifest = { appId: config.appId, name: config.name, version: config.version, description, publisher, publisherDisplayName, icon, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
+  const manifest = { appId: config.appId, name: config.name, version: config.version, description, publisher, publisherDisplayName, icon, maskableIcon: artwork.maskableIcon, entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
   await fs.writeFile(path.join(staging, 'app.json'), JSON.stringify(manifest, null, 2) + '\n');
   await fs.rm(output, { recursive: true, force: true });
   await fs.rename(staging, output);
