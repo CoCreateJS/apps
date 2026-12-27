@@ -71,6 +71,57 @@ async function pngDimensions(filePath) {
  } finally { await file.close(); }
 }
 
+function resourceRequirements(resource, { type, dimensions } = {}) {
+ const expectedType = type || resource?.type || 'a supported PNG image';
+ const expectedSize = dimensions && Number.isInteger(dimensions.width) && Number.isInteger(dimensions.height)
+  ? `${dimensions.width}x${dimensions.height}` : 'dimensions compatible with its declaration';
+ return `${expectedType} with ${expectedSize}`;
+}
+
+// Resolve and inspect one selected declaration; undefined means optional and unavailable.
+export async function resolveManifestResource(root, from, resource, { required = false, type, dimensions } = {}) {
+ const description = resourceRequirements(resource, { type, dimensions });
+ const fail = message => {
+  if (!required) return undefined;
+  throw new Error(`Required manifest resource ${String(resource?.src ?? '(missing src)')} must provide ${description}: ${message}`);
+ };
+ if (!resource || typeof resource !== 'object' || Array.isArray(resource) || typeof resource.src !== 'string')
+  return fail('invalid resource declaration.');
+ if ((type !== undefined && typeof type !== 'string') ||
+     (resource.type !== undefined && typeof resource.type !== 'string'))
+  return fail('invalid media type.');
+ if (type !== undefined && resource.type !== undefined &&
+     resource.type.toLowerCase() !== type.toLowerCase())
+  return fail('declared media type is incompatible.');
+ if (type !== undefined && type.toLowerCase() !== 'image/png') return fail('unsupported media type.');
+ if (resource.type !== undefined && resource.type.toLowerCase() !== 'image/png') return fail('unsupported declared media type.');
+ if (dimensions && (!Number.isInteger(dimensions.width) || !Number.isInteger(dimensions.height) || dimensions.width < 1 || dimensions.height < 1))
+  return fail('invalid required dimensions.');
+
+ let relativePath;
+ try { relativePath = await resolveWebAsset(root, from, resource.src); }
+ catch (error) {
+  if (error.code === 'ENOENT') return fail('file does not exist.');
+  throw error;
+ }
+ let actual;
+ try { actual = await pngDimensions(path.join(root, relativePath)); }
+ catch (error) {
+  if (error.code === 'ENOENT') return fail('file does not exist.');
+  throw error;
+ }
+ if (!actual) return fail('file is not a valid PNG header.');
+ if (dimensions && (actual.width !== dimensions.width || actual.height !== dimensions.height))
+  return fail(`actual dimensions are ${actual.width}x${actual.height}.`);
+ if (Object.hasOwn(resource, 'sizes')) {
+  const declared = parseSizes(resource.sizes);
+  if (!declared?.length || !declared.some(size => size.value === 'any' ||
+      (size.width === actual.width && size.height === actual.height)))
+   return fail(`actual dimensions are ${actual.width}x${actual.height}, incompatible with declared sizes.`);
+ }
+ return { path: relativePath, type: 'image/png', width: actual.width, height: actual.height };
+}
+
 function parseSizes(value) {
  if (typeof value !== 'string') return null;
  const sizes = [];
@@ -120,16 +171,9 @@ export async function selectWebArtwork(root, manifestPath, manifest) {
  if (!Array.isArray(manifest?.icons)) return selected;
  for (const [purpose, property] of [['any', 'icon'], ['maskable', 'maskableIcon']]) {
   for (const icon of selectManifestResources(manifest.icons, { purpose, type: 'image/png', largest: true })) {
-   if (typeof icon.src !== 'string') continue;
-   let relativePath;
-   try { relativePath = await resolveWebAsset(root, manifestPath, icon.src); }
-   catch (error) { if (error.code === 'ENOENT') continue; throw error; }
-   const dimensions = await pngDimensions(path.join(root, relativePath));
-   if (!dimensions || dimensions.width !== dimensions.height) continue;
-   const sizes = Object.hasOwn(icon, 'sizes') ? parseSizes(icon.sizes) : [];
-   if (sizes?.length && !sizes.some(size => size.value === 'any' ||
-       (size.width === dimensions.width && size.height === dimensions.height))) continue;
-   selected[property] = relativePath;
+   const resolved = await resolveManifestResource(root, manifestPath, icon, { type: 'image/png' });
+   if (!resolved || resolved.width !== resolved.height) continue;
+   selected[property] = resolved.path;
    break;
   }
  }
