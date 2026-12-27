@@ -5,6 +5,14 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
 ANDROID_PROJECT="$REPO_ROOT/src/native/android"
 VARIANT="${1:-release}"
+ARTWORK_RESOURCES=""
+
+cleanup_artwork() {
+	if [[ -n "$ARTWORK_RESOURCES" ]]; then
+		rm -rf -- "$ARTWORK_RESOURCES"
+	fi
+}
+trap cleanup_artwork EXIT
 
 case "$VARIANT" in
 	debug) TASK=assembleDebug ;;
@@ -37,13 +45,17 @@ if [[ ! -d "$COCREATE_APPS_ASSETS" || ! -f "$COCREATE_APPS_ASSETS/app.json" ]]; 
 fi
 COCREATE_APPS_ASSETS="$(cd -- "$COCREATE_APPS_ASSETS" && pwd -P)"
 
+mkdir -p -- "$ANDROID_PROJECT/app/build/generated"
+ARTWORK_RESOURCES="$(mktemp -d "$ANDROID_PROJECT/app/build/generated/native-artwork.XXXXXX")"
+node "$SCRIPT_DIR/prepare-launcher-artwork.mjs" "$COCREATE_APPS_ASSETS" "$ARTWORK_RESOURCES"
+
 source "$SCRIPT_DIR/env.sh"
 use_android_jdk
 
 use_android_sdk
 
 cd "$ANDROID_PROJECT"
-./gradlew --no-daemon "-PappsAssets=$COCREATE_APPS_ASSETS" ":app:$TASK"
+./gradlew --no-daemon "-PappsAssets=$COCREATE_APPS_ASSETS" "-PappsArtwork=$ARTWORK_RESOURCES" ":app:$TASK"
 if [[ "$VARIANT" == "debug" ]]; then
 	echo "Debug APK: $ANDROID_PROJECT/app/build/outputs/apk/debug/app-debug.apk"
 else

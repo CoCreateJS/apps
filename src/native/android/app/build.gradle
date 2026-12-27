@@ -14,6 +14,14 @@ if (!manifestFile.isFile()) {
     throw new GradleException('Prepared app.json missing: ' + manifestFile)
 }
 def appConfig = new JsonSlurper().parse(manifestFile)
+def artworkPath = providers.gradleProperty('appsArtwork').orNull
+if (!artworkPath) {
+    throw new GradleException('Stage required Android adaptive launcher artwork with scripts/android/prepare-launcher-artwork.mjs and provide -PappsArtwork=<resource-directory>.')
+}
+def artworkResources = rootProject.file(artworkPath)
+if (!artworkResources.isDirectory()) {
+    throw new GradleException('Staged Android adaptive launcher resources are missing: ' + artworkResources)
+}
 
 android {
     androidResources {
@@ -40,6 +48,7 @@ android {
     sourceSets {
         main {
             assets.srcDirs = [webAssets]
+            res.srcDir artworkResources
         }
     }
 }
