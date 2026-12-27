@@ -26,18 +26,18 @@
     },
     {
       "id": "function-parameter-alias",
-      "ast": { "fn": { "$function": { "params": ["$value"], "body": "$value" } }, "result": { "$fn": [7] } },
-      "expected": { "result": 7 }
+      "ast": { "fn": { "$function": { "params": ["$value"], "body": "$value" } }, "result": { "$fn": [7] }, "$return": "$result" },
+      "expected": 7
     },
     {
       "id": "function-missing-argument-is-null",
-      "ast": { "fn": { "$function": { "params": ["value"], "body": "$value" } }, "result": { "$fn": [] } },
-      "expected": { "result": null }
+      "ast": { "fn": { "$function": { "params": ["value"], "body": "$value" } }, "result": { "$fn": [] }, "$return": "$result" },
+      "expected": null
     },
     {
       "id": "function-ignores-extra-arguments",
-      "ast": { "fn": { "$function": { "params": ["value"], "body": "$value" } }, "result": { "$fn": [7, 8] } },
-      "expected": { "result": 7 }
+      "ast": { "fn": { "$function": { "params": ["value"], "body": "$value" } }, "result": { "$fn": [7, 8] }, "$return": "$result" },
+      "expected": 7
     },
     {
       "id": "nested-lexical-closure",
@@ -51,14 +51,15 @@
             }
           }
         },
-        "result": { "$outer": [11] }
+        "result": { "$outer": [11] },
+        "$return": "$result"
       },
-      "expected": { "result": 11 }
+      "expected": 11
     },
     {
       "id": "receiver-binding",
-      "ast": { "fn": { "$function": { "bind": 23, "body": "$this" } }, "result": { "$fn": [] } },
-      "expected": { "result": 23 }
+      "ast": { "fn": { "$function": { "bind": 23, "body": "$this" } }, "result": { "$fn": [] }, "$return": "$result" },
+      "expected": 23
     },
     {
       "id": "function-local-return-stops-following-operations",
@@ -68,17 +69,19 @@
             "body": { "before": 5, "$return": "$before", "after": { "$unsupported": true } }
           }
         },
-        "result": { "$fn": [] }
+        "result": { "$fn": [] },
+        "$return": "$result"
       },
-      "expected": { "result": 5 }
+      "expected": 5
     },
     {
       "id": "async-function-and-await",
       "ast": {
         "fn": { "$async": { "$function": { "params": ["value"], "body": "$value" } } },
-        "result": { "$await": { "$fn": [17] } }
+        "result": { "$await": { "$fn": [17] } },
+        "$return": "$result"
       },
-      "expected": { "result": 17 }
+      "expected": 17
     },
     { "id": "await-ordinary-value", "ast": { "$await": 19 }, "expected": 19 },
     {
@@ -88,18 +91,20 @@
     }
   ],
   "proposedStructuredReferences": [
-    { "id": "structured-root", "ast": { "data": { "name": "Ada", "items": [ { "name": "first" } ] }, "result": "$data" }, "expected": { "name": "Ada", "items": [ { "name": "first" } ] } },
-    { "id": "dotted-object-member", "ast": { "data": { "name": "Ada" }, "result": "$data.name" }, "expected": "Ada", "windowsExpectedFailure": "SecurityException" },
-    { "id": "array-bracket-index", "ast": { "items": [ "zero", "one" ], "result": "$items[0]" }, "expected": "zero", "windowsExpectedFailure": "ArgumentException" },
-    { "id": "object-then-array-index", "ast": { "data": { "items": [ "first", "second" ] }, "result": "$data.items[0]" }, "expected": "first", "windowsExpectedFailure": "ArgumentException" },
-    { "id": "mixed-object-and-array-traversal", "ast": { "data": { "items": [ { "name": "first" } ] }, "result": "$data.items[0].name" }, "expected": "first", "windowsExpectedFailure": "ArgumentException" },
-    { "id": "nested-array-indexing", "ast": { "items": [[1, 2], [3, 4]], "result": "$items[1][0]" }, "expected": 3, "windowsExpectedFailure": "ArgumentException" },
-    { "id": "empty-array-and-object", "ast": { "emptyArray": [], "emptyObject": {}, "result": ["$emptyArray", "$emptyObject"] }, "expected": [[], {}] },
-    { "id": "numeric-object-key", "ast": { "data": { "0": "zero" }, "result": "$data.0" }, "expected": "zero", "windowsExpectedFailure": "ArgumentException" },
-    { "id": "missing-object-member", "ast": { "data": {}, "result": "$data.name" }, "expected": "$data.name", "sharedJavaScriptCurrent": "unresolved reference is preserved as the original string", "iosExpectedFailure": "INVALID_REFERENCE", "windowsExpectedFailure": "SecurityException" },
-    { "id": "out-of-range-array-index", "ast": { "items": [1], "result": "$items[4]" }, "expected": "$items[4]", "sharedJavaScriptCurrent": "unresolved reference is preserved as the original string", "iosExpectedFailure": "INVALID_REFERENCE", "windowsExpectedFailure": "ArgumentException" },
-    { "id": "null-intermediate-value", "ast": { "data": null, "result": "$data.name" }, "expected": "$data.name", "sharedJavaScriptCurrent": "unresolved reference is preserved as the original string", "iosExpectedFailure": "INVALID_REFERENCE", "windowsExpectedFailure": "NullReferenceException" },
-    { "id": "malformed-bracket-path", "ast": { "items": [1], "result": "$items[nope]" }, "expectedError": { "windows": "ArgumentException", "ios": "INVALID_REFERENCE" }, "sharedJavaScriptCurrent": "not accepted as a path; current expression evaluation produces [1][nope]", "windowsExpectedFailure": "ArgumentException" },
-    { "id": "structured-scope-shadowing", "ast": { "record": { "name": "outer" }, "nested": { "record": { "name": "inner" }, "result": "$record.name" } }, "expected": { "record": { "name": "outer" }, "nested": { "record": { "name": "inner" }, "result": "inner" } }, "windowsExpectedFailure": "SecurityException" }
+    { "id": "structured-root", "ast": { "data": { "name": "Ada", "items": [ { "name": "first" } ] }, "result": "$data", "$return": "$result" }, "expected": { "name": "Ada", "items": [ { "name": "first" } ] } },
+    { "id": "dotted-object-member", "ast": { "data": { "name": "Ada" }, "result": "$data.name", "$return": "$result" }, "expected": "Ada" },
+    { "id": "array-bracket-index", "ast": { "items": [ "zero", "one" ], "result": "$items[0]", "$return": "$result" }, "expected": "zero" },
+    { "id": "object-then-array-index", "ast": { "data": { "items": [ "first", "second" ] }, "result": "$data.items[0]", "$return": "$result" }, "expected": "first" },
+    { "id": "mixed-object-and-array-traversal", "ast": { "data": { "items": [ { "name": "first" } ] }, "result": "$data.items[0].name", "$return": "$result" }, "expected": "first" },
+    { "id": "nested-array-indexing", "ast": { "items": [[1, 2], [3, 4]], "result": "$items[1][0]", "$return": "$result" }, "expected": 3 },
+    { "id": "empty-array-and-object", "ast": { "emptyArray": [], "emptyObject": {}, "result": ["$emptyArray", "$emptyObject"], "$return": "$result" }, "expected": [[], {}] },
+    { "id": "numeric-object-key", "ast": { "data": { "0": "zero" }, "result": "$data.0", "$return": "$result" }, "expected": "zero" },
+    { "id": "missing-object-member", "ast": { "data": {}, "result": "$data.name", "$return": "$result" }, "expected": "$data.name", "sharedJavaScriptCurrent": "unresolved reference is preserved as the original string", "iosExpectedFailure": "INVALID_REFERENCE" },
+    { "id": "out-of-range-array-index", "ast": { "items": [1], "result": "$items[4]", "$return": "$result" }, "expected": "$items[4]", "sharedJavaScriptCurrent": "unresolved reference is preserved as the original string", "iosExpectedFailure": "INVALID_REFERENCE" },
+    { "id": "null-intermediate-value", "ast": { "data": { "inner": null }, "result": "$data.inner.name", "$return": "$result" }, "expected": "$data.inner.name", "sharedJavaScriptCurrent": "unresolved reference is preserved as the original string", "iosExpectedFailure": "INVALID_REFERENCE" },
+    { "id": "null-root-binding", "ast": { "data": null, "result": "$data.name", "$return": "$result" }, "expected": "$data.name", "sharedJavaScriptCurrent": "unresolved reference is preserved as the original string", "iosExpectedFailure": "INVALID_REFERENCE" },
+    { "id": "terminal-null-value", "ast": { "data": { "value": null }, "result": "$data.value", "$return": "$result" }, "expected": null },
+    { "id": "malformed-bracket-path", "ast": { "items": [1], "result": "$items[nope]" }, "expectedError": { "windows": "ArgumentException", "ios": "INVALID_REFERENCE" }, "sharedJavaScriptCurrent": "not accepted as a path; current expression evaluation produces [1][nope]" },
+    { "id": "structured-scope-shadowing", "ast": { "record": { "name": "outer" }, "nested": { "record": { "name": "inner" }, "result": "$record.name" } }, "expected": { "record": { "name": "outer" }, "nested": { "record": { "name": "inner" }, "result": "inner" } } }
   ]
 }

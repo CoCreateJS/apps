@@ -1033,7 +1033,6 @@ static async Task RunSharedConformanceAsync()
     var passed = 0;
     var expectedErrors = 0;
     var proposedPassed = 0;
-    var proposedReferenceValuesPassed = 0;
     var proposedErrors = 0;
     var failures = new List<string>();
     foreach (var item in root.GetProperty("cases").EnumerateArray())
@@ -1077,11 +1076,6 @@ static async Task RunSharedConformanceAsync()
             }
             var expected = FixtureValue(item.GetProperty("expected"));
             if (DeepEquals(actual, expected)) proposedPassed++;
-            else if (actual is IDictionary output && output.Contains("result") && DeepEquals(output["result"], expected))
-            {
-                proposedReferenceValuesPassed++;
-                failures.Add($"{name}: reference value matches, but full object contains named setup and result entries");
-            }
             else failures.Add($"{name}: expected {DescribeFixtureValue(expected)}, got {DescribeFixtureValue(actual)}");
         }
         catch (Exception error)
@@ -1092,7 +1086,7 @@ static async Task RunSharedConformanceAsync()
         }
     }
     Console.WriteLine($"Shared AST fixture: {passed} current cases passed, {expectedErrors} expected current errors, " +
-        $"{proposedPassed} full structured-reference cases passed, {proposedReferenceValuesPassed} selected reference values passed, " +
+        $"{proposedPassed} structured-reference cases passed, " +
         $"{proposedErrors} expected structured errors, " +
         $"{failures.Count} failures.");
     if (failures.Count != 0)
