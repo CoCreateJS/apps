@@ -6,12 +6,13 @@ module.exports = {
         "appId": "app.cocreate.example",
         "name": "CoCreate Example",
         "version": "1.0.0",
-        "description": "A demo of shared CoCreate Apps capabilities on Android and Windows.",
+        "description": "A demo of shared CoCreate Apps capabilities on Android, iOS, and Windows.",
         "publisherDisplayName": "CoCreate",
         "webDir": "./demo",
         "entry": "index.html",
         "capabilities": [
             "apps.android",
+            "apps.ios",
             "apps.windows"
         ],
         "nativeAuthorization": [
@@ -25,7 +26,10 @@ module.exports = {
             "CoCreate.Apps.MainWindow",
             "CoCreate.Apps.MainWindow.Title",
             "Microsoft.UI.Xaml.Window",
-            "Microsoft.UI.Xaml.Window.Title"
+            "Microsoft.UI.Xaml.Window.Title",
+            "NSString",
+            "NSString.stringWithString:",
+            "NSString.length"
         ],
         "allowedOrigins": [
             "https://appassets.androidplatform.net"

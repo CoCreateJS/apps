@@ -719,8 +719,41 @@ test('Xcode target compiles configuration, packages assets, and wires configured
  assert.match(host, /NativeTransport\([\s\S]*?capabilities: capabilities\)/);
  assert.match(host, /NativeRequests\(capabilities: capabilities, executor: executor\)/);
  const demo = createRequire(import.meta.url)(path.join(root, 'CoCreate.config.js'));
- assert.deepEqual(demo.apps.capabilities, ['apps.android', 'apps.windows']);
+ assert.deepEqual(demo.apps.capabilities, ['apps.android', 'apps.ios', 'apps.windows']);
+ assert.equal(demo.apps.platforms.ios.enabled, false, 'runtime capability does not select iOS for default builds');
+ assert.deepEqual(demo.apps.nativeAuthorization.slice(-3), [
+  'NSString', 'NSString.stringWithString:', 'NSString.length'
+ ]);
 });
+
+test('iOS demo sends the shared Apps envelope and renders the iOS response', async () => {
+ const html = await fs.readFile(path.join(root, 'demo/index.html'), 'utf8');
+ const script = html.match(/<script>([\s\S]*?)<\/script>/i)?.[1];
+ assert(script, 'demo contains its execution handler');
+ let click;
+ let request;
+ const button = { disabled: false, addEventListener(type, handler) { assert.equal(type, 'click'); click = handler; } };
+ const result = { textContent: '' };
+ const apps = {
+  isSupported(execute) { return execute === 'apps.ios'; },
+  async execute(envelope) { request = envelope; return { ios: { selected: 20, asyncResult: 20 } }; }
+ };
+ vm.runInNewContext(script, {
+  document: { getElementById(id) { return id === 'select' ? button : result; } },
+  window: { CoCreate: { apps } }
+ });
+ await click();
+ assert.equal(request.execute, 'apps.ios');
+ assert.equal(request.ios.nativeString['$NSString.stringWithString:'][0], 'CoCreate');
+ assert.equal(request.ios.nativeStringLength, '$nativeString.length');
+ assert.deepEqual(JSON.parse(JSON.stringify(request.ios.values)), [10, 20]);
+ assert.equal(request.ios.formatted['$format'][0], '$selected');
+ assert.equal(request.ios.asyncValue.$async.$function.body.$return, '$selected');
+ assert.equal(request.ios.$return.asyncResult.$await.$asyncValue.length, 0);
+ assert.deepEqual(JSON.parse(result.textContent), { selected: 20, asyncResult: 20 });
+ assert.equal(button.disabled, false);
+});
+
 test('app preparation preserves exact native authorization entries and defaults to deny', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-auth-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  await fs.mkdir(path.join(temp, 'app')); await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head></head></html>');
