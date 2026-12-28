@@ -11,7 +11,7 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 | `apps:prepare:assets` | Stage app assets with an existing native bundle. |
 | `apps:android:doctor` | Report local tools, configuration, and project status without installing. |
 | `apps:android:setup` | Install JDK/SDK tools on Debian/Ubuntu x86_64 and present SDK licenses. |
-| `apps:android:build:debug` / `apps:android:build` | Invoke the future Gradle host for APK/AAB builds. |
+| `apps:android:build:debug` / `apps:android:build` | Build the Android host as a debug APK or release AAB. |
 | `apps:ios:doctor` | Report local macOS/Xcode prerequisites, project/assets, signing configuration, and remote configuration without contacting a remote host. |
 | `apps:ios:setup` | Check full Xcode locally on macOS or over SSH. |
 | `apps:ios:build:simulator` / `apps:ios:build` | Build the simulator target or archive locally/on a Mac. |
@@ -19,8 +19,8 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 | `apps:ios:export` | Export an archive with a build-host ExportOptions.plist. |
 | `apps:windows:doctor` | Report local Windows tools and project status. |
 | `apps:windows:setup` | Provision .NET 10 and validate winapp CLI without modifying app sources. |
-| `apps:windows:build:debug` | Build and launch the future Windows app in Debug. |
-| `apps:windows:build` | Package the future app as unsigned MSIX. |
+| `apps:windows:build:debug` | Build and launch the Windows app in Debug. |
+| `apps:windows:build` | Package the Windows app as an unsigned MSIX. |
 
 Application settings are resolved through `@cocreate/config` using the `apps` property in `CoCreate.config.js`, global configuration and environment values. Preparation and platform dispatch request required settings through Config's prompting interface. Configure `apps.platforms` with per-platform `enabled` flags. Pass an explicit target (for example, `npm run apps:setup -- android`) to override platform selection.
 
@@ -73,7 +73,7 @@ Official requirements: [Google Play preview asset specifications](https://suppor
 
 The shared resolver currently verifies local-path confinement, symlink rejection, PNG signature, IHDR dimensions, declaration compatibility, and exact consumer dimensions. It does not validate complete image decoding, alpha/pixel opacity, color profile, file-size limits, screenshot content or safe zones, device-category completeness, or store certification. Apple and Google also accept some JPEG listing resources, but this shared image resolver validates PNG only. A consumer must not infer listing eligibility from a successful resolution. Store submission remains a separate manual or future distribution integration.
 
-The host projects remain to be implemented under `src/native/<platform>`. Build commands identify missing projects rather than claiming setup has made an app build possible.
+Android, iOS, and Windows host projects and platform build paths are present under `src/native/<platform>`. A configured build can still be blocked by a missing local toolchain, required assets, signing inputs, or platform-specific validation. Setup and doctor commands do not certify runtime compatibility or store readiness.
 
 Android command-line tools are checksum-pinned in `android/setup-linux.sh`. Setup does not silently accept SDK licenses. Host project SDK/plugin versions will be pinned with the projects. Use `JAVA_HOME`/`ANDROID_SDK_ROOT` to select installed tools; invalid JAVA_HOME is reported explicitly.
 
@@ -89,7 +89,7 @@ Build resources are isolated below `build/ios/apps/<appId>/<version>/build-<numb
 
 Use `COCREATE_IOS_EXPORT_OPTIONS=/local/path/ExportOptions.plist` for a local export or to transfer that plist to a remote Mac for one export. For a plist already on the remote Mac, set `COCREATE_IOS_REMOTE_EXPORT_OPTIONS` to its absolute remote path instead. Do not set both. Exports reuse the archive matching the app identity, version, and build number; they do not regenerate prepared assets. `COCREATE_IOS_ARCHIVE_PATH` and `COCREATE_IOS_EXPORT_PATH` override output locations. Local iOS builds require macOS, full Xcode with first-launch setup complete, selected developer tools, Swift, and the iPhoneOS and iPhoneSimulator SDKs. A Linux host can use the configured remote Mac through `COCREATE_IOS_SSH_HOST` and `COCREATE_IOS_REMOTE_DIR`; doctor reports this configuration without connecting to it. `apps:ios:setup` checks Xcode locally on macOS or over SSH and does not install system tooling.
 
-Windows source and platform SDK references will live in the app project. Tool installation is separate from app initialization. The CLI is in preview and its version is checked. Final signing and Store packaging need a real Windows project and runner.
+The Windows project contains its source and platform SDK references. Tool installation is separate from app initialization. The CLI is in preview and its version is checked. Final signing and Store packaging still require validation on Windows with the intended distribution credentials.
 
 ### iOS Native Validation
 

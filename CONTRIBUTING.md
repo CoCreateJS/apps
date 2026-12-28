@@ -11,6 +11,6 @@ yarn install
 yarn build
 ```
 
-Keep the envelope contract consistent across browser providers and native hosts. Requests use `execute`, `uuid`, and a capability-specific `device` object; responses preserve the request UUID.
+Keep the shared envelope contract consistent across the JavaScript bridge and native hosts. Requests use a canonical `apps.android`, `apps.ios`, or `apps.windows` execute name with the corresponding platform AST property; responses preserve the execute name and request UUID. Browser APIs remain on their standard interfaces rather than being routed through Apps.
 
 Use semantic commit messages so releases can be generated consistently.

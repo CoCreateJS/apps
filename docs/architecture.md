@@ -1,118 +1,56 @@
-# Apps architecture
+# Apps runtime architecture
 
-This document separates the agreed direction from proposed work. The shared runtime and asset preparation are implemented; platform hosts and native packaging remain pending. See [review.md](review.md) for remediation status and [roadmap.md](roadmap.md) for implementation order.
+CoCreate Apps exposes a shared JavaScript request API and envelope. It does not implement a generic dispatcher for browser APIs. Browser APIs remain accessible through their standard interfaces. Native execution uses platform-specific transport, authorization, and AST evaluator implementations.
 
-## Existing application contract
+## Entry points
 
-HTML declarations, CSS, Actions, and existing CoCreate components remain the application-facing API. Badging continues to call `navigator.setAppBadge()` and Contact Picker continues to call `navigator.contacts.select(properties, options)`.
+The package root exports the shared `Apps` singleton and `createApps()` factory. This entry validates requests and manages their promise lifecycle; it does not install navigator integrations.
 
-A native build installs one navigator controller before application modules initialize. The controller captures the original navigator, overrides supported capabilities, and forwards other members with their original receivers. Capability-specific shims translate browser arguments and results to and from the shared device envelope.
+The explicit `@cocreate/apps/native` entry initializes the WebView runtime. It installs platform transport listeners and the Android Contacts adapter while preserving the existing navigator object. `installNativeApps()` is idempotent per target; `uninstallNativeApps()` restores the prior Contacts property descriptor, removes listeners, and disconnects pending requests. A host can also use `@cocreate/apps/native/runtime` to manage that lifecycle directly.
 
-```text
-HTML declarations and existing CoCreate components
-  → navigator facade
-    → supported native shim → Apps.execute(envelope) → WebView host → OS API
-    → captured browser API
-```
-
-The source layout remains `src/browser`, `src/bridge`, and `src/native`. Platform host source belongs under `src/native/android`, `src/native/ios`, and `src/native/windows`. Repository-level scripts coordinate tool installation and builds.
-
-## Startup and capability discovery
-
-1. The host loads the configured app entry and establishes the local WebView message channel.
-2. It supplies its supported execute operations and protocol compatibility before application capability checks run.
-3. The native bootstrap captures the original navigator once, installs supported shims once, and registers browser fallbacks against the originals.
-4. Existing CoCreate components initialize and the HTML app runs.
-5. Host shutdown or page replacement disposes outstanding requests and active operations.
-
-`build:native` explicitly selects the native Webpack entry. Protocol version 1 and a supported capability manifest (or a synchronous affirmative support check) are required before native methods appear. Hosts can attach a transport later; facade getters read current availability. The host must still establish its channel before app initialization when consumers cache feature checks.
-
-Support is capability-specific. A shim should expose a method when the host or browser can implement the capability. Build target, device identity, API availability, and permission state are separate facts. Permission denial does not mean that a capability is absent.
-
-## Shared envelope
-
-The device transport preserves CoCreate's `execute`, `uuid`, and capability payload convention. Existing metadata can travel with the request; using the same envelope does not require opening a socket to call a local OS API.
-
-```js
-// Request
-{
-  execute: "contacts.select",
-  uuid: "request-uuid",
-  device: {
-    properties: ["name", "email", "tel"],
-    options: { multiple: true }
-  }
-}
-
-// Response
-{
-  execute: "contacts.select",
-  uuid: "request-uuid",
-  response: true,
-  device: { contacts: [] }
-}
-```
-
-These examples align with the current Contacts shim. Other capability schemas remain to be defined. The transport advertises `protocolVersion: 1` and `capabilities` or `supports(execute)` before native routing is enabled. The envelope itself uses CoCreate execute/uuid/device fields.
-
-`uuid` identifies a request/response exchange. `clientId` and `frameId` can identify the caller where required. Socket, worker, and server identifiers retain their existing meaning when present; a local transport should not fabricate them. An envelope is routing data, not permission to invoke an OS capability.
-
-Responses must match an outstanding request, identify themselves as responses, and belong to the expected execute and WebView context. Duplicate in-flight UUIDs must be rejected or explicitly coordinated. Unknown and late responses must not complete another request. Serialization, transport failure, cancellation, host disconnect, and timeout need defined outcomes.
-
-## Browser API compatibility
-
-Each shim preserves the public browser API shape, including callbacks, synchronous return values, exceptions, events, and object lifetimes where applicable. A native message may be asynchronous even when the JavaScript method must return a handle synchronously.
-
-| Capability | Compatibility work |
-| --- | --- |
-| Badging | Preserve void promise results and browser argument validation; document platform badge differences. |
-| Contacts | Preserve `select()` and `getProperties()`, supported property names, consent, cancellation, and selected-contact result shapes. |
-| Geolocation | Preserve callback signatures; return watch identifiers synchronously and map them to native subscriptions. |
-| Wake lock | Recreate a JavaScript object with `type`, `released`, `release()`, and release events; a JSON result alone cannot replace the sentinel. |
-| Clipboard and sharing | Define files, blobs, media types, and user-activation requirements before choosing serialization. |
-
-Browser fallback should happen only when a capability is unavailable. Cancellation, permission denial, malformed input, and ordinary operation failures must reach the caller. A late fallback after waiting on native code may lose browser transient user activation, so known browser routes should be selected immediately when required.
-
-A generic `NotSupportedError` does not always mean an entire capability is unavailable. The host and shim must distinguish unsupported capabilities from unsupported request options before permitting fallback. This does not establish a new framework-wide element error representation.
-
-The [Contact Picker draft](https://w3c.github.io/contact-picker/) defines both `select()` and `getProperties()`; its interface is the reference for the Contacts shim.
-
-## Host transports
-
-Hosts adapt their platform messaging channel to the same JavaScript bridge contract:
-
-| Target | Host direction |
-| --- | --- |
-| Android | Kotlin/Java WebView host using an origin-restricted message channel. |
-| iOS | Swift WKWebView host with script message handlers and a response channel. |
-| Windows | WebView2 host exchanging structured messages with JavaScript. |
-
-All three are currently planning placeholders. Define object versus string encoding once at the transport boundary. Keep binary transfers and streaming as explicit future contracts rather than assuming all browser values survive JSON serialization.
-
-The host selects the allowed app origin and execute dispatch table. Frame identity comes from the WebView channel where possible. Native access should not be automatically granted to arbitrary inbound socket or mesh messages merely because their envelope has a device execute operation.
-
-References: [Android WebView bridge](https://developer.android.com/develop/ui/views/layout/webapps/native-api-access-jsbridge), [WKScriptMessageHandler](https://developer.apple.com/documentation/webkit/wkscriptmessagehandler), [WebView2 messaging](https://learn.microsoft.com/en-us/microsoft-edge/webview2/how-to/communicate-btwn-web-native).
-
-## App input and generated output
-
-The framework needs an app description: application ID, name, version, web asset directory and entry, enabled capabilities, allowed origins, and platform build settings. A hosted URL can be a separate explicit input mode. Credentials should be referenced from the build host environment.
-
-The `apps` property in `CoCreate.config.js` defines app identity, version, webDir, entry, enabled capabilities, and origins alongside the existing documentation upload configuration. `apps:prepare` builds the native bootstrap and stages the web app, generating `app.json` as the native application manifest. Platform-specific SDK/signing configuration remains to be added with the native projects.
-
-Reusable host sources stay under `src/native/<platform>`. Web preparation creates a per-app staged directory and content digest under ignored `build/`; native project workspace generation remains pending, so the same framework can build multiple app identities without editing its shared host sources.
+## Request path
 
 ```text
-App configuration + HTML/CSS/JS
-  → validate input and build the web assets with the native bootstrap
-  → prepare the platform workspace and copy assets
-  → run Gradle / xcodebuild / Windows packaging tools
-  → collect APK/AAB, archive/IPA, or MSIX
+application
+  → Apps.execute({ execute, <platform>: ast }, options)
+  → createEnvelope() and bridge pending-request tracking
+  → shared JavaScript native transport
+  → Android NativeDispatcher / iOS NativeRequests / Windows NativeDispatcher
+  → platform AST evaluator and authorized native operations
+  → platform response serialization
+  → Apps.receive() correlation and promise settlement
 ```
 
-## Build environment responsibilities
+The canonical execute names are `apps.android`, `apps.ios`, and `apps.windows`, each paired with the corresponding `android`, `ios`, or `windows` AST property. The envelope contains a UUID. Hosts preserve the original execute and UUID and echo `clientId` and `frameId` when supplied. A response must set `response: true`, match the outstanding execute, UUID, optional correlation fields, and active transport, and provide its platform result property on success. Error responses reject the request and preserve public exception names and transport error codes.
 
-Use separate operations for host setup, app initialization, environment checks, building, signing, and publishing. Windows setup now provisions tools independently of app initialization. Read-only doctor commands report local tools, bundle/configuration state, and host-project presence.
+## Transport contract and lifecycle
 
-Pin SDK and project tool versions when the host projects land. Doctor commands perform no downloads. They report signing as uninspected; actual signing readiness requires the future platform projects and credentials.
+`setNativeTransport()` accepts an object with `protocolVersion: 1`, a `capabilities` array, and either `send(envelope)` or `postMessage(value)`. Capability checks require an advertised execute name or a synchronous `supports(execute)` result of exactly `true`. Promise-returning support checks are not treated as support.
 
-Remote iOS builds currently assume the repository is already checked out on the Mac. The scripts require clean matching source revisions, optionally transfer prepared assets with rsync, and retrieve output under build/ios. Real Mac execution, native consumption of those assets, and artifact validation still need platform testing.
+The bridge tracks requests by UUID, rejects duplicate in-flight UUIDs, and validates response correlation. `execute()` accepts an optional AbortSignal and timeout in milliseconds; zero disables timeout. The default timeout is 30 seconds. Abort, timeout, disconnect, and transport replacement settle pending requests; if the transport provides `cancel(envelope)`, the bridge also notifies the host. `disconnect()` rejects pending requests. `dispose()` additionally closes the client until another transport is set.
+
+Android uses a trusted MessagePort handshake. Windows WebView2 uses a per-document connection identity, rejects stale connection traffic, and restricts connection establishment to a trusted top-level document. iOS uses a WKWebView script-message handler and connection identity. Each host owns its platform-specific message framing and cleanup.
+
+## Capabilities and native authorization
+
+`apps.capabilities` declares which platform execute routes are available to the application. `apps.platforms.<name>.enabled` selects build tasks; these settings are separate. The prepared `app.json` carries application identity, capabilities, allowed origins, native authorization, and web asset metadata to the platform host.
+
+Native authorization is default-deny and contains exact class/type and member names. Each native evaluator checks authorization during native resolution and invocation, including chained values. A supported transport capability alone does not authorize a native member. The evaluator grammar is shared across platforms where supported, but reflection, type conversion, UI dispatch, and platform APIs remain implementation-specific.
+
+## Browser-compatible Contacts integration
+
+Only the Android native Contacts adapter is currently implemented. It defines a configurable `navigator.contacts` accessor without replacing the navigator object. If `apps.android` is unavailable, the accessor returns the original browser Contacts object (or `undefined` when none existed), and browser calls keep their original receiver.
+
+When Android is available, `getProperties()` returns `["name"]` without a native request. `select()` accepts `name` and single-contact selection only. It requires active transient user activation; an unavailable UserActivation API fails closed. Concurrent picker requests reject. The adapter disables the arbitrary request timeout, requires an array in the Android response, propagates native errors, and always releases its active-selection guard. It does not provide native Contacts for Windows or iOS.
+
+## Configuration and prepared assets
+
+`CoCreate.config.js` is the application configuration source. `apps:prepare` builds the native bootstrap, stages the configured web directory, inserts the script into the packaged local HTML entry, preserves web assets, and writes `app.json` plus an asset digest. Remote entries are not fetched or rewritten during preparation.
+
+The web application supplies artwork and its web manifest. Platform packaging selects and validates the resources it needs from those inputs. Apps does not generate or resize artwork. Signing, permissions, exact native authorization, and distribution settings remain platform concerns and are not inferred from artwork metadata.
+
+## Validation and limits
+
+The Apps Node suite has 109 passing tests at the PAR05.1.2 checkpoint. That verifies portable JavaScript bridge behavior, tests, and preparation; it is not real-browser validation. Portable Windows evaluator tests do not certify a WinUI host, and portable Swift/Foundation tests do not certify Apple-native runtime behavior. Android runtime validation remains outstanding for the latest accepted revision.
+
+The demo keeps iOS platform builds disabled. iOS `$main`, native constructors, and native completion callbacks remain deferred. No full cross-platform production certification is claimed. See [the public API](../README.md), [review status](review.md), and [roadmap](roadmap.md).

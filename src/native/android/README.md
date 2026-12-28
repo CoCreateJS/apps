@@ -1,14 +1,7 @@
 # Android host
 
-Future Android WebView host implementation.
+The Android application hosts the prepared web assets in a WebView and advertises the configured `apps.android` capability. `NativeTransport` validates and decodes the MessagePort request, `NativeDispatcher` validates the request and supplies the evaluator with the AST and native Activity/context bindings, `NativeEvaluate` executes the authorized AST, and `NativeResponse` serializes the result or structured error.
 
-Responsibilities to define:
+Native authorization comes from prepared `app.json` and defaults to deny. The Java evaluator is standalone and does not depend on Android classes; Android-specific objects enter only as caller-supplied bindings and remain subject to runtime-class and member authorization checks.
 
-- Receive and validate the shared CoCreate device envelope.
-- Map `execute` and the `device` payload to Android capabilities and permissions.
-- Return success, cancellation, denial, and failure through a response envelope preserving `uuid`.
-- Support operation lifecycle messages for capabilities such as location watches and wake locks.
-
-Build entry points are declared in the package scripts: `apps:android:setup`, `apps:android:build:debug`, and `apps:android:build`. Setup targets Debian/Ubuntu Linux, installs JDK 17 and Android command-line tools, and prompts for SDK license acceptance. The build expects a Gradle wrapper and `app` module in this directory.
-
-This directory is still a planning placeholder; Android source and Gradle project files have not been added. See [`scripts/android/`](../../../scripts/android/) for the setup and build scripts.
+Use `npm run apps:prepare` to stage the configured web application, then `npm run apps:android:build:debug` or `npm run apps:android:build` to invoke the Android build. These commands require the Android SDK/Gradle environment described in [`scripts/README.md`](../../../scripts/README.md). In this revision, the tracked `gradlew` has mode `100644`, but the build script requires it to be executable; correct that build blocker before running the script. Portable evaluator checks do not replace Android runtime validation on an emulator or device.

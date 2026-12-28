@@ -46,4 +46,4 @@ On Linux, configure `COCREATE_IOS_SSH_HOST` and `COCREATE_IOS_REMOTE_DIR` for a 
 
 Remote builds collect only the requested simulator app bundle, device app bundle, archive, or exported IPA. App bundle and archive directory structures are preserved; unrelated builds, DerivedData, generated artwork, metadata, and distribution files are not copied. The remote archive remains available for a later export.
 
-The Xcode build phase validates that prepared assets include `app.json` and contain no symbolic links. The host confines local entry access to `web/`. WKWebView file-origin, module, fetch, storage, and service-worker behavior still requires simulator validation. Native message handlers belong to later integration checkpoints.
+The Xcode build phase validates that prepared assets include `app.json` and contain no symbolic links. The host confines local entry access to `web/` and uses the WKWebView message-handler transport. WKWebView file-origin, module, fetch, storage, and service-worker behavior still requires simulator validation.
