@@ -312,7 +312,7 @@ internal sealed class NativeEvaluate
                     value = next;
                     if (value is null && i + 1 < parts.Count) return "$" + path;
                 }
-                else if (value is Array && TryIndex(part, out _))
+                else if (value is Array && (part.Index || part.Value.All(char.IsAsciiDigit)))
                 {
                     if (!TryReadStructured(value, part, out var next)) return "$" + path;
                     value = next;
@@ -346,7 +346,11 @@ internal sealed class NativeEvaluate
         }
         if (value is Array { Rank: 1 } array && TryIndex(part, out var arrayIndex))
         {
-            if ((uint)arrayIndex < (uint)array.Length) { result = array.GetValue(arrayIndex); return true; }
+            if ((uint)arrayIndex < (uint)array.Length)
+            {
+                result = array.GetValue(array.GetLowerBound(0) + arrayIndex);
+                return true;
+            }
             result = null;
             return false;
         }

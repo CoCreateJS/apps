@@ -213,6 +213,59 @@ await AssertThrows<SecurityException>(() => new NativeEvaluate().EvaluateAsync("
     new Dictionary<string, object?> { ["array"] = new[] { 1, 2 } }).AsTask(),
     "native array member access remains authorized");
 
+var arrayChecks = 0;
+void AssertNativeArray(bool condition, string name)
+{
+    Assert(condition, name);
+    arrayChecks++;
+}
+async Task<object?> ReadNativeArray(Array array, string reference) =>
+    await evaluator.EvaluateAsync(reference, new Dictionary<string, object?> { ["array"] = array });
+
+var positiveLowerArray = Array.CreateInstance(typeof(int), new[] { 3 }, new[] { 5 });
+positiveLowerArray.SetValue(10, 5);
+positiveLowerArray.SetValue(20, 6);
+positiveLowerArray.SetValue(30, 7);
+AssertNativeArray(Equals(await ReadNativeArray(positiveLowerArray, "$array[0]"), 10),
+    "positive lower bound maps first logical element");
+AssertNativeArray(Equals(await ReadNativeArray(positiveLowerArray, "$array[2]"), 30),
+    "positive lower bound maps last logical element");
+AssertNativeArray(Equals(await ReadNativeArray(positiveLowerArray, "$array.1"), 20),
+    "positive lower bound supports dotted logical index");
+AssertNativeArray(Equals(await ReadNativeArray(positiveLowerArray, "$array[3]"), "$array[3]"),
+    "positive lower bound preserves logical out-of-range reference");
+AssertNativeArray(Equals(await ReadNativeArray(positiveLowerArray, "$array[999999999999999999999999]"),
+    "$array[999999999999999999999999]"), "native array preserves oversized bracket index reference");
+AssertNativeArray(Equals(await ReadNativeArray(positiveLowerArray, "$array.999999999999999999999999"),
+    "$array.999999999999999999999999"), "native array preserves oversized dotted index reference");
+
+var negativeLowerArray = Array.CreateInstance(typeof(string), new[] { 2 }, new[] { -4 });
+negativeLowerArray.SetValue("first", -4);
+negativeLowerArray.SetValue("last", -3);
+AssertNativeArray(Equals(await ReadNativeArray(negativeLowerArray, "$array[0]"), "first"),
+    "negative lower bound maps first logical element");
+AssertNativeArray(Equals(await ReadNativeArray(negativeLowerArray, "$array[1]"), "last"),
+    "negative lower bound maps last logical element");
+
+var emptyLowerArray = Array.CreateInstance(typeof(int), new[] { 0 }, new[] { 4 });
+AssertNativeArray(Equals(await ReadNativeArray(emptyLowerArray, "$array[0]"), "$array[0]"),
+    "empty non-zero-based array preserves unresolved reference");
+AssertNativeArray(Equals(await ReadNativeArray(new[] { 3, 4 }, "$array[1]"), 4),
+    "zero-based array indexing remains unchanged");
+AssertNativeArray(Equals(await ReadNativeArray(new[] { new[] { 6, 7 } }, "$array[0][1]"), 7),
+    "jagged array indexing remains unchanged");
+
+var nativeObjectArray = Array.CreateInstance(typeof(NativeFixture), new[] { 1 }, new[] { 8 });
+nativeObjectArray.SetValue(new NativeFixture(73), 8);
+AssertNativeArray(Equals(await new NativeEvaluate(Grants((type, "Value"))).EvaluateAsync("$array[0].Value",
+    new Dictionary<string, object?> { ["array"] = nativeObjectArray }), 73),
+    "native array element retains authorized member access");
+await AssertThrows<SecurityException>(() => new NativeEvaluate().EvaluateAsync("$array[0].Value",
+    new Dictionary<string, object?> { ["array"] = nativeObjectArray }).AsTask(),
+    "native array element still rejects unauthorized member access");
+arrayChecks++;
+Console.WriteLine($"Windows native array lower-bound checks passed: {arrayChecks} checks.");
+
 var deniedEvaluator = new NativeEvaluate(new[] { typeName });
 await AssertThrows<SecurityException>(() => deniedEvaluator.EvaluateAsync(new Dictionary<string, object?>
 {
