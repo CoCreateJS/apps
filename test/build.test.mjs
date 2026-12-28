@@ -787,15 +787,30 @@ test('app preparation preserves exact native authorization entries and defaults 
  const deniedByDefault = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  assert.deepEqual(deniedByDefault.manifest.nativeAuthorization, []);
 });
-test('a browser bootstrap that cannot replace navigator exposes its error and preserves the original', () => {
+test('native bootstrap preserves a locked navigator and cleans up its Contacts integration', () => {
  const code = `
   import assert from 'node:assert/strict';
-  const original = {};
+  const listeners = new Map();
+  const originalContacts = { select() { return Promise.resolve([]); } };
+  const original = { contacts: originalContacts, marker: 'kept' };
+  const contactsDescriptor = Object.getOwnPropertyDescriptor(original, 'contacts');
   Object.defineProperty(globalThis, 'navigator', { configurable: false, get: () => original });
   globalThis.window = globalThis;
+  globalThis.addEventListener = (name, listener) => listeners.set(name, listener);
+  globalThis.removeEventListener = name => listeners.delete(name);
   const { default: NativeApps } = await import('./src/native/index.js');
-  assert.equal(NativeApps.initializationError.name, 'NotSupportedError');
+  assert.equal(NativeApps.initializationError, undefined);
   assert.equal(globalThis.navigator, original);
+  const installed = NativeApps.installNativeApps();
+  assert.equal(typeof installed.execute, 'function');
+  assert.equal(NativeApps.installNativeApps(), installed);
+  assert.equal(globalThis.navigator.contacts, originalContacts);
+  assert.equal(globalThis.navigator.marker, 'kept');
+  assert.equal(listeners.size, 2);
+  assert.equal(NativeApps.uninstallNativeApps(globalThis), true);
+  assert.equal(listeners.size, 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(original, 'contacts'), contactsDescriptor);
+  assert.equal(NativeApps.uninstallNativeApps(globalThis), false);
  `;
  const result = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: root, encoding: 'utf8' });
  assert.equal(result.status, 0, result.stderr);
