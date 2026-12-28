@@ -1032,6 +1032,7 @@ await MemberLookupValidation.Run();
 await DelegateValidation.Run();
 await TypeResolutionValidation.Run();
 await AsyncResultValidation.Run();
+await CapturedScopeConcurrencyValidation.Run();
 await RunSharedConformanceAsync();
 
 static IEnumerable<string> Grants(params (Type Type, string Member)[] members)

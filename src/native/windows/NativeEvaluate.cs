@@ -49,7 +49,7 @@ internal sealed class NativeEvaluate
         var root = new Scope(null, cancellationToken);
         if (initialBindings is not null)
             foreach (var binding in initialBindings)
-                root.Values.Add(binding.Key, binding.Value);
+                root.Add(binding.Key, binding.Value);
 
         try
         {
@@ -109,7 +109,7 @@ internal sealed class NativeEvaluate
                     var value = await ResolveAsyncValueAsync(
                         await EvaluateNode(entry.Value, local).ConfigureAwait(local.CaptureContext), local)
                         .ConfigureAwait(local.CaptureContext);
-                    local.Values[key] = value;
+                    local.Set(key, value);
                     result[key] = value;
                 }
             }
@@ -137,17 +137,16 @@ internal sealed class NativeEvaluate
         scope.CancellationToken.ThrowIfCancellationRequested();
         var parts = ParsePath(path);
 
-        var binding = scope.Find(path);
-        if (binding is not null)
+        if (scope.TryFind(path, out var binding, out var boundValue))
         {
-            if (binding.Values[path] is ASTFunction function)
+            if (boundValue is ASTFunction function)
             {
                 var functionArguments = await EvaluateArgumentsAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
                 if (function.Async) return InvokeFunctionAsync(function, functionArguments);
                 return await InvokeFunctionAsync(function, functionArguments).ConfigureAwait(scope.CaptureContext);
             }
             var assigned = await EvaluateNode(argument, scope).ConfigureAwait(scope.CaptureContext);
-            binding.Values[path] = assigned;
+            binding!.Set(path, assigned);
             return assigned;
         }
 
@@ -293,10 +292,8 @@ internal sealed class NativeEvaluate
             throw new ArgumentException($"Unknown scope reference: ${path}");
         }
         var parts = ParsePath(path);
-        var binding = scope.Find(parts[0].Value);
-        if (binding is not null)
+        if (scope.TryFind(parts[0].Value, out _, out var value))
         {
-            object? value = binding.Values[parts[0].Value];
             if (value is null && parts.Count > 1) return "$" + path;
             for (var i = 1; i < parts.Count; i++)
             {
@@ -416,6 +413,7 @@ internal sealed class NativeEvaluate
         var receiver = map.Contains("bind")
             ? await EvaluateNode(map["bind"], scope).ConfigureAwait(scope.CaptureContext)
             : null;
+        scope.EnableConcurrentAccess();
         return new ASTFunction(parameters, map["body"], scope, receiver, isAsync);
     }
 
@@ -425,14 +423,14 @@ internal sealed class NativeEvaluate
         var local = cancellationToken is { } token
             ? new Scope(function.Scope, token, function.Scope.CaptureContext)
             : new Scope(function.Scope);
-        local.Values["this"] = function.Receiver;
-        local.Values["$this"] = function.Receiver;
+        local.Set("this", function.Receiver);
+        local.Set("$this", function.Receiver);
         for (var i = 0; i < function.Parameters.Count; i++)
         {
             var name = function.Parameters[i];
             var value = i < arguments.Length ? arguments[i] : null;
-            local.Values[name] = value;
-            local.Values["$" + name] = value;
+            local.Set(name, value);
+            local.Set("$" + name, value);
         }
 
         try
@@ -555,12 +553,7 @@ internal sealed class NativeEvaluate
         object? receiver = null;
         Type? type = null;
         var next = 1;
-        var binding = scope.Find(parts[0].Value);
-        if (binding is not null)
-        {
-            receiver = binding.Values[parts[0].Value];
-        }
-        else
+        if (!scope.TryFind(parts[0].Value, out _, out receiver))
         {
             if (parts.Any(part => part.Index))
                 throw new ArgumentException($"Invalid native member path: {path}");
@@ -1029,31 +1022,57 @@ internal sealed class NativeEvaluate
 
     private sealed class Scope(Scope? parent, CancellationToken cancellationToken, bool captureContext = false)
     {
-        internal readonly Dictionary<string, object?> Values = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, object?> values = new(StringComparer.Ordinal);
+        private object? valuesLock;
         private Scope? Parent { get; } = parent;
         internal CancellationToken CancellationToken { get; } = cancellationToken;
         internal bool CaptureContext { get; } = captureContext;
 
         internal Scope(Scope parent) : this(parent, parent.CancellationToken, parent.CaptureContext) { }
 
-        internal Scope? Find(string name)
+        internal void EnableConcurrentAccess()
         {
             for (Scope? current = this; current is not null; current = current.Parent)
-                if (current.Values.ContainsKey(name)) return current;
-            return null;
+                Interlocked.CompareExchange(ref current.valuesLock, current.values, null);
         }
 
-        internal bool TryGet(string name, out object? value)
+        internal void Add(string name, object? value)
         {
-            var scope = Find(name);
-            if (scope is not null)
+            var gate = Volatile.Read(ref valuesLock);
+            if (gate is null) values.Add(name, value);
+            else lock (gate) values.Add(name, value);
+        }
+
+        internal void Set(string name, object? value)
+        {
+            var gate = Volatile.Read(ref valuesLock);
+            if (gate is null) values[name] = value;
+            else lock (gate) values[name] = value;
+        }
+
+        private bool TryGetLocal(string name, out object? value)
+        {
+            var gate = Volatile.Read(ref valuesLock);
+            if (gate is null) return values.TryGetValue(name, out value);
+            lock (gate) return values.TryGetValue(name, out value);
+        }
+
+        internal bool TryFind(string name, out Scope? owner, out object? value)
+        {
+            for (Scope? current = this; current is not null; current = current.Parent)
             {
-                value = scope.Values[name];
-                return true;
+                if (current.TryGetLocal(name, out value))
+                {
+                    owner = current;
+                    return true;
+                }
             }
+            owner = null;
             value = null;
             return false;
         }
+
+        internal bool TryGet(string name, out object? value) => TryFind(name, out _, out value);
     }
 
     private sealed class ReturnControl(object? value) : Exception
