@@ -460,11 +460,11 @@ actor NativeEvaluate {
                     value = entry.value
                 case (.object, .index):
                     return .string("$" + path)
-                case (.array(let values), .index(let index)):
-                    guard index < values.count else { return .string("$" + path) }
+                case (.array(let values), .index(let digits)):
+                    guard let index = Scope.numericIndex(digits), index < values.count else { return .string("$" + path) }
                     value = values[index]
                 case (.array(let values), .key(let key)):
-                    guard let index = Int(key), index >= 0, index < values.count else { return .string("$" + path) }
+                    guard let index = Scope.numericIndex(key), index < values.count else { return .string("$" + path) }
                     value = values[index]
                 case (.external, .key(let key)), (.nativeType, .key(let key)):
                     value = try readNativeProperty(value, selector: key)
@@ -706,7 +706,8 @@ actor NativeEvaluate {
                 case (.object(let entries), .key(let key)):
                     guard let entry = entries.last(where: { $0.key == key }) else { throw invalidNativeReference() }
                     value = entry.value
-                case (.array(let values), .index(let index)) where index < values.count:
+                case (.array(let values), .index(let digits)):
+                    guard let index = Self.numericIndex(digits), index < values.count else { throw invalidNativeReference() }
                     value = values[index]
                 case (.external, .key(let key)):
                     value = try nativeMember(value, key)
@@ -720,7 +721,12 @@ actor NativeEvaluate {
 
         fileprivate enum PathPart {
             case key(String)
-            case index(Int)
+            case index(String)
+        }
+
+        fileprivate static func numericIndex(_ digits: String) -> Int? {
+            let significantDigits = digits.drop(while: { $0 == "0" })
+            return significantDigits.isEmpty ? 0 : Int(significantDigits)
         }
 
         fileprivate static func pathParts(_ path: String) throws -> [PathPart] {
@@ -736,10 +742,10 @@ actor NativeEvaluate {
                     index += 1
                     let numberStart = index
                     while index < bytes.count && (0x30...0x39).contains(bytes[index]) { index += 1 }
-                    guard index > numberStart, index < bytes.count, bytes[index] == 0x5d,
-                          let value = Int(String(decoding: bytes[numberStart..<index], as: UTF8.self)) else { throw invalidNativeReference() }
+                    guard index > numberStart, index < bytes.count, bytes[index] == 0x5d else { throw invalidNativeReference() }
+                    let digits = String(decoding: bytes[numberStart..<index], as: UTF8.self)
                     index += 1
-                    parts.append(.index(value))
+                    parts.append(.index(digits))
                 }
                 if index == bytes.count { break }
                 guard bytes[index] == 0x2e else { throw invalidNativeReference() }

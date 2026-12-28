@@ -10,6 +10,7 @@ struct NativeEvaluatorValidation {
         try await NativeEvaluate().withValidationIsolation { evaluator in
             try decoderPreservesOrderAndValues()
             try await evaluatorResolvesOrderedBindings(evaluator)
+            try await evaluatorResolvesNumericIndexBoundaries(evaluator)
             try await evaluatorPreservesExternalIdentityAndReturn(evaluator)
             try await evaluatorReportsStructuredErrors(evaluator)
             try await evaluatorDispatchesAuthorizedNativeCalls(evaluator)
@@ -37,7 +38,7 @@ struct NativeEvaluatorValidation {
             try await evaluatorCancelsOwnedAsyncWork(evaluator)
             try await evaluatorSupportsConcurrentAsyncRootsAndResponses(evaluator)
         }
-        print("NativeEvaluatorValidation passed: 21 existing and 7 asynchronous scenario groups")
+        print("NativeEvaluatorValidation passed: 22 existing and 7 asynchronous scenario groups")
     }
 
     private static func runSharedConformance(at url: URL) async throws {
@@ -214,6 +215,64 @@ struct NativeEvaluatorValidation {
         let nestedShadow = shadowObject?["nested"] as? [String: Any]
         require(nestedShadow?["result"] as? String == "$value.name",
                 "a local null binding shadows a non-null parent while preserving the unresolved path")
+    }
+
+    private static func evaluatorResolvesNumericIndexBoundaries(_ evaluator: isolated NativeEvaluate) async throws {
+        func returnedPath(_ path: String, items: NativeASTValue = .array([.number(NSNumber(value: 10)), .number(NSNumber(value: 20))])) throws -> NativeASTValue {
+            .object([
+                NativeASTEntry(key: "items", value: items),
+                NativeASTEntry(key: "$return", value: .string(path))
+            ])
+        }
+
+        let maxIndex = String(Int.max)
+        let oversizedIndex = String(repeating: "9", count: 80)
+        let longLeadingZeroIndex = String(repeating: "0", count: 80) + "1"
+        let indexZero = try await evaluator.evaluate(returnedPath("$items[0]"))
+        require((indexZero as? NSNumber)?.intValue == 10, "numeric reference index zero resolves")
+        let lastIndex = try await evaluator.evaluate(returnedPath("$items[1]"))
+        require((lastIndex as? NSNumber)?.intValue == 20, "last valid numeric reference index resolves")
+        let outOfRange = try await evaluator.evaluate(returnedPath("$items[2]"))
+        require(outOfRange as? String == "$items[2]", "representable out-of-range bracket index remains unresolved")
+        let intMaxIndex = try await evaluator.evaluate(returnedPath("$items[\(maxIndex)]"))
+        require(intMaxIndex as? String == "$items[\(maxIndex)]", "Int.max bracket index remains unresolved")
+        let hugeBracketIndex = try await evaluator.evaluate(returnedPath("$items[\(oversizedIndex)]"))
+        require(hugeBracketIndex as? String == "$items[\(oversizedIndex)]", "oversized bracket index remains unresolved")
+        let hugeDottedIndex = try await evaluator.evaluate(returnedPath("$items.\(oversizedIndex)"))
+        require(hugeDottedIndex as? String == "$items.\(oversizedIndex)", "oversized dotted array index remains unresolved")
+        let leadingZeroIndex = try await evaluator.evaluate(returnedPath("$items[0001]"))
+        require((leadingZeroIndex as? NSNumber)?.intValue == 20, "representable leading-zero bracket index resolves")
+        let longLeadingZeroBracketIndex = try await evaluator.evaluate(returnedPath("$items[\(longLeadingZeroIndex)]"))
+        require((longLeadingZeroBracketIndex as? NSNumber)?.intValue == 20,
+                "long leading-zero bracket index resolves by numeric value")
+        let longLeadingZeroDottedIndex = try await evaluator.evaluate(returnedPath("$items.\(longLeadingZeroIndex)"))
+        require((longLeadingZeroDottedIndex as? NSNumber)?.intValue == 20,
+                "long leading-zero dotted index resolves by numeric value")
+
+        let numericObjectKey = "object.\(oversizedIndex)"
+        let numericKeyAST = NativeASTValue.object([
+            NativeASTEntry(key: "object", value: .object([
+                NativeASTEntry(key: oversizedIndex, value: .string("preserved"))
+            ])),
+            NativeASTEntry(key: "$return", value: .string("$\(numericObjectKey)"))
+        ])
+        let numericKeyResult = try await evaluator.evaluate(numericKeyAST)
+        require(numericKeyResult as? String == "preserved", "oversized dotted numeric object key remains a key")
+
+        let nestedItems = NativeASTValue.array([.array([.number(NSNumber(value: 4))])])
+        let nestedReference = try returnedPath("$items[0][\(oversizedIndex)]", items: nestedItems)
+        let nestedResult = try await evaluator.evaluate(nestedReference)
+        require(nestedResult as? String == "$items[0][\(oversizedIndex)]",
+                "nested oversized index preserves the complete original reference")
+
+        for malformed in ["$items[]", "$items[1x]", "$items[-1]"] {
+            do {
+                _ = try await evaluator.evaluate(returnedPath(malformed))
+                fatalError("Malformed numeric reference index must reject: \(malformed)")
+            } catch let error as NativeExecutionError {
+                require(error.code == "INVALID_REFERENCE", "malformed numeric reference index classification")
+            }
+        }
     }
 
     private static func evaluatorPreservesExternalIdentityAndReturn(_ evaluator: isolated NativeEvaluate) async throws {
