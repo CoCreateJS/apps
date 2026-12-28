@@ -39,11 +39,11 @@ internal static class AsyncResultValidation
         await IsValue(evaluator, bindings, "nestedValueTask", 33,
             "nested private ValueTask result is recursively preserved");
 
-        var privateResult = await evaluator.EvaluateAsync(new Dictionary<string, object?>
+        var privateResult = await evaluator.Evaluate(new Dictionary<string, object?>
         {
             ["$await"] = "$private"
         }, bindings);
-        await Throws<SecurityException>(() => evaluator.EvaluateAsync("$private.Value", bindings).AsTask(),
+        await Throws<SecurityException>(() => evaluator.Evaluate("$private.Value", bindings).AsTask(),
             "preserved non-public result does not bypass member authorization");
 
         using var request = JsonDocument.Parse("""{"uuid":"async-result","execute":"apps.windows"}""");
@@ -51,14 +51,14 @@ internal static class AsyncResultValidation
             "preserved native object remains rejected by response serialization");
 
         var fault = new NativeEvaluate();
-        await Throws<InvalidOperationException>(() => fault.EvaluateAsync(new Dictionary<string, object?>
+        await Throws<InvalidOperationException>(() => fault.Evaluate(new Dictionary<string, object?>
         {
             ["$await"] = "$failed"
         }, new Dictionary<string, object?> { ["failed"] = Task.FromException<int>(new InvalidOperationException("failed")) })
             .AsTask(), "faulted generic Task still propagates");
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        await Throws<OperationCanceledException>(() => fault.EvaluateAsync(new Dictionary<string, object?>
+        await Throws<OperationCanceledException>(() => fault.Evaluate(new Dictionary<string, object?>
         {
             ["$await"] = "$cancelled"
         }, new Dictionary<string, object?>
@@ -72,14 +72,14 @@ internal static class AsyncResultValidation
     private static async Task IsNull(NativeEvaluate evaluator, IReadOnlyDictionary<string, object?> bindings,
         string name, string description)
     {
-        var value = await evaluator.EvaluateAsync(new Dictionary<string, object?> { ["$await"] = "$" + name }, bindings);
+        var value = await evaluator.Evaluate(new Dictionary<string, object?> { ["$await"] = "$" + name }, bindings);
         Assert(value is null, description);
     }
 
     private static async Task IsValue(NativeEvaluate evaluator, IReadOnlyDictionary<string, object?> bindings,
         string name, int expected, string description)
     {
-        var value = await evaluator.EvaluateAsync(new Dictionary<string, object?> { ["$await"] = "$" + name }, bindings);
+        var value = await evaluator.Evaluate(new Dictionary<string, object?> { ["$await"] = "$" + name }, bindings);
         var property = value?.GetType().GetProperty("Value", BindingFlags.Public | BindingFlags.Instance);
         Assert(Equals(property?.GetValue(value), expected), description);
     }

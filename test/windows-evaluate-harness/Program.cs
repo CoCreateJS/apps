@@ -17,19 +17,19 @@ var orderedAst = new Dictionary<string, object?>
     ["nested"] = new Dictionary<string, object?> { ["copy"] = "$first" },
     ["last"] = "$first"
 };
-var ordered = (Dictionary<string, object?>)(await evaluator.EvaluateAsync(orderedAst))!;
+var ordered = (Dictionary<string, object?>)(await evaluator.Evaluate(orderedAst))!;
 Assert(ordered.Keys.SequenceEqual(["first", "nested", "last"]), "object key order");
 var nested = (Dictionary<string, object?>)ordered["nested"]!;
 Assert(Equals(nested["copy"], 7), "parent scope resolution");
 Assert(Equals(ordered["last"], 7), "named intermediate binding");
 
 var native = new object();
-var bindingResult = await evaluator.EvaluateAsync("$native", new Dictionary<string, object?>
+var bindingResult = await evaluator.Evaluate("$native", new Dictionary<string, object?>
 {
     ["native"] = native
 });
 Assert(ReferenceEquals(bindingResult, native), "initial binding identity");
-await AssertThrows<ArgumentException>(() => evaluator.EvaluateAsync("$native").AsTask(),
+await AssertThrows<ArgumentException>(() => evaluator.Evaluate("$native").AsTask(),
     "fresh root scope");
 
 var returnAst = new Dictionary<string, object?>
@@ -38,32 +38,32 @@ var returnAst = new Dictionary<string, object?>
     ["$return"] = "$before",
     ["after"] = new Dictionary<string, object?> { ["$unsupported"] = true }
 };
-Assert(Equals(await evaluator.EvaluateAsync(returnAst), 3), "return value and termination");
-Assert(await evaluator.EvaluateAsync(new Dictionary<string, object?> { ["$return"] = null }) is null,
+Assert(Equals(await evaluator.Evaluate(returnAst), 3), "return value and termination");
+Assert(await evaluator.Evaluate(new Dictionary<string, object?> { ["$return"] = null }) is null,
     "null return");
-Assert(DeepEquals(await evaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(DeepEquals(await evaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$return"] = new List<object?> { "done", null }
 }), new List<object?> { "done", null }), "structured return");
 
 var isolated = new NativeEvaluate();
-await AssertThrows<ArgumentException>(() => isolated.EvaluateAsync("$native").AsTask(), "root isolation");
-Assert(Equals(await evaluator.EvaluateAsync(new Dictionary<string, object?> { ["$await"] = 5 }), 5),
+await AssertThrows<ArgumentException>(() => isolated.Evaluate("$native").AsTask(), "root isolation");
+Assert(Equals(await evaluator.Evaluate(new Dictionary<string, object?> { ["$await"] = 5 }), 5),
     "await ordinary value");
-await AssertThrows<SecurityException>(() => evaluator.EvaluateAsync(
+await AssertThrows<SecurityException>(() => evaluator.Evaluate(
     new Dictionary<string, object?> { ["$sample.call"] = Array.Empty<object?>() }).AsTask(), "unauthorized operation");
-await AssertThrows<SecurityException>(() => evaluator.EvaluateAsync("$native.member").AsTask(),
+await AssertThrows<SecurityException>(() => evaluator.Evaluate("$native.member").AsTask(),
     "unauthorized member reference");
 var malformed = new Hashtable { [1] = "invalid" };
-await AssertThrows<ArgumentException>(() => evaluator.EvaluateAsync(malformed).AsTask(), "non-string key");
+await AssertThrows<ArgumentException>(() => evaluator.Evaluate(malformed).AsTask(), "non-string key");
 
 var type = typeof(NativeFixture);
 var typeName = type.FullName!;
 var constructorEvaluator = new NativeEvaluate(new[] { typeName });
-var constructed = (NativeFixture)(await constructorEvaluator.EvaluateAsync(
+var constructed = (NativeFixture)(await constructorEvaluator.Evaluate(
     new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 5 } }))!;
 Assert(Equals(constructed.Value, 5), "constructor invocation");
-await AssertThrows<SecurityException>(() => new NativeEvaluate().EvaluateAsync(
+await AssertThrows<SecurityException>(() => new NativeEvaluate().Evaluate(
     new Dictionary<string, object?> { [$"${typeName}"] = Array.Empty<object?>() }).AsTask(), "constructor default deny");
 
 var nativeEvaluator = new NativeEvaluate(Grants(
@@ -86,13 +86,13 @@ var callAst = new Dictionary<string, object?>
     ["widened"] = new Dictionary<string, object?> { ["$fixture.Widen"] = new object?[] { 2 } },
     ["inherited"] = new Dictionary<string, object?> { ["$fixture.Inherited"] = Array.Empty<object?>() }
 };
-var callResult = (Dictionary<string, object?>)(await nativeEvaluator.EvaluateAsync(callAst))!;
+var callResult = (Dictionary<string, object?>)(await nativeEvaluator.Evaluate(callAst))!;
 Assert(Equals(callResult["sum"], 17), "instance method");
 Assert(Equals(callResult["static"], "ok"), "static method");
 Assert(Equals(callResult["picked"], "int"), "exact overload");
 Assert(Equals(callResult["widened"], "long"), "widening conversion");
 Assert(Equals(callResult["inherited"], "base"), "inherited method");
-Assert(Equals(await nativeEvaluator.EvaluateAsync("$fixture.BaseValue", callResult), "base-property"),
+Assert(Equals(await nativeEvaluator.Evaluate("$fixture.BaseValue", callResult), "base-property"),
     "inherited property read");
 
 var assignments = new Dictionary<string, object?>
@@ -107,7 +107,7 @@ var assignments = new Dictionary<string, object?>
     ["staticProperty"] = $"${typeName}.StaticProperty",
     ["staticField"] = $"${typeName}.StaticField"
 };
-var assignmentResult = (Dictionary<string, object?>)(await nativeEvaluator.EvaluateAsync(assignments))!;
+var assignmentResult = (Dictionary<string, object?>)(await nativeEvaluator.Evaluate(assignments))!;
 Assert(Equals(assignmentResult["property"], 14) && Equals(assignmentResult["field"], 20),
     "property and field assignment");
 Assert(Equals(assignmentResult["staticProperty"], "changed") && Equals(assignmentResult["staticField"], 9),
@@ -120,11 +120,11 @@ var chained = new Dictionary<string, object?>
     ["childName"] = "$child.Name",
     ["directChildName"] = "$fixture.Child.Name"
 };
-var chainResult = (Dictionary<string, object?>)(await nativeEvaluator.EvaluateAsync(chained))!;
+var chainResult = (Dictionary<string, object?>)(await nativeEvaluator.Evaluate(chained))!;
 Assert(Equals(chainResult["childName"], "child"), "chained native references");
 Assert(Equals(chainResult["directChildName"], "child"), "multi-step native member chain");
 
-var structuredReferences = (Dictionary<string, object?>)(await evaluator.EvaluateAsync(new Dictionary<string, object?>
+var structuredReferences = (Dictionary<string, object?>)(await evaluator.Evaluate(new Dictionary<string, object?>
 {
     ["data"] = new Dictionary<string, object?>
     {
@@ -155,12 +155,12 @@ Assert(Equals(structuredReferences["missing"], "$data.missing") &&
        Equals(structuredReferences["outOfRange"], "$items[4]") &&
        Equals(structuredReferences["nullIntermediate"], "$nullValue.name") &&
        structuredReferences["terminalNull"] is null, "structured unresolved and null behavior");
-await AssertThrows<ArgumentException>(() => evaluator.EvaluateAsync("$data..name",
+await AssertThrows<ArgumentException>(() => evaluator.Evaluate("$data..name",
     new Dictionary<string, object?> { ["data"] = new Dictionary<string, object?>() }).AsTask(),
     "malformed structured reference");
 Console.WriteLine("Windows structured-reference focused checks passed.");
 
-var structuredNative = (Dictionary<string, object?>)(await nativeEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var structuredNative = (Dictionary<string, object?>)(await nativeEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["data"] = new Dictionary<string, object?>
     {
@@ -172,7 +172,7 @@ var structuredNative = (Dictionary<string, object?>)(await nativeEvaluator.Evalu
 Assert(Equals(structuredNative["value"], 8) && Equals(structuredNative["sum"], 12),
     "structured-to-native property and method authorization");
 
-await AssertThrows<SecurityException>(() => new NativeEvaluate(new[] { typeName }).EvaluateAsync(
+await AssertThrows<SecurityException>(() => new NativeEvaluate(new[] { typeName }).Evaluate(
     new Dictionary<string, object?>
     {
         ["data"] = new Dictionary<string, object?>
@@ -182,11 +182,11 @@ await AssertThrows<SecurityException>(() => new NativeEvaluate(new[] { typeName 
         ["value"] = "$data.box.Value"
     }).AsTask(), "structured-to-native member default deny");
 
-await AssertThrows<SecurityException>(() => new NativeEvaluate().EvaluateAsync("$native.value",
+await AssertThrows<SecurityException>(() => new NativeEvaluate().Evaluate("$native.value",
     new Dictionary<string, object?> { ["native"] = new Dictionary<string, object?> { ["value"] = 8 } }).AsTask(),
     "initial native dictionary is not traversed as structured data");
 
-var nativeCollectionResult = (Dictionary<string, object?>)(await nativeEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var nativeCollectionResult = (Dictionary<string, object?>)(await nativeEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
     ["nativeMap"] = new Dictionary<string, object?> { ["$fixture.NativeMap"] = Array.Empty<object?>() },
@@ -196,20 +196,20 @@ var nativeCollectionResult = (Dictionary<string, object?>)(await nativeEvaluator
 }))!;
 Assert(Equals(nativeCollectionResult["arrayValue"], 7), "native array indexing preserves native member authorization");
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "NativeMap")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
         ["native"] = new Dictionary<string, object?> { ["$fixture.NativeMap"] = Array.Empty<object?>() },
         ["result"] = "$native.value"
     }).AsTask(), "native-returned dictionary remains behind authorization");
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "NativeList")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
         ["native"] = new Dictionary<string, object?> { ["$fixture.NativeList"] = Array.Empty<object?>() },
         ["result"] = "$native.Count"
     }).AsTask(), "native-returned list remains behind authorization");
-await AssertThrows<SecurityException>(() => new NativeEvaluate().EvaluateAsync("$array.Length",
+await AssertThrows<SecurityException>(() => new NativeEvaluate().Evaluate("$array.Length",
     new Dictionary<string, object?> { ["array"] = new[] { 1, 2 } }).AsTask(),
     "native array member access remains authorized");
 
@@ -220,7 +220,7 @@ void AssertNativeArray(bool condition, string name)
     arrayChecks++;
 }
 async Task<object?> ReadNativeArray(Array array, string reference) =>
-    await evaluator.EvaluateAsync(reference, new Dictionary<string, object?> { ["array"] = array });
+    await evaluator.Evaluate(reference, new Dictionary<string, object?> { ["array"] = array });
 
 var positiveLowerArray = Array.CreateInstance(typeof(int), new[] { 3 }, new[] { 5 });
 positiveLowerArray.SetValue(10, 5);
@@ -257,23 +257,23 @@ AssertNativeArray(Equals(await ReadNativeArray(new[] { new[] { 6, 7 } }, "$array
 
 var nativeObjectArray = Array.CreateInstance(typeof(NativeFixture), new[] { 1 }, new[] { 8 });
 nativeObjectArray.SetValue(new NativeFixture(73), 8);
-AssertNativeArray(Equals(await new NativeEvaluate(Grants((type, "Value"))).EvaluateAsync("$array[0].Value",
+AssertNativeArray(Equals(await new NativeEvaluate(Grants((type, "Value"))).Evaluate("$array[0].Value",
     new Dictionary<string, object?> { ["array"] = nativeObjectArray }), 73),
     "native array element retains authorized member access");
-await AssertThrows<SecurityException>(() => new NativeEvaluate().EvaluateAsync("$array[0].Value",
+await AssertThrows<SecurityException>(() => new NativeEvaluate().Evaluate("$array[0].Value",
     new Dictionary<string, object?> { ["array"] = nativeObjectArray }).AsTask(),
     "native array element still rejects unauthorized member access");
 arrayChecks++;
 Console.WriteLine($"Windows native array lower-bound checks passed: {arrayChecks} checks.");
 
 var deniedEvaluator = new NativeEvaluate(new[] { typeName });
-await AssertThrows<SecurityException>(() => deniedEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<SecurityException>(() => deniedEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 1 } },
     ["value"] = "$fixture.Value"
 }).AsTask(), "member default deny");
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "Bump")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 1 } },
         ["result"] = new Dictionary<string, object?> { ["$fixture.Add"] = new object?[]
@@ -283,20 +283,20 @@ await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "Bu
     }).AsTask(), "authorization before argument evaluation");
 Assert(NativeFixture.BumpCount == 0, "denied member arguments were not evaluated");
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "Inherited")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 1 } },
         ["result"] = new Dictionary<string, object?> { ["$fixture.Inherited"] = Array.Empty<object?>() }
     }).AsTask(), "declaring type authorization");
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "CreateChild"), (type, "Child")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 1 } },
         ["child"] = new Dictionary<string, object?> { [$"${typeName}.CreateChild"] = Array.Empty<object?>() },
         ["name"] = "$child.Name"
     }).AsTask(), "chained runtime type authorization");
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "GetType"), (typeof(object), "GetType")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 1 } },
         ["runtimeType"] = new Dictionary<string, object?> { ["$fixture.GetType"] = Array.Empty<object?>() },
@@ -318,7 +318,7 @@ var conversionFixture = new Dictionary<string, object?>
     ["array"] = new Dictionary<string, object?> { ["$fixture.ArraySum"] = new object?[] { new object?[] { 2, 3 } } },
     ["enum"] = new Dictionary<string, object?> { ["$fixture.Mode"] = new object?[] { "Ready" } }
 };
-var conversions = (Dictionary<string, object?>)(await conversionEvaluator.EvaluateAsync(conversionFixture))!;
+var conversions = (Dictionary<string, object?>)(await conversionEvaluator.Evaluate(conversionFixture))!;
 Assert(conversions["nullable"] is null, "nullable null conversion");
 Assert(Equals(conversions["fixed"], "fixed:one"), "fixed overload before params");
 Assert(Equals(conversions["params"], "a,b") && Equals(conversions["emptyParams"], ""), "params expansion");
@@ -326,35 +326,35 @@ Assert(Equals(conversions["specificEmptyParams"], "string"), "params specificity
 Assert(Equals(conversions["collection"], 5) && Equals(conversions["array"], 5), "array and collection conversion");
 Assert(Equals(conversions["enum"], "Ready"), "enum conversion");
 
-await AssertThrows<ArgumentException>(() => conversionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<ArgumentException>(() => conversionEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
     ["value"] = new Dictionary<string, object?> { ["$fixture.Narrow"] = new object?[] { int.MaxValue } }
 }).AsTask(), "numeric overflow");
-await AssertThrows<ArgumentException>(() => conversionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<ArgumentException>(() => conversionEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
     ["value"] = new Dictionary<string, object?> { ["$fixture.Ambiguous"] = new object?[] { null } }
 }).AsTask(), "ambiguous overload");
-await AssertThrows<ArgumentException>(() => new NativeEvaluate(new[] { typeName }).EvaluateAsync(
+await AssertThrows<ArgumentException>(() => new NativeEvaluate(new[] { typeName }).Evaluate(
     new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { null } }).AsTask(),
     "ambiguous constructor overload");
-await AssertThrows<ArgumentException>(() => conversionEvaluator.EvaluateAsync("$fixture..Value").AsTask(),
+await AssertThrows<ArgumentException>(() => conversionEvaluator.Evaluate("$fixture..Value").AsTask(),
     "invalid member path");
 await AssertThrows<MissingMemberException>(() => new NativeEvaluate(Grants((type, "ReadOnly")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
         ["$fixture.ReadOnly"] = 4
     }).AsTask(), "read-only property write");
 await AssertThrows<MissingMemberException>(() => new NativeEvaluate(Grants((type, "WriteOnly")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
         ["value"] = "$fixture.WriteOnly"
     }).AsTask(), "write-only property read");
 await AssertThrows<InvalidOperationException>(() => new NativeEvaluate(Grants((type, "Throw")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
         ["error"] = new Dictionary<string, object?> { ["$fixture.Throw"] = Array.Empty<object?>() }
@@ -381,7 +381,7 @@ var functionAst = new Dictionary<string, object?>
     ["first"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { 11 } },
     ["second"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { 22 } }
 };
-var functionResult = (Dictionary<string, object?>)(await functionEvaluator.EvaluateAsync(functionAst,
+var functionResult = (Dictionary<string, object?>)(await functionEvaluator.Evaluate(functionAst,
     new Dictionary<string, object?> { ["captured"] = 7, ["receiver"] = receiver }))!;
 var firstCall = (Dictionary<string, object?>)functionResult["first"]!;
 var secondCall = (Dictionary<string, object?>)functionResult["second"]!;
@@ -409,7 +409,7 @@ var nestedFunctionAst = new Dictionary<string, object?>
         }
     }
 };
-var nestedCallResult = (Dictionary<string, object?>)(await functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var nestedCallResult = (Dictionary<string, object?>)(await functionEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["outer"] = nestedFunctionAst,
     ["result"] = new Dictionary<string, object?> { ["$outer"] = new object?[] { 31 } }
@@ -429,7 +429,7 @@ var missingAndExtraAst = new Dictionary<string, object?>
         }
     }
 };
-var argumentResults = (Dictionary<string, object?>)(await functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var argumentResults = (Dictionary<string, object?>)(await functionEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["fn"] = missingAndExtraAst,
     ["missing"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { 4 } },
@@ -441,15 +441,15 @@ Assert(Equals(missingResult["first"], 4) && missingResult["second"] is null &&
        Equals(extraResult["first"], 4) && Equals(extraResult["second"], 5),
     "missing arguments default to null and additional arguments are ignored");
 
-await AssertThrows<ArgumentException>(() => functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<ArgumentException>(() => functionEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$function"] = new Dictionary<string, object?> { ["params"] = "bad", ["body"] = null }
 }).AsTask(), "malformed function parameters");
-await AssertThrows<ArgumentException>(() => functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<ArgumentException>(() => functionEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$function"] = new Dictionary<string, object?> { ["async"] = false, ["body"] = null }
 }).AsTask(), "function async flag rejected");
-await AssertThrows<ArgumentException>(() => functionEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<ArgumentException>(() => functionEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$async"] = new Dictionary<string, object?>()
 }).AsTask(), "malformed async function wrapper");
@@ -480,14 +480,14 @@ var callbackCall = new Dictionary<string, object?>
 {
     ["$fixture.Invoke"] = new object?[] { callbackAstFunction, 8 }
 };
-Assert(Equals(await callbackEvaluator.EvaluateAsync(callbackCall, callbackBindings), 8),
+Assert(Equals(await callbackEvaluator.Evaluate(callbackCall, callbackBindings), 8),
     "Func delegate callback invocation and return conversion");
 
 var callbackPair = new Dictionary<string, object?>
 {
     ["$fixture.InvokeTwo"] = new object?[] { callbackAstFunction, callbackAstFunction, 6 }
 };
-Assert(Equals(await callbackEvaluator.EvaluateAsync(callbackPair, callbackBindings), 12),
+Assert(Equals(await callbackEvaluator.Evaluate(callbackPair, callbackBindings), 12),
     "multiple callback parameters");
 
 var pairFunction = new Dictionary<string, object?>
@@ -504,7 +504,7 @@ var pairFunction = new Dictionary<string, object?>
         }
     }
 };
-Assert(Equals(await callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await callbackEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.InvokePair"] = new object?[] { pairFunction, 4, 5 }
 }, callbackBindings), 9), "multiple callback arguments");
@@ -516,7 +516,7 @@ var convertedReturnFunction = new Dictionary<string, object?>
         ["body"] = new Dictionary<string, object?> { ["$return"] = 8L }
     }
 };
-Assert(Equals(await callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await callbackEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.Invoke"] = new object?[] { convertedReturnFunction, 0 }
 }, callbackBindings), 8), "callback return conversion");
@@ -529,17 +529,17 @@ var actionFunction = new Dictionary<string, object?>
         ["body"] = new Dictionary<string, object?> { ["$fixture.Add"] = new object?[] { "$value" } }
     }
 };
-Assert(Equals(await callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await callbackEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.InvokeAction"] = new object?[] { actionFunction, 9 }
 }, callbackBindings), 9), "Action delegate callback");
 
-await AssertThrows<ArgumentException>(() => callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<ArgumentException>(() => callbackEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.CallbackOverload"] = new object?[] { callbackAstFunction }
 }, callbackBindings).AsTask(), "ambiguous delegate overload");
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants((type, "Invoke")))
-    .EvaluateAsync(callbackCall, callbackBindings).AsTask(), "delegate authorization");
+    .Evaluate(callbackCall, callbackBindings).AsTask(), "delegate authorization");
 
 var throwingCallback = new Dictionary<string, object?>
 {
@@ -548,7 +548,7 @@ var throwingCallback = new Dictionary<string, object?>
         ["body"] = new Dictionary<string, object?> { ["$fixture.Throw"] = Array.Empty<object?>() }
     }
 };
-await AssertThrows<InvalidOperationException>(() => callbackEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<InvalidOperationException>(() => callbackEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.InvokeThrowing"] = new object?[] { throwingCallback }
 }, callbackBindings).AsTask(), "callback exception propagation");
@@ -562,7 +562,7 @@ var unauthorizedInsideCallback = new Dictionary<string, object?>
 };
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants(
     (type, "InvokeThrowing"), (typeof(Func<int, int>), "Invoke")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["$fixture.InvokeThrowing"] = new object?[] { unauthorizedInsideCallback }
     }, callbackBindings).AsTask(), "authorization remains enforced inside callbacks");
@@ -587,59 +587,59 @@ var asyncBindings = new Dictionary<string, object?>
     ["failure"] = Task.FromException<int>(new InvalidOperationException("async failure"))
 };
 var futureReceiverEvaluator = new NativeEvaluate(Grants((type, "Value"), (type, "Add")));
-Assert(Equals(await futureReceiverEvaluator.EvaluateAsync("$fixture.Value", new Dictionary<string, object?>
+Assert(Equals(await futureReceiverEvaluator.Evaluate("$fixture.Value", new Dictionary<string, object?>
 {
     ["fixture"] = Task.FromResult(new NativeFixture(20))
 }), 20), "Future-valued native path receiver");
-Assert(Equals(await futureReceiverEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await futureReceiverEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.Add"] = new object?[] { 4 }
 }, new Dictionary<string, object?> { ["fixture"] = Task.FromResult(new NativeFixture(20)) }), 24),
     "Future-valued native method receiver");
-Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = 12
 }), 12), "$await accepts ordinary values");
-Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$completed"
 }, asyncBindings), 13), "$await resolves completed Task<T>");
-Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$nested"
 }, asyncBindings), 14), "$await resolves nested task chains");
-Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$completedTask"
 }, asyncBindings) is null, "$await resolves Task.CompletedTask to null");
-Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.CompleteAsync"] = Array.Empty<object?>()
 }, asyncBindings) is null, "non-generic async Task method resolves to null");
-Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$genericThroughBase"
 }, asyncBindings), 19), "generic Task result survives a base Task binding");
-Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$nestedVoidTask"
 }, asyncBindings) is null, "nested non-generic Task resolves to null");
-Assert(Equals(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(Equals(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$valueTask"
 }, asyncBindings), 15), "$await resolves ValueTask<T>");
-Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$emptyTask"
 }, asyncBindings) is null, "$await resolves non-generic ValueTask");
-await AssertThrows<InvalidOperationException>(() => asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<InvalidOperationException>(() => asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$failure"
 }, asyncBindings).AsTask(), "asynchronous exception propagation");
 using var cancelledTaskSource = new CancellationTokenSource();
 cancelledTaskSource.Cancel();
 asyncBindings["cancelledTask"] = Task.FromCanceled<int>(cancelledTaskSource.Token);
-await AssertThrows<OperationCanceledException>(() => asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<OperationCanceledException>(() => asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$cancelledTask"
 }, asyncBindings).AsTask(), "cancelled generic Task propagates cancellation");
@@ -655,7 +655,7 @@ var asyncDefinition = new Dictionary<string, object?>
         }
     }
 };
-var asyncFunctionResult = (Dictionary<string, object?>)(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var asyncFunctionResult = (Dictionary<string, object?>)(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["fn"] = asyncDefinition,
     ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { "$future" } }
@@ -672,7 +672,7 @@ var failingAsyncFunction = new Dictionary<string, object?>
     }
 };
 await AssertThrows<InvalidOperationException>(() => new NativeEvaluate(Grants((type, "Throw")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["fn"] = failingAsyncFunction,
         ["result"] = new Dictionary<string, object?> { ["$fn"] = Array.Empty<object?>() }
@@ -703,7 +703,7 @@ var nestedAsyncDefinition = new Dictionary<string, object?>
     }
 };
 asyncBindings["future"] = Task.FromResult(22);
-var nestedAsyncResult = (Dictionary<string, object?>)(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var nestedAsyncResult = (Dictionary<string, object?>)(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["fn"] = nestedAsyncDefinition,
     ["result"] = new Dictionary<string, object?> { ["$fn"] = new object?[] { "$future" } }
@@ -722,7 +722,7 @@ var taskCallback = new Dictionary<string, object?>
 };
 var asyncTaskSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 asyncBindings["future"] = asyncTaskSource.Task;
-var taskCallbackEvaluation = asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var taskCallbackEvaluation = asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.InvokeTask"] = new object?[] { taskCallback }
 }, asyncBindings).AsTask();
@@ -738,7 +738,7 @@ var valueTaskCallback = new Dictionary<string, object?>
         ["body"] = new Dictionary<string, object?> { ["$await"] = "$future" }
     }
 };
-var valueTaskCallbackEvaluation = asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var valueTaskCallbackEvaluation = asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.InvokeValueTask"] = new object?[] { valueTaskCallback }
 }, asyncBindings).AsTask();
@@ -752,11 +752,11 @@ var noResultCallback = new Dictionary<string, object?>
         ["body"] = new Dictionary<string, object?> { ["$return"] = null }
     }
 };
-Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.InvokeTaskNoResult"] = new object?[] { noResultCallback }
 }, asyncBindings) is null, "Task-returning void callback");
-Assert(await asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(await asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.InvokeValueTaskNoResult"] = new object?[] { noResultCallback }
 }, asyncBindings) is null, "ValueTask-returning void callback");
@@ -770,7 +770,7 @@ var incompleteSyncCallback = new Dictionary<string, object?>
         ["body"] = new Dictionary<string, object?> { ["$await"] = "$pending" }
     }
 };
-await AssertThrows<NotSupportedException>(() => asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<NotSupportedException>(() => asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$fixture.InvokeSync"] = new object?[] { incompleteSyncCallback }
 }, asyncBindings).AsTask(), "synchronous callback rejects incomplete evaluation");
@@ -778,7 +778,7 @@ Assert(!syncCallbackSource.Task.IsCompleted, "synchronous callback did not cance
 
 var firstArraySource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 var secondArraySource = Task.FromResult(42);
-var arrayEvaluation = asyncEvaluator.EvaluateAsync(new object?[] { "$first", "$second", 43 },
+var arrayEvaluation = asyncEvaluator.Evaluate(new object?[] { "$first", "$second", 43 },
     new Dictionary<string, object?> { ["first"] = firstArraySource.Task, ["second"] = secondArraySource }).AsTask();
 firstArraySource.SetResult(41);
 var orderedArray = (IList)(await arrayEvaluation)!;
@@ -788,7 +788,7 @@ Assert(Equals(orderedArray[0], 41) && Equals(orderedArray[1], 42) && Equals(orde
 NativeFixture.DeferredCount = 0;
 var firstGate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 var secondGate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-var overlappingArray = asyncEvaluator.EvaluateAsync(new object?[]
+var overlappingArray = asyncEvaluator.Evaluate(new object?[]
 {
     new Dictionary<string, object?> { ["$fixture.WaitFor"] = new object?[] { "$firstGate", 1 } },
     new Dictionary<string, object?> { ["$fixture.WaitFor"] = new object?[] { "$secondGate", 2 } }
@@ -808,14 +808,14 @@ Assert(Equals(overlappingResults[0], 1) && Equals(overlappingResults[1], 2),
 var borrowedSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 using var cancellation = new CancellationTokenSource();
 var borrowedBindings = new Dictionary<string, object?> { ["pending"] = borrowedSource.Task };
-var cancelledWait = asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var cancelledWait = asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$pending"
 }, borrowedBindings, cancellation.Token).AsTask();
 cancellation.Cancel();
 await AssertThrows<OperationCanceledException>(() => cancelledWait, "cancellation during await");
 Assert(!borrowedSource.Task.IsCanceled, "cancelling a borrowed task wait preserves the task");
-var survivingWait = asyncEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var survivingWait = asyncEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$await"] = "$pending"
 }, borrowedBindings).AsTask();
@@ -824,14 +824,14 @@ Assert(Equals(await survivingWait, 51), "borrowed task remains usable by another
 
 using var alreadyCancelled = new CancellationTokenSource();
 alreadyCancelled.Cancel();
-await AssertThrows<OperationCanceledException>(() => asyncEvaluator.EvaluateAsync(1, null, alreadyCancelled.Token).AsTask(),
+await AssertThrows<OperationCanceledException>(() => asyncEvaluator.Evaluate(1, null, alreadyCancelled.Token).AsTask(),
     "cancellation before evaluation");
 
 NativeFixture.BumpCount = 0;
 var cancelBetweenOperations = new NativeEvaluate(Grants((type, "Bump")));
 var operationSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 using var operationCancellation = new CancellationTokenSource();
-var cancelledOperations = cancelBetweenOperations.EvaluateAsync(new Dictionary<string, object?>
+var cancelledOperations = cancelBetweenOperations.Evaluate(new Dictionary<string, object?>
 {
     ["wait"] = new Dictionary<string, object?> { ["$await"] = "$pending" },
     ["after"] = new Dictionary<string, object?> { [$"${typeName}.Bump"] = Array.Empty<object?>() }
@@ -847,18 +847,18 @@ var mainEvaluator = new NativeEvaluate(null, async (work, token) =>
     token.ThrowIfCancellationRequested();
     return await work(token);
 });
-Assert(DeepEquals(await mainEvaluator.EvaluateAsync(new Dictionary<string, object?>
+Assert(DeepEquals(await mainEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$main"] = new Dictionary<string, object?> { ["answer"] = 61 }
 }), new Dictionary<string, object?> { ["answer"] = 61 }) && dispatchCount == 1,
     "injected UI dispatcher executes and returns values");
-await AssertThrows<SecurityException>(() => mainEvaluator.EvaluateAsync(new Dictionary<string, object?>
+await AssertThrows<SecurityException>(() => mainEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$main"] = new Dictionary<string, object?> { ["$notAuthorized"] = true }
 }).AsTask(), "exception propagation from dispatched evaluation");
 await AssertThrows<InvalidOperationException>(() => new NativeEvaluate(null,
     (work, token) => ValueTask.FromException<object?>(new InvalidOperationException("dispatcher stopped")))
-    .EvaluateAsync(new Dictionary<string, object?> { ["$main"] = 1 }).AsTask(), "dispatcher failure propagation");
+    .Evaluate(new Dictionary<string, object?> { ["$main"] = 1 }).AsTask(), "dispatcher failure propagation");
 
 var queuedWork = new TaskCompletionSource<Func<CancellationToken, ValueTask<object?>>>(
     TaskCreationOptions.RunContinuationsAsynchronously);
@@ -869,7 +869,7 @@ var queuedEvaluator = new NativeEvaluate(null, async (work, token) =>
     await Task.Delay(Timeout.Infinite, token);
     return await work(token);
 });
-var queuedEvaluation = queuedEvaluator.EvaluateAsync(new Dictionary<string, object?>
+var queuedEvaluation = queuedEvaluator.Evaluate(new Dictionary<string, object?>
 {
     ["$main"] = new Dictionary<string, object?> { ["unrun"] = true }
 }, null, queuedCancellation.Token).AsTask();
@@ -889,7 +889,7 @@ var asyncUnauthorizedFunction = new Dictionary<string, object?>
 };
 await AssertThrows<SecurityException>(() => new NativeEvaluate(Grants(
     (type, "InvokeTask"), (typeof(Func<Task<int>>), "Invoke")))
-    .EvaluateAsync(new Dictionary<string, object?>
+    .Evaluate(new Dictionary<string, object?>
     {
         ["$fixture.InvokeTask"] = new object?[] { asyncUnauthorizedFunction }
     }, asyncBindings).AsTask(), "authorization remains enforced in async callbacks");
@@ -925,7 +925,7 @@ await AssertThrows<InvalidDataException>(() => Task.Run(() => NativeResponse.Res
 await AssertThrows<InvalidDataException>(() => Task.Run(() => NativeResponse.Resolve(
     responseRequestDocument.RootElement, new Hashtable { [1] = "invalid" })), "invalid response key rejection");
 
-var nativeMapForResponse = await new NativeEvaluate(Grants((type, "NativeMap"))).EvaluateAsync(
+var nativeMapForResponse = await new NativeEvaluate(Grants((type, "NativeMap"))).Evaluate(
     new Dictionary<string, object?>
     {
         ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
@@ -1047,7 +1047,7 @@ Console.WriteLine("Windows native evaluator harness passed.");
 
 static async Task Check(string name, object? ast, object? expected)
 {
-    var actual = await new NativeEvaluate().EvaluateAsync(ast);
+    var actual = await new NativeEvaluate().Evaluate(ast);
     Assert(DeepEquals(actual, expected), name);
 }
 
@@ -1124,7 +1124,7 @@ static async Task RunSharedConformanceAsync()
             : new Dictionary<string, object?>();
         try
         {
-            var actual = await evaluator.EvaluateAsync(ast, bindings);
+            var actual = await evaluator.Evaluate(ast, bindings);
             if (item.TryGetProperty("expectedError", out var errorElement))
             {
                 failures.Add($"{name}: expected {errorElement.GetProperty("windows").GetString()}, got success");
@@ -1148,7 +1148,7 @@ static async Task RunSharedConformanceAsync()
         var ast = FixtureValue(item.GetProperty("ast"));
         try
         {
-            var actual = await evaluator.EvaluateAsync(ast);
+            var actual = await evaluator.Evaluate(ast);
             if (item.TryGetProperty("expectedError", out var errorElement))
             {
                 failures.Add($"{name}: expected {errorElement.GetProperty("windows").GetString()}, got success");

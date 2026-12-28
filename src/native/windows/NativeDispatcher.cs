@@ -26,7 +26,7 @@ internal sealed class NativeDispatcher
         var payload = request.GetProperty("windows").Clone();
         return await Task.Run(async () =>
         {
-            return await evaluator.EvaluateAsync(Decode(payload), hostBindings, cancellationToken).ConfigureAwait(false);
+            return await evaluator.Evaluate(Decode(payload), hostBindings, cancellationToken).ConfigureAwait(false);
         }, cancellationToken).ConfigureAwait(false);
     }
 

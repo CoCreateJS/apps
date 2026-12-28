@@ -59,7 +59,7 @@ internal static class MemberLookupValidation
         {
             [$"${leafType.FullName}.{nameof(MemberLookupBase.InheritedStaticMethod)}"] = new object?[] { 5 }
         };
-        Assert(Equals(await inheritedStatic.EvaluateAsync(inheritedStaticAst), "base-static-5"),
+        Assert(Equals(await inheritedStatic.Evaluate(inheritedStaticAst), "base-static-5"),
             "inherited static method declaring authorization");
 
         var mixedOverload = Allow((leafType, nameof(MemberLookupBase.MixedOverload)),
@@ -68,7 +68,7 @@ internal static class MemberLookupValidation
         {
             ["$leaf.MixedOverload"] = new object?[] { 3 }
         };
-        Assert(Equals(await mixedOverload.EvaluateAsync(mixedOverloadAst, bindings), "base-int-3"),
+        Assert(Equals(await mixedOverload.Evaluate(mixedOverloadAst, bindings), "base-int-3"),
             "authorized inherited overload survives unauthorized overload candidate");
 
         var hidden = Allow((leafType, nameof(MemberLookupBase.HiddenProperty)),
@@ -143,10 +143,10 @@ internal static class MemberLookupValidation
     }
 
     private static Task<object?> Read(NativeEvaluate evaluator, IReadOnlyDictionary<string, object?> bindings,
-        string member) => evaluator.EvaluateAsync($"$leaf.{member}", bindings).AsTask();
+        string member) => evaluator.Evaluate($"$leaf.{member}", bindings).AsTask();
 
     private static Task<object?> Write(NativeEvaluate evaluator, IReadOnlyDictionary<string, object?> bindings,
-        string member, object? value) => evaluator.EvaluateAsync(
+        string member, object? value) => evaluator.Evaluate(
         new Dictionary<string, object?> { [$"$leaf.{member}"] = value }, bindings).AsTask();
 
     private static async Task Equal(NativeEvaluate evaluator, IReadOnlyDictionary<string, object?> bindings,

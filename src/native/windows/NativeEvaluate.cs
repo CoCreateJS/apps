@@ -41,13 +41,10 @@ internal sealed class NativeEvaluate
         this.mainThreadDispatcher = mainThreadDispatcher;
     }
 
-    internal ValueTask<object?> EvaluateAsync(object? ast) => EvaluateAsync(ast, null, default);
-
-    internal ValueTask<object?> EvaluateAsync(object? ast, IReadOnlyDictionary<string, object?>? initialBindings) =>
-        EvaluateAsync(ast, initialBindings, default);
-
-    internal async ValueTask<object?> EvaluateAsync(
-        object? ast, IReadOnlyDictionary<string, object?>? initialBindings, CancellationToken cancellationToken)
+    internal async ValueTask<object?> Evaluate(
+        object? ast,
+        IReadOnlyDictionary<string, object?>? initialBindings = null,
+        CancellationToken cancellationToken = default)
     {
         var root = new Scope(null, cancellationToken);
         if (initialBindings is not null)
@@ -56,7 +53,7 @@ internal sealed class NativeEvaluate
 
         try
         {
-            return await ResolveAsyncValueAsync(await EvaluateNodeAsync(ast, root).ConfigureAwait(false), root)
+            return await ResolveAsyncValueAsync(await EvaluateNode(ast, root).ConfigureAwait(false), root)
                 .ConfigureAwait(false);
         }
         catch (ReturnControl result)
@@ -65,7 +62,7 @@ internal sealed class NativeEvaluate
         }
     }
 
-    private async ValueTask<object?> EvaluateNodeAsync(object? ast, Scope scope)
+    private async ValueTask<object?> EvaluateNode(object? ast, Scope scope)
     {
         scope.CancellationToken.ThrowIfCancellationRequested();
         if (ast is string reference && reference.StartsWith('$'))
@@ -75,7 +72,7 @@ internal sealed class NativeEvaluate
         if (ast is IDictionary map)
         {
             if (map.Count == 1 && map.Contains("$await"))
-                return await ResolveAsyncValueAsync(await EvaluateNodeAsync(map["$await"], scope).ConfigureAwait(scope.CaptureContext), scope)
+                return await ResolveAsyncValueAsync(await EvaluateNode(map["$await"], scope).ConfigureAwait(scope.CaptureContext), scope)
                     .ConfigureAwait(scope.CaptureContext);
             if (map.Count == 1 && map.Contains("$main"))
                 return await EvaluateOnMainAsync(map["$main"], scope).ConfigureAwait(scope.CaptureContext);
@@ -96,7 +93,7 @@ internal sealed class NativeEvaluate
                 if (entry.Key is not string key)
                     throw new ArgumentException("AST object keys must be strings.");
                 if (key == "$return")
-                    throw new ReturnControl(await EvaluateNodeAsync(entry.Value, local).ConfigureAwait(local.CaptureContext));
+                    throw new ReturnControl(await EvaluateNode(entry.Value, local).ConfigureAwait(local.CaptureContext));
                 if (key.StartsWith('$'))
                 {
                     if (key is "$function" or "$async" or "$await" or "$main")
@@ -110,7 +107,7 @@ internal sealed class NativeEvaluate
                 else
                 {
                     var value = await ResolveAsyncValueAsync(
-                        await EvaluateNodeAsync(entry.Value, local).ConfigureAwait(local.CaptureContext), local)
+                        await EvaluateNode(entry.Value, local).ConfigureAwait(local.CaptureContext), local)
                         .ConfigureAwait(local.CaptureContext);
                     local.Values[key] = value;
                     result[key] = value;
@@ -125,7 +122,7 @@ internal sealed class NativeEvaluate
             foreach (var item in list)
             {
                 scope.CancellationToken.ThrowIfCancellationRequested();
-                result.Add(await EvaluateNodeAsync(item, scope).ConfigureAwait(scope.CaptureContext));
+                result.Add(await EvaluateNode(item, scope).ConfigureAwait(scope.CaptureContext));
             }
             for (var i = 0; i < result.Count; i++)
                 result[i] = await ResolveAsyncValueAsync(result[i], scope).ConfigureAwait(scope.CaptureContext);
@@ -149,7 +146,7 @@ internal sealed class NativeEvaluate
                 if (function.Async) return InvokeFunctionAsync(function, functionArguments);
                 return await InvokeFunctionAsync(function, functionArguments).ConfigureAwait(scope.CaptureContext);
             }
-            var assigned = await EvaluateNodeAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
+            var assigned = await EvaluateNode(argument, scope).ConfigureAwait(scope.CaptureContext);
             binding.Values[path] = assigned;
             return assigned;
         }
@@ -199,7 +196,7 @@ internal sealed class NativeEvaluate
         if (field is { IsInitOnly: true } or { IsLiteral: true })
             throw new SecurityException($"Field is read-only: {path}");
 
-        var assignedValue = await EvaluateNodeAsync(argument, scope).ConfigureAwait(scope.CaptureContext);
+        var assignedValue = await EvaluateNode(argument, scope).ConfigureAwait(scope.CaptureContext);
         scope.CancellationToken.ThrowIfCancellationRequested();
         if (property is not null)
         {
@@ -215,10 +212,10 @@ internal sealed class NativeEvaluate
     private async ValueTask<object?[]> EvaluateArgumentsAsync(object? argument, Scope scope)
     {
         if (argument is not IList list)
-            return [await EvaluateNodeAsync(argument, scope).ConfigureAwait(scope.CaptureContext)];
+            return [await EvaluateNode(argument, scope).ConfigureAwait(scope.CaptureContext)];
         var values = new object?[list.Count];
         for (var i = 0; i < values.Length; i++)
-            values[i] = await EvaluateNodeAsync(list[i], scope).ConfigureAwait(scope.CaptureContext);
+            values[i] = await EvaluateNode(list[i], scope).ConfigureAwait(scope.CaptureContext);
         return values;
     }
 
@@ -281,7 +278,7 @@ internal sealed class NativeEvaluate
         {
             token.ThrowIfCancellationRequested();
             var mainScope = new Scope(scope, token, captureContext: true);
-            var value = await EvaluateNodeAsync(ast, mainScope).ConfigureAwait(true);
+            var value = await EvaluateNode(ast, mainScope).ConfigureAwait(true);
             return await ResolveAsyncValueAsync(value, mainScope).ConfigureAwait(true);
         }, scope.CancellationToken).ConfigureAwait(scope.CaptureContext);
         return await ResolveAsyncValueAsync(result, scope).ConfigureAwait(scope.CaptureContext);
@@ -417,7 +414,7 @@ internal sealed class NativeEvaluate
         }
 
         var receiver = map.Contains("bind")
-            ? await EvaluateNodeAsync(map["bind"], scope).ConfigureAwait(scope.CaptureContext)
+            ? await EvaluateNode(map["bind"], scope).ConfigureAwait(scope.CaptureContext)
             : null;
         return new ASTFunction(parameters, map["body"], scope, receiver, isAsync);
     }
@@ -440,7 +437,7 @@ internal sealed class NativeEvaluate
 
         try
         {
-            return await EvaluateNodeAsync(function.Body, local).ConfigureAwait(local.CaptureContext);
+            return await EvaluateNode(function.Body, local).ConfigureAwait(local.CaptureContext);
         }
         catch (ReturnControl result)
         {

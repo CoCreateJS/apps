@@ -101,7 +101,7 @@ internal static class DelegateValidation
             "delegate type authorization");
 
         var paramsAst = Op("Params", Function("$value", "value"), Function("$value", "value"));
-        Assert(Equals(await evaluator.EvaluateAsync(paramsAst, bindings), 2), "expanded params callbacks");
+        Assert(Equals(await evaluator.Evaluate(paramsAst, bindings), 2), "expanded params callbacks");
         var constructorAst = new Dictionary<string, object?>
         {
             ["created"] = new Dictionary<string, object?>
@@ -110,7 +110,7 @@ internal static class DelegateValidation
             },
             ["value"] = "$created.ConstructorValue"
         };
-        var constructorResult = (Dictionary<string, object?>)(await evaluator.EvaluateAsync(constructorAst))!;
+        var constructorResult = (Dictionary<string, object?>)(await evaluator.Evaluate(constructorAst))!;
         Assert(Equals(constructorResult["value"], 4), $"constructor callback argument: {constructorResult["value"] ?? "null"}");
 
         var directAst = new Dictionary<string, object?>
@@ -122,7 +122,7 @@ internal static class DelegateValidation
             ["$fixture.CallbackProperty"] = Function("$value", "value"),
             ["result"] = new Dictionary<string, object?> { ["$fixture.Apply"] = new object?[] { 9 } }
         };
-        Assert(Equals(((Dictionary<string, object?>)(await evaluator.EvaluateAsync(directAst))!)["result"], 9),
+        Assert(Equals(((Dictionary<string, object?>)(await evaluator.Evaluate(directAst))!)["result"], 9),
             "direct delegate conversion outside overload selection");
 
         await Equal(evaluator, bindings, "Async", new object?[] { AsyncFunction("$value", "value"), 17 }, 17,
@@ -170,7 +170,7 @@ internal static class DelegateValidation
     };
 
     private static Task<object?> Call(NativeEvaluate evaluator, IReadOnlyDictionary<string, object?> bindings,
-        string member, params object?[] arguments) => evaluator.EvaluateAsync(Op(member, arguments), bindings).AsTask();
+        string member, params object?[] arguments) => evaluator.Evaluate(Op(member, arguments), bindings).AsTask();
 
     private static async Task Equal(NativeEvaluate evaluator, IReadOnlyDictionary<string, object?> bindings,
         string member, object?[] arguments, object? expected, string name) =>

@@ -14,7 +14,7 @@ internal static class TypeResolutionValidation
         Equal(first, Resolve(evaluator, "System.Math"), "repeated authorized type resolution");
         Equal(CacheCount(evaluator), 1, "one cache entry for repeated type name");
 
-        var invocation = await evaluator.EvaluateAsync(new Dictionary<string, object?>
+        var invocation = await evaluator.Evaluate(new Dictionary<string, object?>
         {
             ["$System.Math.Max"] = new object?[] { 11, 17 }
         });
@@ -22,7 +22,7 @@ internal static class TypeResolutionValidation
 
         var fixtureType = typeof(NativeFixture);
         var constructor = new NativeEvaluate([fixtureType.FullName!, "System.Math"]);
-        var instance = (NativeFixture)(await constructor.EvaluateAsync(new Dictionary<string, object?>
+        var instance = (NativeFixture)(await constructor.Evaluate(new Dictionary<string, object?>
         {
             [$"${fixtureType.FullName}"] = new object?[] { 8 }
         }))!;
@@ -87,7 +87,7 @@ internal static class TypeResolutionValidation
         Equal(CacheCount(isolated), 0, "separate denied evaluator has no cache entry");
 
         var shared = new NativeEvaluate(["System.Math", "System.Math.Max"]);
-        var calls = Enumerable.Range(0, 100).Select(async i => await shared.EvaluateAsync(
+        var calls = Enumerable.Range(0, 100).Select(async i => await shared.Evaluate(
             new Dictionary<string, object?> { ["$System.Math.Max"] = new object?[] { i, i + 1 } })).ToArray();
         var results = await Task.WhenAll(calls);
         Equal(results.Length, 100, "concurrent evaluations share evaluator safely");
