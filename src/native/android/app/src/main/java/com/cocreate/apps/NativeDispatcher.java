@@ -18,6 +18,9 @@ import java.util.concurrent.ExecutorService;
 
 final class NativeDispatcher {
     private static final String EXECUTE = "apps.android";
+    private static final String INVALID_REQUEST = "INVALID_REQUEST";
+    private static final String UNSUPPORTED_PLATFORM = "UNSUPPORTED_PLATFORM";
+    private static final String CAPABILITY_DENIED = "CAPABILITY_DENIED";
 
     interface Completion {
         void resolve(Object result);
@@ -50,16 +53,26 @@ final class NativeDispatcher {
     }
 
     Runnable execute(JSONObject request, Completion completion) {
-        Object uuid = request.opt("uuid");
-        if (!EXECUTE.equals(request.opt("execute"))
-                || !(uuid instanceof String) || ((String) uuid).trim().isEmpty()
-                || Boolean.TRUE.equals(request.opt("response"))
-                || !request.has("android")) {
-            completion.reject("TypeError", "Invalid native request envelope", "INVALID_REQUEST");
-            return () -> {};
-        }
-        if (!config.capabilities.contains(EXECUTE)) {
-            completion.reject("NotAllowedError", "Android execution is not authorized", "CAPABILITY_DENIED");
+        Object executeValue = request.opt("execute");
+        String route = executeValue instanceof String ? (String) executeValue : "";
+        boolean hasPayload = switch (route) {
+            case "apps.android" -> request.has("android");
+            case "apps.ios" -> request.has("ios");
+            case "apps.windows" -> request.has("windows");
+            default -> false;
+        };
+        String error = requestError(executeValue, request.opt("uuid"), request.opt("response"),
+                request.has("clientId"), request.opt("clientId"),
+                request.has("frameId"), request.opt("frameId"), hasPayload,
+                config.capabilities.contains(EXECUTE));
+        if (error != null) {
+            if (UNSUPPORTED_PLATFORM.equals(error)) {
+                completion.reject("NotSupportedError", "Android execution is unavailable", error);
+            } else if (CAPABILITY_DENIED.equals(error)) {
+                completion.reject("NotAllowedError", "Android execution is not authorized", error);
+            } else {
+                completion.reject("TypeError", "Invalid native request envelope", INVALID_REQUEST);
+            }
             return () -> {};
         }
         if (evaluator == null) {
@@ -88,6 +101,22 @@ final class NativeDispatcher {
             completion.reject("Error", "Native execution failed", "NATIVE_ERROR");
             return () -> {};
         }
+    }
+
+    static String requestError(Object execute, Object uuid, Object response,
+            boolean hasClientId, Object clientId, boolean hasFrameId, Object frameId,
+            boolean hasPlatformPayload, boolean androidEnabled) {
+        if (!(execute instanceof String)) return INVALID_REQUEST;
+        String route = (String) execute;
+        if (!EXECUTE.equals(route) && !"apps.ios".equals(route) && !"apps.windows".equals(route))
+            return INVALID_REQUEST;
+        if (Boolean.TRUE.equals(response) || !(uuid instanceof String) || ((String) uuid).trim().isEmpty()
+                || (hasClientId && !(clientId instanceof String))
+                || (hasFrameId && !(frameId instanceof String)) || !hasPlatformPayload)
+            return INVALID_REQUEST;
+        if (!EXECUTE.equals(route)) return UNSUPPORTED_PLATFORM;
+        if (!androidEnabled) return CAPABILITY_DENIED;
+        return null;
     }
 
     private static Object decode(Object value) throws JSONException {
