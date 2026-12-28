@@ -925,6 +925,33 @@ await AssertThrows<InvalidDataException>(() => Task.Run(() => NativeResponse.Res
 await AssertThrows<InvalidDataException>(() => Task.Run(() => NativeResponse.Resolve(
     responseRequestDocument.RootElement, new Hashtable { [1] = "invalid" })), "invalid response key rejection");
 
+var nativeMapForResponse = await new NativeEvaluate(Grants((type, "NativeMap"))).EvaluateAsync(
+    new Dictionary<string, object?>
+    {
+        ["fixture"] = new Dictionary<string, object?> { [$"${typeName}"] = new object?[] { 0 } },
+        ["$return"] = new Dictionary<string, object?> { ["$fixture.NativeMap"] = Array.Empty<object?>() }
+    });
+var nativeMapResponse = NativeResponse.Resolve(responseRequestDocument.RootElement, nativeMapForResponse);
+using (var nativeMapResponseDocument = JsonDocument.Parse(nativeMapResponse))
+    Assert(nativeMapResponseDocument.RootElement.GetProperty("windows").GetProperty("value").GetInt32() == 8,
+        "supported native dictionary serializes at response boundary");
+
+var nestedCollectionResponse = NativeResponse.Resolve(responseRequestDocument.RootElement,
+    new Dictionary<string, object?>
+    {
+        ["items"] = new List<object?> { new[] { 2, 3 }, new Dictionary<string, object?> { ["ok"] = true } }
+    });
+using (var nestedCollectionResponseDocument = JsonDocument.Parse(nestedCollectionResponse))
+{
+    var items = nestedCollectionResponseDocument.RootElement.GetProperty("windows").GetProperty("items");
+    Assert(items[0][1].GetInt32() == 3 && items[1].GetProperty("ok").GetBoolean(),
+        "nested native collections serialize recursively");
+}
+await AssertThrows<InvalidDataException>(() => Task.Run(() => NativeResponse.Resolve(
+    responseRequestDocument.RootElement,
+    new List<object?> { new Dictionary<string, object?> { ["unsupported"] = new object() } })),
+    "unsupported native object nested in collection rejects response serialization");
+
 var unsupportedBindings = new Dictionary<string, object?> { ["unsupported"] = new object() };
 var resultRequests = new NativeRequests(new NativeDispatcher(windowsConfig, unsupportedBindings),
     (connection, message) => dispatchResponses.Enqueue((connection, message)),
