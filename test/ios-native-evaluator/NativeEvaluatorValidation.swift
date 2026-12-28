@@ -196,6 +196,24 @@ struct NativeEvaluatorValidation {
         let nestedReference = try await evaluator.evaluate(#"{"data":{"items":[5,8]},"result":"$data.items[1]"}"#)
         require((nestedReference as? [String: Any])?["result"] as? Double == 8,
                 "object and array references resolve through JSON values")
+
+        let dottedArrayIndex = try await evaluator.evaluate(
+            #"{"items":["zero","one"],"result":"$items.0","$return":"$result"}"#
+        )
+        require(dottedArrayIndex as? String == "zero", "numeric dotted array indexes resolve like bracket indexes")
+
+        let nullRoot = try await evaluator.evaluate(#""$data""#, initialBindings: ["data": NSNull()])
+        require(nullRoot == nil, "a direct null root reference remains null")
+        let nullRootIndex = try await evaluator.evaluate(#""$data[0]""#, initialBindings: ["data": NSNull()])
+        require(nullRootIndex as? String == "$data[0]", "a null root with an array path remains unresolved")
+
+        let nullShadow = try await evaluator.evaluate(
+            #"{"value":{"name":"parent"},"nested":{"value":null,"result":"$value.name"}}"#
+        )
+        let shadowObject = nullShadow as? [String: Any]
+        let nestedShadow = shadowObject?["nested"] as? [String: Any]
+        require(nestedShadow?["result"] as? String == "$value.name",
+                "a local null binding shadows a non-null parent while preserving the unresolved path")
     }
 
     private static func evaluatorPreservesExternalIdentityAndReturn(_ evaluator: isolated NativeEvaluate) async throws {
@@ -216,6 +234,10 @@ struct NativeEvaluatorValidation {
 
     private static func evaluatorReportsStructuredErrors(_ evaluator: isolated NativeEvaluate) async throws {
         try await expectError("INVALID_REFERENCE", evaluator: evaluator, source: #""$missing""#)
+        try await expectError("NATIVE_AUTHORIZATION", evaluator: evaluator, source: #""$native.value""#,
+                              initialBindings: ["native": NSDictionary(object: NSNumber(value: 7), forKey: "value" as NSString)])
+        try await expectError("INVALID_REFERENCE", evaluator: evaluator, source: #""$native[0]""#,
+                              initialBindings: ["native": NSArray(object: NSNumber(value: 7))])
         try await expectError("NATIVE_AUTHORIZATION", evaluator: evaluator, source: #"{"$System.Math.Max":[1,2]}"#)
         let fixtureRuntime = NativeEvaluate(invocationRuntime: InvocationFixtureRuntime())
         try await fixtureRuntime.withValidationIsolation { isolated in

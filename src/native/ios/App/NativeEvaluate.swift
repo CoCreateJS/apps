@@ -453,10 +453,18 @@ actor NativeEvaluate {
             for part in parts.dropFirst() {
                 value = try await resolveDeferred(value)
                 switch (value, part) {
+                case (.null, _):
+                    return .string("$" + path)
                 case (.object(let entries), .key(let key)):
-                    guard let entry = entries.last(where: { $0.key == key }) else { throw invalidNativeReference() }
+                    guard let entry = entries.last(where: { $0.key == key }) else { return .string("$" + path) }
                     value = entry.value
-                case (.array(let values), .index(let index)) where index < values.count:
+                case (.object, .index):
+                    return .string("$" + path)
+                case (.array(let values), .index(let index)):
+                    guard index < values.count else { return .string("$" + path) }
+                    value = values[index]
+                case (.array(let values), .key(let key)):
+                    guard let index = Int(key), index >= 0, index < values.count else { return .string("$" + path) }
                     value = values[index]
                 case (.external, .key(let key)), (.nativeType, .key(let key)):
                     value = try readNativeProperty(value, selector: key)
