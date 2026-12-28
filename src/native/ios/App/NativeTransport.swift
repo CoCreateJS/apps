@@ -6,6 +6,7 @@ final class NativeTransport: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     private weak var webView: WKWebView?
     private let entryURL: URL
     private let webDirectory: URL
+    private let capabilities: Set<String>
     private let handler = WeakScriptMessageHandler()
     private var generation: UInt64 = 0
     private var connectionID: String?
@@ -19,9 +20,10 @@ final class NativeTransport: NSObject, WKScriptMessageHandler, WKNavigationDeleg
     var onConnectionOpened: (@MainActor (String) -> Void)?
     var onConnectionClosed: (@MainActor (String) -> Void)?
 
-    init(entryURL: URL, webDirectory: URL) {
+    init(entryURL: URL, webDirectory: URL, capabilities: Set<String>) {
         self.entryURL = entryURL.resolvingSymlinksInPath().standardizedFileURL
         self.webDirectory = webDirectory.resolvingSymlinksInPath().standardizedFileURL
+        self.capabilities = capabilities
         super.init()
         handler.delegate = self
     }
@@ -78,7 +80,7 @@ final class NativeTransport: NSObject, WKScriptMessageHandler, WKNavigationDeleg
             connectionID = UUID().uuidString
             connectionGeneration = generation
             guard let connectionID,
-                  let handshake = jsonString(["protocolVersion": 1, "capabilities": [] as [String]]) else { return }
+                  let handshake = jsonString(["protocolVersion": 1, "capabilities": capabilities.sorted()]) else { return }
             onConnectionOpened?(connectionID)
             deliver(["type": "cocreate:handshake", "connectionId": connectionID, "message": handshake],
                     connection: connectionID)

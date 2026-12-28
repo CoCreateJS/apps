@@ -20,8 +20,16 @@ final class HostViewController: UIViewController {
         ])
         do {
             let app = try AppConfiguration.load()
-            let transport = NativeTransport(entryURL: app.entry, webDirectory: app.webDirectory)
-            let requests = NativeRequests(capabilities: [], executor: nil) { [weak transport] connection, message in
+            let evaluator = app.capabilities.contains("apps.ios")
+                ? NativeEvaluate(authorization: app.nativeAuthorization) : nil
+            let executor: NativeRequests.Executor? = evaluator.map { evaluator in
+                { request, context in try await evaluator.evaluateResponse(request, context: context) }
+            }
+            let capabilities = AppConfiguration.activeCapabilities(
+                configured: app.capabilities, executorAvailable: executor != nil)
+            let transport = NativeTransport(entryURL: app.entry, webDirectory: app.webDirectory,
+                                            capabilities: capabilities)
+            let requests = NativeRequests(capabilities: capabilities, executor: executor) { [weak transport] connection, message in
                 transport?.send(message, on: connection)
             }
             transport.onConnectionOpened = { [weak requests] in requests?.openConnection($0) }

@@ -93,6 +93,19 @@ struct NativeAuthorizationValidation {
     private static func applicationConfiguration() throws {
         let missing = try AppConfiguration.nativeAuthorization(from: [:])
         require(!missing.allowsType("NSString"), "missing authorization defaults to deny")
+        require(try AppConfiguration.capabilities(from: [:]).isEmpty,
+                "missing capabilities default to unavailable")
+        require(try AppConfiguration.capabilities(from: ["capabilities": [String]()]).isEmpty,
+                "empty capabilities remain unavailable")
+        let configuredCapabilities = try AppConfiguration.capabilities(from: [
+            "capabilities": ["apps.android", "apps.ios"]
+        ])
+        require(AppConfiguration.activeCapabilities(configured: configuredCapabilities, executorAvailable: false).isEmpty,
+                "configured iOS capability stays inactive without an executor")
+        require(AppConfiguration.activeCapabilities(configured: configuredCapabilities, executorAvailable: true) == ["apps.ios"],
+                "only the configured iOS capability activates when an executor is available")
+        require(AppConfiguration.activeCapabilities(configured: ["apps.android"], executorAvailable: true).isEmpty,
+                "an available executor does not imply configured iOS authorization")
         let configured = try AppConfiguration.nativeAuthorization(from: [
             "nativeAuthorization": ["com.example.NativeFixture", "NSString", "NSString.stringWithString:"]
         ])
@@ -100,12 +113,23 @@ struct NativeAuthorizationValidation {
                 "app.json authorization reaches the portable policy")
         for manifest: [String: Any] in [
             ["nativeAuthorization": "NSString"],
-            ["nativeAuthorization": ["NSString.*"]]
+            ["nativeAuthorization": ["NSString.*"]],
+            ["capabilities": "apps.ios"],
+            ["capabilities": ["apps.ios", "apps.unknown"]],
+            ["capabilities": [42]]
         ] {
             do {
-                _ = try AppConfiguration.nativeAuthorization(from: manifest)
-                fatalError("Malformed app.json authorization should reject")
-            } catch AppConfiguration.ConfigurationError.invalidNativeAuthorization {
+                if manifest["capabilities"] != nil {
+                    _ = try AppConfiguration.capabilities(from: manifest)
+                } else {
+                    _ = try AppConfiguration.nativeAuthorization(from: manifest)
+                }
+                fatalError("Malformed app.json authorization or capabilities should reject")
+            } catch AppConfiguration.ConfigurationError.invalidNativeAuthorization
+                    where manifest["capabilities"] == nil {
+                // Expected.
+            } catch AppConfiguration.ConfigurationError.invalidCapabilities
+                    where manifest["capabilities"] != nil {
                 // Expected.
             }
         }

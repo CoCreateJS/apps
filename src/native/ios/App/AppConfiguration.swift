@@ -3,6 +3,7 @@ import Foundation
 struct AppConfiguration {
     let webDirectory: URL
     let entry: URL
+    let capabilities: Set<String>
     let nativeAuthorization: NativeAuthorization
 
     static func load(bundle: Bundle = .main) throws -> AppConfiguration {
@@ -30,6 +31,7 @@ struct AppConfiguration {
             throw ConfigurationError.invalidEntry
         }
 
+        let capabilities = try Self.capabilities(from: manifest)
         let nativeAuthorization = try Self.nativeAuthorization(from: manifest)
 
         let file = URL(fileURLWithPath: webDirectory.path + "/" + relativePath)
@@ -44,7 +46,22 @@ struct AppConfiguration {
         entry.query = components.query
         entry.fragment = components.fragment
         guard let entryURL = entry.url else { throw ConfigurationError.invalidEntry }
-        return AppConfiguration(webDirectory: webDirectory, entry: entryURL, nativeAuthorization: nativeAuthorization)
+        return AppConfiguration(webDirectory: webDirectory, entry: entryURL, capabilities: capabilities,
+                                nativeAuthorization: nativeAuthorization)
+    }
+
+    static func capabilities(from manifest: [String: Any]) throws -> Set<String> {
+        guard let value = manifest["capabilities"] else { return [] }
+        let supported = Set(["apps.android", "apps.windows", "apps.ios"])
+        guard let entries = value as? [String], entries.allSatisfy(supported.contains) else {
+            throw ConfigurationError.invalidCapabilities
+        }
+        return Set(entries)
+    }
+
+    static func activeCapabilities(configured: Set<String>, executorAvailable: Bool) -> Set<String> {
+        guard executorAvailable, configured.contains("apps.ios") else { return [] }
+        return ["apps.ios"]
     }
 
     static func nativeAuthorization(from manifest: [String: Any]) throws -> NativeAuthorization {
@@ -62,6 +79,7 @@ struct AppConfiguration {
         case missingManifest
         case invalidEntry
         case missingEntry
+        case invalidCapabilities
         case invalidNativeAuthorization
 
         var errorDescription: String? {
@@ -70,6 +88,7 @@ struct AppConfiguration {
             case .missingManifest: return "The packaged web directory is missing app.json."
             case .invalidEntry: return "app.json must contain a safe relative local entry path. Remote entries are not supported yet."
             case .missingEntry: return "The configured application entry file is missing."
+            case .invalidCapabilities: return "app.json contains invalid native capabilities."
             case .invalidNativeAuthorization: return "app.json contains invalid native authorization entries."
             }
         }
