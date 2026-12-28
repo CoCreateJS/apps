@@ -12,6 +12,7 @@ import { prepareApp } from '../scripts/prepare.mjs';
 import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
 import { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry } from '../scripts/ios/build-metadata.mjs';
 import { createAssetCatalog } from '../scripts/ios/prepare-icon.mjs';
+import { prepareAndroidLauncherArtwork } from '../scripts/android/prepare-launcher-artwork.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
 test('webpack selects separate native entry/output and uploads only with explicit flag', async () => {
@@ -189,9 +190,24 @@ test('project discovery ignores internal Xcode workspaces and rejects ambiguity'
  result = spawnSync('bash', ['-c', command, 'test', path.join(root, 'scripts/ios/project.sh'), temp], { encoding: 'utf8' });
  assert.notEqual(result.status, 0); assert.match(result.stderr, /one iOS host project/);
 });
-test('Android build reports missing host without requiring or installing Java', { skip: process.platform !== 'linux' }, () => {
- const result = spawnSync('bash', ['scripts/android/build.sh', 'debug'], { cwd: root, encoding: 'utf8' });
- assert.notEqual(result.status, 0); assert.match(result.stderr, /host project is not scaffolded/);
+test('Android build reports a non-executable wrapper prerequisite without needing a toolchain', { skip: process.platform === 'win32' }, async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-wrapper-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const repo = path.join(temp, 'repository'); const scriptDir = path.join(repo, 'scripts/android');
+ const android = path.join(repo, 'src/native/android');
+ await fs.mkdir(scriptDir, { recursive: true }); await fs.mkdir(android, { recursive: true });
+ await fs.copyFile(path.join(root, 'scripts/android/build.sh'), path.join(scriptDir, 'build.sh'));
+ const wrapper = path.join(android, 'gradlew'); await fs.writeFile(wrapper, '#!/bin/sh\nexit 0\n'); await fs.chmod(wrapper, 0o644);
+ const result = spawnSync('bash', [path.join(scriptDir, 'build.sh'), 'debug'], { cwd: temp, encoding: 'utf8' });
+ assert.notEqual(result.status, 0); assert.match(result.stderr, /host project is not scaffolded yet: expected executable/);
+});
+test('Android launcher preparation reports missing required foreground artwork', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-artwork-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const web = path.join(temp, 'web');
+ await fs.mkdir(web, { recursive: true });
+ await fs.writeFile(path.join(web, 'app.json'), JSON.stringify({ webManifest: 'manifest.webmanifest' }));
+ await fs.writeFile(path.join(web, 'manifest.webmanifest'), JSON.stringify({ background_color: '#fff' }));
+ await assert.rejects(prepareAndroidLauncherArtwork(web, path.join(temp, 'resources')),
+  /Required manifest resource \/assets\/images\/icons\/432x432-foreground\.png must provide image\/png with 432x432: file does not exist/);
 });
 test('iOS remote runner rejects a mismatched source revision before invoking a build', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-remote-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
