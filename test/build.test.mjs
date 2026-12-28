@@ -689,7 +689,7 @@ esac`);
  assert.equal(await fs.readFile(path.join(localCustomExport, 'keep.txt'), 'utf8'), 'keep custom');
 });
 
-test('Xcode target compiles the configuration loader and packages prepared web assets', async () => {
+test('Xcode target compiles configuration, packages assets, and wires configured native execution', async () => {
  const project = await fs.readFile(path.join(root, 'src/native/ios/CoCreateApps.xcodeproj/project.pbxproj'), 'utf8');
  const build = await fs.readFile(path.join(root, 'scripts/ios/build-local.sh'), 'utf8');
  assert.match(project, /AppConfiguration\.swift in Sources/);
@@ -713,7 +713,13 @@ test('Xcode target compiles the configuration loader and packages prepared web a
  await assert.rejects(fs.stat(path.join(root, 'scripts/ios/generate-app-icon.swift')));
  const host = await fs.readFile(path.join(root, 'src/native/ios/App/HostViewController.swift'), 'utf8');
  assert.match(host, /loadFileURL\(app\.entry, allowingReadAccessTo: app\.webDirectory\)/);
- assert.match(host, /NativeRequests\(capabilities: \[\], executor: nil\)/);
+ assert.match(host, /app\.capabilities\.contains\("apps\.ios"\)[\s\S]*?NativeEvaluate\(authorization: app\.nativeAuthorization\)/);
+ assert.match(host, /let executor: NativeRequests\.Executor\? = evaluator\.map[\s\S]*?evaluateResponse\(request, context: context\)/);
+ assert.match(host, /AppConfiguration\.activeCapabilities\([\s\S]*?configured: app\.capabilities, executorAvailable: executor != nil/);
+ assert.match(host, /NativeTransport\([\s\S]*?capabilities: capabilities\)/);
+ assert.match(host, /NativeRequests\(capabilities: capabilities, executor: executor\)/);
+ const demo = createRequire(import.meta.url)(path.join(root, 'CoCreate.config.js'));
+ assert.deepEqual(demo.apps.capabilities, ['apps.android', 'apps.windows']);
 });
 test('app preparation preserves exact native authorization entries and defaults to deny', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-auth-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
