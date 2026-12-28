@@ -286,6 +286,7 @@ public final class NativeEvaluate {
             return read(target(path, scope));
         }
         Object value = binding.values.get(parts.get(0).value);
+        if (value == null && parts.size() > 1) return original;
         for (int i = 1; i < parts.size(); i++) {
             value = await(value, scope);
             PathPart part = parts.get(i);

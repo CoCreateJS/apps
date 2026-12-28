@@ -149,6 +149,25 @@ public final class AndroidEvaluateHarness {
             return result instanceof Map<?, ?> values && values.containsKey("result") && values.get("result") == null;
         });
 
+        nativeCheck("null root binding without a path returns null", () ->
+                evaluator.evaluate("$data", map("data", null)) == null);
+
+        nativeCheck("null root followed by a member preserves the reference", () ->
+                "$data.name".equals(evaluator.evaluate("$data.name", map("data", null))));
+
+        nativeCheck("null root followed by an array index preserves the reference", () ->
+                "$data[0]".equals(evaluator.evaluate("$data[0]", map("data", null))));
+
+        nativeCheck("local null binding shadows a non-null parent", () -> {
+            Object result = evaluator.evaluate(map("value", "parent",
+                    "nested", map("value", null, "result", "$value.name")));
+            return result instanceof Map<?, ?> values && values.get("nested") instanceof Map<?, ?> nested &&
+                    "$value.name".equals(nested.get("result"));
+        });
+
+        nativeCheck("missing root binding remains an error", () ->
+                evaluateError(new NativeEvaluate(Set.of()), "$missing", Map.of()) instanceof IllegalArgumentException);
+
         nativeCheck("dotted numeric array index", () -> {
             Object result = evaluator.evaluate(map("items", List.of("zero", "one"), "result", "$items.1"));
             return result instanceof Map<?, ?> values && "one".equals(values.get("result"));
