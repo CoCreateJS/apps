@@ -10,7 +10,7 @@ actor RequestLog {
 @main
 @MainActor
 struct NativeRequestsValidation {
-    static func main() async {
+    static func main() async throws {
         await validConcurrentRequestsPreserveRawPayloadAndCorrelation()
         await unsupportedAndMalformedRequestsReject()
         await duplicateRequestsDoNotReplaceActiveWork()
@@ -18,7 +18,7 @@ struct NativeRequestsValidation {
         await lateCompletionCannotRemoveReplacement()
         await borrowedTasksRemainIndependent()
         await structuredErrorsAndInvalidResultsReject()
-        await evaluatorHandlesSerializedRequestsAndStructuredFailures()
+        try await evaluatorHandlesSerializedRequestsAndStructuredFailures()
         print("NativeRequestsValidation passed")
     }
 
@@ -148,8 +148,9 @@ struct NativeRequestsValidation {
         precondition(responses.contains { ($0["error"] as? [String: Any])?["code"] as? String == "INVALID_NATIVE_RESULT" })
     }
 
-    private static func evaluatorHandlesSerializedRequestsAndStructuredFailures() async {
-        let evaluator = NativeEvaluate()
+    private static func evaluatorHandlesSerializedRequestsAndStructuredFailures() async throws {
+        let authorization = try AppConfiguration.nativeAuthorization(from: [:])
+        let evaluator = NativeEvaluate(authorization: authorization)
         var sent: [String] = []
         let executor: NativeRequests.Executor = { raw, context in
             try await evaluator.evaluateResponse(raw, context: context)
@@ -174,7 +175,20 @@ struct NativeRequestsValidation {
             #"{"uuid":"serialized-async","execute":"apps.ios","clientId":"async-client","frameId":"async-frame","ios":{"fn":{"$async":{"$function":{"body":71}}},"$return":{"$await":{"$fn":[]}}}}"#,
             on: "live"
         )
-        await wait { sent.count == 4 }
+        requests.receive(
+            #"{"uuid":"serialized-structured","execute":"apps.ios","clientId":"nested-client","frameId":"nested-frame","ios":{"label":"outer","items":[1,null,"$label"],"selected":"$items.2","fn":{"$function":{"params":["arg"],"body":{"$return":{"capture":"$label","argument":"$arg"}}}},"called":{"$fn":["inner"]},"$return":{"items":"$items","selected":"$selected","closure":"$called"}}}"#,
+            on: "live"
+        )
+        requests.receive(#"{"uuid":"serialized-null","execute":"apps.ios","ios":null}"#, on: "live")
+        requests.receive(
+            #"{"uuid":"serialized-scope-two","execute":"apps.ios","ios":{"value":"independent","$return":"$value"}}"#,
+            on: "live"
+        )
+        requests.receive(
+            #"{"uuid":"serialized-unauthorized","execute":"apps.ios","clientId":"denied-client","ios":{"$NSString.stringWithString:":["blocked"]}}"#,
+            on: "live"
+        )
+        await wait { sent.count == 8 }
         let responses = sent.map(object)
         precondition(responses.contains {
             $0["uuid"] as? String == "serialized-ok" && $0["clientId"] as? String == "client" &&
@@ -192,6 +206,26 @@ struct NativeRequestsValidation {
             $0["uuid"] as? String == "serialized-async" && $0["clientId"] as? String == "async-client" &&
             $0["frameId"] as? String == "async-frame" && ($0["ios"] as? NSNumber)?.intValue == 71
         }, "async evaluator results resolve through the actual serialized request executor")
+        precondition(responses.contains {
+            guard $0["uuid"] as? String == "serialized-structured",
+                  $0["clientId"] as? String == "nested-client", $0["frameId"] as? String == "nested-frame",
+                  let value = $0["ios"] as? [String: Any],
+                  let items = value["items"] as? [Any],
+                  let closure = value["closure"] as? [String: Any] else { return false }
+            return (items.first as? NSNumber)?.intValue == 1 && items[1] is NSNull && items[2] as? String == "outer" &&
+                value["selected"] as? String == "outer" && closure["capture"] as? String == "outer" &&
+                closure["argument"] as? String == "inner"
+        }, "structured values, references, closures, returns, and correlation survive request serialization")
+        precondition(responses.contains {
+            $0["uuid"] as? String == "serialized-null" && $0["ios"] is NSNull
+        }, "null evaluator results serialize through the request executor")
+        precondition(responses.contains {
+            $0["uuid"] as? String == "serialized-scope-two" && $0["ios"] as? String == "independent"
+        }, "separate requests receive independent evaluator scopes")
+        precondition(responses.contains {
+            $0["uuid"] as? String == "serialized-unauthorized" && $0["clientId"] as? String == "denied-client" &&
+            ($0["error"] as? [String: Any])?["code"] as? String == "NATIVE_AUTHORIZATION"
+        }, "default-deny evaluator errors retain request correlation")
     }
 
     private static func object(_ serialized: String) -> [String: Any] {

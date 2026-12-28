@@ -153,7 +153,7 @@ REQUESTS_FIXTURE="$WORK_DIR/requests-validation"
 compile_fixture "NativeRequests lifecycle fixture" \
 	xcrun --sdk macosx swiftc "${SWIFT_FLAGS[@]}" \
 	-import-objc-header "$APP_DIR/NativeInvocationBridgingHeader.h" \
-	"${EVALUATOR_SOURCES[@]}" \
+	"${EVALUATOR_SOURCES[@]}" "$APP_DIR/AppConfiguration.swift" \
 	"$REPO_ROOT/test/ios-native-requests/NativeRequestsValidation.swift" \
 	"$ADAPTER_OBJECT" -framework Foundation -o "$REQUESTS_FIXTURE"
 run_fixture "NativeRequests lifecycle fixture" "$REQUESTS_FIXTURE"
