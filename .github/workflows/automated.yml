@@ -49,6 +49,9 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Install package build dependencies
+        run: npm install --include=dev --ignore-scripts
+
       - name: Install Semantic Release & Plugins
         run: |
           npm install -g semantic-release \
