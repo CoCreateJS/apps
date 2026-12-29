@@ -13,7 +13,7 @@ acquire_ios_build_lock() {
 	for override_path in "$@"; do
 		[[ -n "$override_path" ]] || continue
 		lock_key="$(node -e 'const path = require("node:path"); process.stdout.write(require("node:crypto").createHash("sha256").update(path.resolve(process.argv[1])).digest("hex"))' "$override_path")"
-		IOS_BUILD_LOCK_PATHS+=("$REPO_ROOT/build/ios/locks/$lock_key")
+		IOS_BUILD_LOCK_PATHS+=("${IOS_LOCK_ROOT:-$REPO_ROOT/build/ios/locks}/$lock_key")
 	done
 	local acquired=()
 	for lock_path in "${IOS_BUILD_LOCK_PATHS[@]}"; do

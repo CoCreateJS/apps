@@ -7,7 +7,7 @@ const defaultExcludedDirectories = new Set(['.gradle', 'build', '.git', 'node_mo
 
 function relativeFile(value) {
 	if (typeof value !== 'string' || !value || value.includes('\\') || path.isAbsolute(value) || value.split('/').some(part => !part || part === '..' || part === '.'))
-		throw new Error('Android template file list contains an unsafe path.');
+		throw new Error('Native template file list contains an unsafe path.');
 	return value.split('/').join(path.sep);
 }
 
@@ -22,7 +22,7 @@ export async function stageTemplate(templateRoot, workspaceRoot, { excludeDirect
 			const name = path.posix.join(relative.split(path.sep).join('/'), entry.name);
 			const from = path.join(source, ...name.split('/'));
 			const to = path.join(workspace, ...name.split('/'));
-			if (entry.isSymbolicLink()) throw new Error(`Android template must not contain symlinks: ${name}`);
+			if (entry.isSymbolicLink()) throw new Error(`Native template must not contain symlinks: ${name}`);
 			if (entry.isDirectory()) {
 				await fs.mkdir(to, { recursive: true });
 				await copyTree(name);
@@ -38,8 +38,8 @@ export async function stageTemplate(templateRoot, workspaceRoot, { excludeDirect
 	await fs.mkdir(workspace, { recursive: true });
 	let previous = [];
 	try { previous = JSON.parse(await fs.readFile(path.join(workspace, manifestName), 'utf8')); }
-	catch (error) { if (error.code !== 'ENOENT') throw new Error(`Android staged template manifest is invalid: ${error.message}`); }
-	if (!Array.isArray(previous)) throw new Error('Android staged template manifest must contain a file array.');
+	catch (error) { if (error.code !== 'ENOENT') throw new Error(`Staged native template manifest is invalid: ${error.message}`); }
+	if (!Array.isArray(previous)) throw new Error('Staged native template manifest must contain a file array.');
 
 	await copyTree();
 	const current = new Set(files);

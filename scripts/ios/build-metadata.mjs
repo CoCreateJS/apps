@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
-import { resolveAppConfigPath } from '../config-path.mjs';
+import { resolveAppPaths } from '../config-path.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -52,17 +52,22 @@ function createIOSBuildSettings(app, { action = 'simulator', buildNumber, config
 	return settings;
 }
 
-function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configuration, runId = 'local', buildDirectory = path.join(root, 'build'), distributionDirectory = path.join(root, 'dist'), remoteRoot = root } = {}) {
+function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configuration, runId = 'local', buildDirectory = path.join(root, 'build'), distributionDirectory = path.join(root, 'dist'), remoteRoot = root, appRoot, workspaceRoot } = {}) {
 	const metadataAction = action === 'export' ? 'archive' : action;
 	const settings = createIOSBuildSettings(app, { action: metadataAction, buildNumber, configuration });
 	if (!/^[A-Za-z0-9-]+$/.test(runId)) throw new Error('iOS build run ID must contain only letters, digits, or hyphens.');
 	const buildConfiguration = configuration || (action === 'simulator' || action === 'device' ? 'Debug' : 'Release');
 	const destination = action === 'simulator' ? 'simulator' : 'device';
-	const buildRoot = path.join(buildDirectory, 'ios', 'apps', settings.PRODUCT_BUNDLE_IDENTIFIER,
-		settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, buildConfiguration, destination);
+	const applicationWorkspace = appRoot && (workspaceRoot || path.join(appRoot, 'build', settings.PRODUCT_BUNDLE_IDENTIFIER, 'ios'));
+	const buildRoot = applicationWorkspace
+		? path.join(applicationWorkspace, settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, buildConfiguration, destination)
+		: path.join(buildDirectory, 'ios', 'apps', settings.PRODUCT_BUNDLE_IDENTIFIER,
+			settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, buildConfiguration, destination);
 	const stageSuffix = path.join(settings.PRODUCT_BUNDLE_IDENTIFIER,
 		settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, buildConfiguration, destination, runId);
-	const localStageRoot = path.join(buildDirectory, 'ios-input', stageSuffix);
+	const localStageRoot = applicationWorkspace
+		? path.join(applicationWorkspace, 'remote-input', stageSuffix)
+		: path.join(buildDirectory, 'ios-input', stageSuffix);
 	const remoteStageRoot = path.join(remoteRoot, 'build', 'ios-input', stageSuffix);
 	return {
 		appId: settings.PRODUCT_BUNDLE_IDENTIFIER,
@@ -71,7 +76,9 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configura
 		configuration: buildConfiguration,
 		destination,
 		buildRoot,
-		preparedAssetsPath: path.join(buildRoot, 'prepared', 'web'),
+		lockRoot: applicationWorkspace ? path.join(applicationWorkspace, 'locks') : path.join(buildDirectory, 'ios', 'locks'),
+		projectPath: path.join(buildRoot, 'project'),
+		preparedAssetsPath: appRoot ? path.join(appRoot, 'build', settings.PRODUCT_BUNDLE_IDENTIFIER, 'web') : path.join(buildRoot, 'prepared', 'web'),
 		localStagingPath: path.join(localStageRoot, 'web'),
 		metadataPath: path.join(buildRoot, 'metadata.json'),
 		assetCatalogPath: path.join(buildRoot, 'Assets.xcassets'),
@@ -79,7 +86,7 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configura
 		archivePath: path.join(buildRoot, 'archive', `${settings.PRODUCT_BUNDLE_IDENTIFIER}-${settings.MARKETING_VERSION}-${settings.CURRENT_PROJECT_VERSION}.xcarchive`),
 		archiveStagePath: path.join(buildRoot, 'archive-operations', runId, `${settings.PRODUCT_BUNDLE_IDENTIFIER}-${settings.MARKETING_VERSION}-${settings.CURRENT_PROJECT_VERSION}.xcarchive`),
 		exportStagePath: path.join(buildRoot, 'export-operations', runId),
-		exportPath: path.join(distributionDirectory, 'ios', settings.PRODUCT_BUNDLE_IDENTIFIER,
+		exportPath: path.join(distributionDirectory, ...(appRoot ? [] : ['ios']), settings.PRODUCT_BUNDLE_IDENTIFIER,
 			settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`),
 		remoteStageRoot,
 		remoteAssetsPath: path.join(remoteStageRoot, 'web'),
@@ -87,19 +94,31 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configura
 	};
 }
 
-async function writeIOSBuildSettings(manifestPath, { action = 'simulator', buildNumber, configuration, outputRoot = path.join(root, 'build', 'ios', 'metadata'), signing = {} } = {}) {
+function configuredBuildPaths(app, action, buildNumber, configuration, runId = 'local', remoteRoot = root) {
+	const remoteBuild = process.env.COCREATE_IOS_REMOTE_BUILD === '1';
+	const appPaths = resolveAppPaths(process.env.COCREATE_APPS_CONFIG, { packageRoot: root });
+	const appRoot = remoteBuild ? undefined : appPaths.appRoot;
+	const resolveOverride = (value, fallback) => value ? path.resolve(appRoot || root, value) : fallback;
+	const workspaceRoot = appRoot && resolveOverride(process.env.COCREATE_IOS_BUILD_DIR, path.join(appRoot, 'build', app.appId, 'ios'));
+	const distributionDirectory = remoteBuild
+		? path.join(root, 'dist')
+		: resolveOverride(process.env.COCREATE_IOS_DIST_DIR, path.join(appRoot || root, 'dist', ...(appRoot ? ['ios'] : [])));
+	return createIOSBuildPaths(app, { action, buildNumber, configuration, runId, remoteRoot, appRoot, workspaceRoot, distributionDirectory });
+}
+
+async function writeIOSBuildSettings(manifestPath, { action = 'simulator', buildNumber, configuration, outputRoot, signing = {} } = {}) {
 	const assetsPath = path.resolve(path.dirname(manifestPath));
 	const app = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
 	await resolveLocalEntry(assetsPath, app.entry);
 	const settings = createIOSBuildSettings(app, { action, buildNumber, configuration, signing });
-	const paths = createIOSBuildPaths(app, { action, buildNumber, configuration });
+	const paths = configuredBuildPaths(app, action, buildNumber, configuration);
 	settings.COCREATE_APPS_ASSETS = assetsPath;
 	settings.COCREATE_IOS_BUILD_ROOT = paths.buildRoot;
 	settings.COCREATE_IOS_ASSET_CATALOG = paths.assetCatalogPath;
 	settings.COCREATE_IOS_DERIVED_DATA = paths.derivedDataPath;
 	settings.COCREATE_IOS_ARCHIVE_PATH = paths.archivePath;
 	settings.COCREATE_IOS_EXPORT_PATH = paths.exportPath;
-	const output = outputRoot === path.join(root, 'build', 'ios', 'metadata')
+	const output = outputRoot === undefined
 		? paths.metadataPath
 		: path.join(outputRoot, app.appId, app.version, settings.CURRENT_PROJECT_VERSION, `${paths.configuration}-${paths.destination}.json`);
 	await fs.mkdir(path.dirname(output), { recursive: true });
@@ -107,10 +126,11 @@ async function writeIOSBuildSettings(manifestPath, { action = 'simulator', build
 	return output;
 }
 
-async function loadConfiguredApp(configPath = resolveAppConfigPath(undefined, { repoRoot: root })) {
-	const { apps } = await Config.prompt({ apps: {} }, false, false, configPath);
+async function loadConfiguredApp(configPath) {
+	const appPaths = resolveAppPaths(configPath, { packageRoot: root });
+	const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
 	if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('CoCreate configuration requires an apps object.');
-	return apps;
+	return { apps, appPaths };
 }
 
 async function resolveLocalEntry(assetsPath, entry) {
@@ -144,11 +164,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 			for (const [key, value] of Object.entries(settings)) process.stdout.write(`${key}=${value}\0`);
 		} else if (process.argv[2] === '--paths-config') {
 			const [action, buildNumber, runId, remoteRoot, configuration] = process.argv.slice(3);
-			console.log(JSON.stringify(createIOSBuildPaths(await loadConfiguredApp(), { action, buildNumber, runId, remoteRoot: remoteRoot || root, configuration })));
+			const { apps } = await loadConfiguredApp();
+			const paths = configuredBuildPaths(apps, action, buildNumber, configuration, runId, remoteRoot || root);
+			console.log(JSON.stringify(paths));
 		} else if (process.argv[2] === '--paths') {
 			const [manifestPath, action, buildNumber, runId, remoteRoot, configuration] = process.argv.slice(3);
 			const app = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-			console.log(JSON.stringify(createIOSBuildPaths(app, { action, buildNumber, runId, remoteRoot: remoteRoot || root, configuration })));
+			const paths = configuredBuildPaths(app, action, buildNumber, configuration, runId, remoteRoot || root);
+			console.log(JSON.stringify(paths));
 		} else {
 			const [manifestPath, action, buildNumber, configuration] = process.argv.slice(2);
 			if (!manifestPath || !action) throw new Error('Usage: build-metadata.mjs <app.json> <simulator|device|archive|export> [build-number] [Debug|Release]');

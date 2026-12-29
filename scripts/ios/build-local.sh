@@ -22,7 +22,7 @@ if ! command -v xcodebuild >/dev/null 2>&1; then
 	exit 1
 fi
 if [[ ! -d "$IOS_PROJECT" ]]; then
-	echo "iOS host project directory is not present: $IOS_PROJECT" >&2
+	echo "iOS host project template is not present: $IOS_PROJECT" >&2
 	exit 1
 fi
 
@@ -46,6 +46,8 @@ if [[ "$ACTION" == "export" ]]; then
 		BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "" "$CONFIGURATION")"
 	fi
 	BUILD_ROOT="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).buildRoot)' "$BUILD_PATHS")"
+	IOS_LOCK_ROOT="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).lockRoot)' "$BUILD_PATHS")"
+	PROJECT_WORKSPACE="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).projectPath)' "$BUILD_PATHS")"
 	DEFAULT_ARCHIVE_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).archivePath)' "$BUILD_PATHS")"
 	ARCHIVE_STAGE_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).archiveStagePath)' "$BUILD_PATHS")"
 	DEFAULT_EXPORT_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).exportPath)' "$BUILD_PATHS")"
@@ -64,6 +66,8 @@ else
 		BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "" "$CONFIGURATION")"
 	fi
 	BUILD_ROOT="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).buildRoot)' "$BUILD_PATHS")"
+	IOS_LOCK_ROOT="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).lockRoot)' "$BUILD_PATHS")"
+	PROJECT_WORKSPACE="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).projectPath)' "$BUILD_PATHS")"
 	DEFAULT_PREPARED_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).preparedAssetsPath)' "$BUILD_PATHS")"
 	DEFAULT_ARCHIVE_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).archivePath)' "$BUILD_PATHS")"
 	ARCHIVE_STAGE_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).archiveStagePath)' "$BUILD_PATHS")"
@@ -73,7 +77,7 @@ else
 	source "$SCRIPT_DIR/build-lock.sh"
 	acquire_ios_build_lock "$BUILD_ROOT" "${COCREATE_IOS_ARCHIVE_PATH:-}"
 	if [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
-		COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --config "$COCREATE_APPS_CONFIG" --output "$DEFAULT_PREPARED_PATH")"
+		COCREATE_APPS_ASSETS="$(node "$REPO_ROOT/scripts/prepare.mjs" --config "$COCREATE_APPS_CONFIG" --output "$DEFAULT_PREPARED_PATH")"
 	fi
 	if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"; fi
 	if [[ ! -f "$COCREATE_APPS_ASSETS/app.json" ]]; then
@@ -92,6 +96,7 @@ else
 	while IFS= read -r -d '' setting; do BUILD_SETTINGS+=("$setting"); done < <(
 		node "$SCRIPT_DIR/build-metadata.mjs" --xcodebuild "$METADATA_FILE"
 	)
+	node "$REPO_ROOT/scripts/stage-template.mjs" "$IOS_PROJECT" "$PROJECT_WORKSPACE" --exclude-dir DerivedData --exclude-dir .swiftpm --exclude-dir xcuserdata
 	node "$SCRIPT_DIR/prepare-icon.mjs" "$METADATA_FILE"
 fi
 if [[ "$ACTION" == "export" ]]; then
@@ -100,7 +105,7 @@ if [[ "$ACTION" == "export" ]]; then
 	DERIVED_DATA_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).derivedDataPath)' "$BUILD_PATHS")"
 fi
 source "$SCRIPT_DIR/project.sh"
-select_ios_project "$IOS_PROJECT"
+if [[ "$ACTION" != "export" ]]; then select_ios_project "$PROJECT_WORKSPACE"; fi
 ARCHIVE_PATH="${COCREATE_IOS_ARCHIVE_PATH:-$DEFAULT_ARCHIVE_PATH}"
 EXPORT_PATH="${COCREATE_IOS_EXPORT_PATH:-$DEFAULT_EXPORT_PATH}"
 if [[ "$ARCHIVE_PATH" != /* ]]; then ARCHIVE_PATH="$PWD/$ARCHIVE_PATH"; fi

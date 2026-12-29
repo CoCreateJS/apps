@@ -58,6 +58,10 @@ export function collectIOSDiagnostics({ repoRoot = root, appRoot = repoRoot, hos
 	const simulatorSdk = probe(run, 'xcrun', ['--sdk', 'iphonesimulator', '--show-sdk-path']);
 	const runtimes = probe(run, 'xcrun', ['simctl', 'list', 'runtimes']);
 	const projectDirectory = path.join(repoRoot, 'src/native/ios');
+	const appId = typeof app?.appId === 'string' && /^[A-Za-z0-9]+(?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9]+(?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(app.appId) ? app.appId : null;
+	const resolveAppOutput = (configured, fallback) => configured ? path.resolve(appRoot, configured) : fallback;
+	const buildWorkspace = appId ? resolveAppOutput(env.COCREATE_IOS_BUILD_DIR, path.join(appRoot, 'build', appId, 'ios')) : null;
+	const distributionDirectory = resolveAppOutput(env.COCREATE_IOS_DIST_DIR, path.join(appRoot, 'dist/ios'));
 	const configuredProject = env.COCREATE_IOS_PROJECT;
 	const configuredProjectPath = configuredProject ? path.resolve(configuredProject) : path.join(projectDirectory, 'CoCreateApps.xcodeproj');
 	const projectPresent = fs.existsSync(configuredProjectPath);
@@ -111,6 +115,8 @@ export function collectIOSDiagnostics({ repoRoot = root, appRoot = repoRoot, hos
 			simulator: { available: runtimes.available, runtimes: runtimes.available ? runtimes.output.split('\n').filter(line => /iOS\s+\d|tvOS\s+\d|watchOS\s+\d/.test(line)).map(line => line.trim()) : [], error: runtimes.error }
 		},
 		project: { directory: fs.existsSync(projectDirectory), selectedProject: projectStatus, scheme, schemeStatus },
+		workspace: { directory: buildWorkspace, exists: Boolean(buildWorkspace && fs.existsSync(buildWorkspace)) },
+		distributionDirectory,
 		assets: { nativeBundle, prepared },
 		artwork: { generator: false, strategy: 'exact-1024x1024-png', swiftAvailable: swift.available, configuredIcon: typeof app?.icon === 'string' && app.icon.length > 0, source: prepared.icon || 'unprepared' },
 		signing: {

@@ -54,6 +54,9 @@ test('iOS doctor reports Linux without Xcode as unavailable and does not require
 	assert.equal(report.assets.nativeBundle, true);
 	assert.equal(report.assets.prepared.status, 'available');
 	assert.equal(report.assets.prepared.bridge, true);
+	assert.equal(report.workspace.directory, path.join(value.repoRoot, 'build', app.appId, 'ios'));
+	assert.equal(report.workspace.exists, false);
+	assert.equal(report.distributionDirectory, path.join(value.repoRoot, 'dist/ios'));
 	assert.equal(report.remote.status, 'not-configured');
 });
 
@@ -89,6 +92,15 @@ test('iOS doctor distinguishes missing Swift, SDK, project, and scheme tools', a
 	const invalidProject = path.join(value.repoRoot, 'project.txt');
 	await fs.writeFile(invalidProject, 'not an Xcode project');
 	assert.equal(collectIOSDiagnostics({ repoRoot: value.repoRoot, host: 'darwin', app, env: { COCREATE_IOS_PROJECT: invalidProject }, run }).project.selectedProject, 'invalid');
+});
+
+test('iOS doctor resolves application-owned workspace and distribution overrides from app root', async t => {
+	const value = await fixture(); t.after(value.cleanup);
+	const report = collectIOSDiagnostics({ repoRoot: value.repoRoot, appRoot: value.repoRoot, host: 'linux', app,
+		env: { COCREATE_IOS_BUILD_DIR: 'custom iOS work', COCREATE_IOS_DIST_DIR: 'custom iOS output' }, run: successfulTools() });
+	assert.equal(report.project.directory, true);
+	assert.equal(report.workspace.directory, path.join(value.repoRoot, 'custom iOS work'));
+	assert.equal(report.distributionDirectory, path.join(value.repoRoot, 'custom iOS output'));
 });
 
 test('signing, release build number, and local or remote export options are reported without claiming signing readiness', async t => {

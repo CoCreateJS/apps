@@ -89,11 +89,19 @@ else
 fi
 
 BUILD_ROOT="$(build_path "$BUILD_PATHS" buildRoot)"
+IOS_LOCK_ROOT="$(build_path "$BUILD_PATHS" lockRoot)"
 LOCAL_COLLECTION_DIR="$BUILD_ROOT/remote-collection/$RUN_ID"
 REMOTE_OPERATION_DIR="$(build_path "$BUILD_PATHS" remoteStageRoot)"
 BUILD_CONFIGURATION="$(build_path "$BUILD_PATHS" configuration)"
 DEFAULT_ARCHIVE_PATH="$(build_path "$BUILD_PATHS" archivePath)"
 DEFAULT_EXPORT_PATH="$(build_path "$BUILD_PATHS" exportPath)"
+if [[ -n "${COCREATE_APPS_ASSETS:-}" ]]; then
+	REMOTE_BUILD_PATHS="$(COCREATE_IOS_REMOTE_BUILD=1 node "$METADATA_SCRIPT" --paths "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$REMOTE_REPO" "$CONFIGURATION")"
+else
+	REMOTE_BUILD_PATHS="$(COCREATE_IOS_REMOTE_BUILD=1 node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$REMOTE_REPO" "$CONFIGURATION")"
+fi
+REMOTE_DEFAULT_ARCHIVE_PATH="$(build_path "$REMOTE_BUILD_PATHS" archivePath)"
+REMOTE_DEFAULT_EXPORT_PATH="$(build_path "$REMOTE_BUILD_PATHS" exportPath)"
 source "$SCRIPT_DIR/build-lock.sh"
 acquire_ios_build_lock "$BUILD_ROOT" "${COCREATE_IOS_ARCHIVE_PATH:-}" "${COCREATE_IOS_EXPORT_PATH:-}"
 trap 'cleanup_local_assets; cleanup_remote_operation; release_ios_build_locks' EXIT
@@ -165,15 +173,21 @@ case "$ACTION" in
 		[[ "$REMOTE_ARTIFACT_PATH" == *.app ]] || { echo "Remote app artifact is not an .app bundle." >&2; exit 1; }
 		;;
 	archive)
-		EXPECTED_ARCHIVE_PATH="${COCREATE_IOS_ARCHIVE_PATH:-$(remote_path "$(build_path "$BUILD_PATHS" archivePath)")}"
+		EXPECTED_ARCHIVE_PATH="${COCREATE_IOS_ARCHIVE_PATH:-$(remote_path "$REMOTE_DEFAULT_ARCHIVE_PATH")}"
 		[[ "$REMOTE_ARTIFACT_PATH" == "$EXPECTED_ARCHIVE_PATH" ]] || { echo "Remote archive path '$REMOTE_ARTIFACT_PATH' does not match requested archive '$EXPECTED_ARCHIVE_PATH'." >&2; exit 1; }
 		;;
 	export)
-		EXPECTED_EXPORT_PATH="${COCREATE_IOS_EXPORT_PATH:-$(remote_path "$DEFAULT_EXPORT_PATH")}"
+		EXPECTED_EXPORT_PATH="${COCREATE_IOS_EXPORT_PATH:-$(remote_path "$REMOTE_DEFAULT_EXPORT_PATH")}"
 		case "$REMOTE_ARTIFACT_PATH" in "$EXPECTED_EXPORT_PATH"/*.ipa) ;; *) echo "Remote IPA is outside the requested export directory." >&2; exit 1 ;; esac
 		;;
 esac
-LOCAL_ARTIFACT_PATH="$REPO_ROOT/$RELATIVE_ARTIFACT_PATH"
+if [[ "$ACTION" == archive && -z "${COCREATE_IOS_ARCHIVE_PATH:-}" ]]; then
+	LOCAL_ARTIFACT_PATH="$DEFAULT_ARCHIVE_PATH"
+elif [[ "$ACTION" == export && -z "${COCREATE_IOS_EXPORT_PATH:-}" ]]; then
+	LOCAL_ARTIFACT_PATH="$DEFAULT_EXPORT_PATH/$(basename -- "$REMOTE_ARTIFACT_PATH")"
+else
+	LOCAL_ARTIFACT_PATH="$REPO_ROOT/$RELATIVE_ARTIFACT_PATH"
+fi
 
 case "$ACTION" in
 	simulator|device)
