@@ -40,6 +40,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  repoRoot ??= path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  configPath = path.resolve(configPath || path.join(repoRoot, 'CoCreate.config.js'));
  const { apps: config } = await Config.prompt({
+  apps: {},
   'apps.appId': '',
   'apps.name': '',
   'apps.version': '',
@@ -54,8 +55,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
   'apps.allowedOrigins': {}
  }, true, true, configPath);
  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('CoCreate configuration requires an apps object.');
- if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '') || typeof config.name !== 'string' || !config.name.trim() || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(config.version || '')) throw new Error('App configuration requires appId, name, and semantic version.');
- const description = optionalText(config.description, 'description') || config.name;
+ if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '')) throw new Error('App configuration requires appId.');
  const publisher = optionalText(config.publisher, 'publisher');
  const publisherDisplayName = optionalText(config.publisherDisplayName, 'publisher display name');
  if (typeof config.entry !== 'string' || !config.entry) throw new Error('App configuration requires entry.');
@@ -89,6 +89,22 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  const html = remote ? null : await fs.readFile(path.join(source, entry), 'utf8');
  if (!remote && !/<head(?:\s[^>]*)?>/i.test(html)) throw new Error('App entry must contain a head element for the native bootstrap.');
  const webManifest = remote ? undefined : await discoverWebManifest(source, entry, html);
+ const name = config.name === undefined ? webManifest?.manifest.name : config.name;
+ if (typeof name !== 'string' || !name.trim()) throw new Error('App configuration requires a nonblank name in apps.name or the local web manifest name.');
+ let version = config.version;
+ if (version === undefined) {
+  let packageMetadata;
+  try { packageMetadata = JSON.parse(await fs.readFile(path.join(path.dirname(configPath), 'package.json'), 'utf8')); }
+  catch { throw new Error('App version is not configured and the application package.json is missing or malformed.'); }
+  version = packageMetadata?.version;
+ }
+ if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version))
+  throw new Error(config.version === undefined
+   ? 'App version is not configured and the application package.json must contain a semantic version.'
+   : 'App configuration requires a semantic version in apps.version.');
+ const description = optionalText(config.description, 'description')
+  ?? optionalText(webManifest?.manifest.description, 'web manifest description')
+  ?? name;
  const artwork = webManifest ? await selectWebArtwork(source, webManifest.path, webManifest.manifest) : {};
  const icon = configuredIcon ?? artwork.icon;
  const staging = path.join(path.dirname(output), '.web-' + randomUUID());
@@ -106,7 +122,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
   for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-  const manifest = { appId: config.appId, name: config.name, version: config.version, description, publisher, publisherDisplayName, icon, maskableIcon: artwork.maskableIcon, ...(webManifest ? { webManifest: webManifest.path } : {}), entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
+  const manifest = { appId: config.appId, name, version, description, publisher, publisherDisplayName, icon, maskableIcon: artwork.maskableIcon, ...(webManifest ? { webManifest: webManifest.path } : {}), entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
   await fs.writeFile(path.join(staging, 'app.json'), JSON.stringify(manifest, null, 2) + '\n');
   await fs.rm(output, { recursive: true, force: true });
   await fs.rename(staging, output);
