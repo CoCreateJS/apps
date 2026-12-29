@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import Config from '@cocreate/config';
-import { resolveAppConfigPath } from './config-path.mjs';
+import { resolveAppPaths } from './config-path.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIOSBuildSettings } from './ios/build-metadata.mjs';
@@ -49,7 +49,7 @@ function inspectPreparedApp(repoRoot, app) {
 	}
 }
 
-export function collectIOSDiagnostics({ repoRoot = root, host = process.platform, architecture = process.arch, env = process.env, app, run = runCommand } = {}) {
+export function collectIOSDiagnostics({ repoRoot = root, appRoot = repoRoot, host = process.platform, architecture = process.arch, env = process.env, app, run = runCommand } = {}) {
 	const xcode = probe(run, 'xcodebuild', ['-version']);
 	const firstLaunch = xcode.available ? probe(run, 'xcodebuild', ['-checkFirstLaunchStatus']) : { available: false, output: '', error: xcode.error };
 	const developerDirectory = probe(run, 'xcode-select', ['--print-path']);
@@ -66,7 +66,7 @@ export function collectIOSDiagnostics({ repoRoot = root, host = process.platform
 	const schemePath = path.join(projectDirectory, 'CoCreateApps.xcodeproj', 'xcshareddata', 'xcschemes', `${scheme}.xcscheme`);
 	const schemeStatus = configuredProject ? (projectStatus === 'available' ? 'unverified' : projectStatus) : (fs.existsSync(schemePath) ? 'available' : 'missing');
 	const nativeBundle = fs.existsSync(path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js'));
-	const prepared = inspectPreparedApp(repoRoot, app);
+	const prepared = inspectPreparedApp(appRoot, app);
 	const signing = {
 		developmentTeam: typeof env.COCREATE_IOS_DEVELOPMENT_TEAM === 'string' && env.COCREATE_IOS_DEVELOPMENT_TEAM.length > 0,
 		codeSignStyle: env.COCREATE_IOS_CODE_SIGN_STYLE || 'Automatic',
@@ -127,9 +127,10 @@ export function collectIOSDiagnostics({ repoRoot = root, host = process.platform
 
 async function main() {
 	if (!tools[platform]) { console.error('Usage: node scripts/doctor.mjs android|ios|windows'); process.exit(2); }
-	const { apps } = await Config.prompt({ apps: {} }, false, false, resolveAppConfigPath(undefined, { repoRoot: root }));
+	const appPaths = resolveAppPaths(undefined, { packageRoot: root });
+	const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
 	const report = { target: platform, host: process.platform, projectDirectory: path.join(root, 'src/native', platform), nativeBundle: fs.existsSync(path.join(root, 'dist/native/CoCreate-apps.native.min.js')), appConfiguration: Boolean(apps && typeof apps === 'object' && !Array.isArray(apps)), tools: {} };
-	if (platform === 'ios') report.ios = collectIOSDiagnostics({ repoRoot: root, app: apps });
+	if (platform === 'ios') report.ios = collectIOSDiagnostics({ repoRoot: root, appRoot: appPaths.appRoot, app: apps });
 	for (const [command, ...args] of tools[platform]) {
 		if (platform === 'ios' && command === 'xcodebuild') {
 			report.tools[command] = report.ios.tools.xcode.available ? report.ios.tools.xcode.version : report.ios.tools.xcode.error;

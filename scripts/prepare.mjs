@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
 import { discoverWebManifest, selectWebArtwork } from './web-manifest.mjs';
-import { resolveAppConfigPath } from './config-path.mjs';
+import { resolveAppConfigPath, resolveAppPaths } from './config-path.mjs';
 
 function optionalText(value, name) {
  if (value === undefined || value === '') return undefined;
@@ -38,7 +38,9 @@ async function normalizeIcon(value, source) {
 
 export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir } = {}) {
  repoRoot ??= path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
- configPath = path.resolve(configPath || path.join(repoRoot, 'CoCreate.config.js'));
+	const appPaths = resolveAppPaths(configPath, { packageRoot: repoRoot });
+	repoRoot = appPaths.packageRoot;
+	configPath = appPaths.configPath;
  const { apps: config } = await Config.prompt({
   apps: {},
   'apps.appId': '',
@@ -66,13 +68,13 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  if (!remote && typeof config.webDir !== 'string') throw new Error('Packaged entry requires webDir.');
  if (config.capabilities !== undefined && (!Array.isArray(config.capabilities) || config.capabilities.some(value => typeof value !== 'string' || !/^apps\.(android|windows|ios)$/.test(value)))) throw new Error('Capabilities must be platform execute names: apps.android, apps.windows or apps.ios.');
  if (config.allowedOrigins !== undefined && (!Array.isArray(config.allowedOrigins) || config.allowedOrigins.some(value => typeof value !== 'string' || !value || value === '*'))) throw new Error('Allowed origins must be explicit origin strings.');
- const source = !remote || config.webDir ? await fs.realpath(path.resolve(path.dirname(configPath), config.webDir)) : null;
+	const source = !remote || config.webDir ? await fs.realpath(path.resolve(appPaths.appRoot, config.webDir)) : null;
  const entry = remote ? remoteUrl.href : path.normalize(config.entry);
  if (!remote && (path.isAbsolute(entry) || entry === '..' || entry.startsWith('..' + path.sep))) throw new Error('App entry must stay within webDir.');
  const configuredIcon = await normalizeIcon(config.icon, source);
  bundlePath ??= path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js');
  const bootstrap = await fs.readFile(bundlePath);
-	const output = outputDir ? path.resolve(outputDir) : path.join(repoRoot, 'build', config.appId, 'web');
+	const output = outputDir ? path.resolve(outputDir) : path.join(appPaths.appRoot, 'build', config.appId, 'web');
  const relativeOutput = source ? path.relative(source, output) : null;
  if (source && !relativeOutput.startsWith('..' + path.sep) && relativeOutput !== '..' && !path.isAbsolute(relativeOutput)) throw new Error('Generated output must be outside webDir.');
  const paths = [];
