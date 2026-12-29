@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { collectIOSDiagnostics } from '../scripts/doctor.mjs';
+import { collectAndroidDiagnostics, collectIOSDiagnostics, collectWindowsDiagnostics } from '../scripts/doctor.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -16,6 +17,7 @@ async function fixture() {
 	const prepared = path.join(repoRoot, 'build', app.appId, 'web');
 	await fs.mkdir(project, { recursive: true });
 	await fs.mkdir(prepared, { recursive: true });
+	await fs.writeFile(path.join(repoRoot, 'src/native/ios/CoCreateApps.xcodeproj/project.pbxproj'), '// fixture project');
 	await fs.writeFile(path.join(project, 'CoCreateApps.xcscheme'), '<Scheme/>');
 	await fs.writeFile(path.join(prepared, 'app.json'), JSON.stringify({ ...app, entry: 'index.html#home' }));
 	await fs.writeFile(path.join(prepared, app.entry), '<html/>');
@@ -97,10 +99,14 @@ test('iOS doctor distinguishes missing Swift, SDK, project, and scheme tools', a
 test('iOS doctor resolves application-owned workspace and distribution overrides from app root', async t => {
 	const value = await fixture(); t.after(value.cleanup);
 	const report = collectIOSDiagnostics({ repoRoot: value.repoRoot, appRoot: value.repoRoot, host: 'linux', app,
-		env: { COCREATE_IOS_BUILD_DIR: 'custom iOS work', COCREATE_IOS_DIST_DIR: 'custom iOS output' }, run: successfulTools() });
+		env: { COCREATE_IOS_BUILD_DIR: 'custom iOS work', COCREATE_IOS_DIST_DIR: 'custom iOS output', COCREATE_IOS_BUILD_NUMBER: '42', COCREATE_IOS_ARCHIVE_PATH: 'archive override.xcarchive', COCREATE_IOS_EXPORT_PATH: 'export override' }, run: successfulTools() });
 	assert.equal(report.project.directory, true);
 	assert.equal(report.workspace.directory, path.join(value.repoRoot, 'custom iOS work'));
 	assert.equal(report.distributionDirectory, path.join(value.repoRoot, 'custom iOS output'));
+	assert.equal(report.outputs.derivedData.path, path.join(value.repoRoot, 'custom iOS work', app.version, 'build-42/Release/device/DerivedData'));
+	assert.equal(report.outputs.archive.path, path.resolve('archive override.xcarchive'));
+	assert.equal(report.outputs.export.path, path.resolve('export override'));
+	assert.equal(report.outputs.archive.status, 'not-created');
 });
 
 test('signing, release build number, and local or remote export options are reported without claiming signing readiness', async t => {
@@ -158,6 +164,92 @@ test('Windows doctor reports the package template and application-owned workspac
 	const report = JSON.parse(result.stdout);
 	assert.equal(report.windows.templateDirectory, path.join(root, 'src/native/windows'));
 	assert.equal(report.windows.buildWorkspace, path.join(appRoot, 'build/com.example.windowsdoctor/windows'));
+	assert.equal(report.windows.paths.packageWorkspace.path, path.join(appRoot, 'build/com.example.windowsdoctor/windows/x64/Release'));
 	assert.equal(report.windows.distributionDirectory, path.join(appRoot, 'dist/windows'));
 	assert.equal(report.windows.workspaceExists, false);
+});
+
+test('platform diagnostics report package and external application ownership with overrides without creating paths', async t => {
+	const packageRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-package-'));
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-consumer-'));
+	t.after(async () => { await fs.rm(packageRoot, { recursive: true, force: true }); await fs.rm(appRoot, { recursive: true, force: true }); });
+	const env = { COCREATE_ANDROID_BUILD_DIR: 'custom/android-build', COCREATE_ANDROID_DIST_DIR: 'release/android', COCREATE_APPS_ASSETS: 'custom/prepared' };
+	const report = collectAndroidDiagnostics({ packageRoot, appRoot, configPath: path.join(appRoot, 'CoCreate.config.js'), host: 'linux', app, env, run: successfulTools() });
+	assert.equal(report.package.packageRoot, packageRoot);
+	assert.equal(report.package.templateDirectory, path.join(packageRoot, 'src/native/android'));
+	assert.equal(report.paths.appRoot, appRoot);
+	assert.equal(report.paths.preparedAssets.path, path.join(packageRoot, 'custom/prepared'));
+	assert.equal(report.paths.buildWorkspace.path, path.join(appRoot, 'custom/android-build'));
+	assert.equal(report.paths.distribution.path, path.join(appRoot, 'release/android'));
+	for (const directory of ['custom/android-build', 'release/android', 'custom/prepared']) assert.equal(fsSync.existsSync(path.join(appRoot, directory)), false);
+});
+
+test('missing bridge, native template, and prepared assets are separate actionable diagnostics', async t => {
+	const packageRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-missing-package-'));
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-missing-app-'));
+	t.after(async () => { await fs.rm(packageRoot, { recursive: true, force: true }); await fs.rm(appRoot, { recursive: true, force: true }); });
+	const report = collectWindowsDiagnostics({ packageRoot, appRoot, host: 'win32', app, run: successfulTools() });
+	assert.equal(report.package.bridgeAvailable, false);
+	assert.equal(report.package.project.status, 'missing');
+	assert.match(report.missing.join('\n'), /compiled bridge is missing/);
+	assert.match(report.missing.join('\n'), /Windows template resources are missing/);
+	assert.match(report.missing.join('\n'), /prepared application assets are not ready/);
+	assert.equal(report.readiness, 'missing-prerequisites');
+	assert.equal(fsSync.existsSync(path.join(appRoot, 'build')), false);
+	assert.equal(fsSync.existsSync(path.join(appRoot, 'dist')), false);
+});
+
+test('distribution reporting distinguishes absent, empty, and generated artifact directories', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-dist-')); t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const dist = path.join(appRoot, 'dist/android');
+	let report = collectAndroidDiagnostics({ appRoot, app, host: 'linux', env: {}, run: successfulTools() });
+	assert.equal(report.paths.distribution.status, 'not-created');
+	await fs.mkdir(dist, { recursive: true });
+	report = collectAndroidDiagnostics({ appRoot, app, host: 'linux', env: {}, run: successfulTools() });
+	assert.equal(report.paths.distribution.status, 'empty');
+	await fs.writeFile(path.join(dist, 'app-debug.apk'), 'fixture artifact');
+	report = collectAndroidDiagnostics({ appRoot, app, host: 'linux', env: {}, run: successfulTools() });
+	assert.equal(report.paths.distribution.status, 'artifacts-present');
+	assert.deepEqual(report.paths.distribution.artifacts, ['app-debug.apk']);
+});
+
+test('iOS remote diagnostics remain unverified without connecting or requiring an Apps checkout', async t => {
+	const value = await fixture(); t.after(value.cleanup);
+	const commands = [];
+	const run = (command, args) => { commands.push([command, ...args]); return successfulTools()(command, args); };
+	const report = collectIOSDiagnostics({ packageRoot: value.repoRoot, appRoot: value.repoRoot, host: 'linux', app,
+		env: { COCREATE_IOS_SSH_HOST: 'mac.example', COCREATE_IOS_REMOTE_DIR: '/Users/builder/workspace' }, run });
+	assert.equal(report.remote.status, 'configured-unverified');
+	assert.equal(report.remote.appsGitCheckoutRequired, false);
+	assert.equal(report.remote.workspaceBase, '/Users/builder/workspace');
+	assert.equal(report.remoteBuild, 'configured-unverified');
+	assert.equal(commands.some(args => args[0] === 'ssh'), false);
+	assert.equal(commands.some(args => args[0] === 'git'), false);
+});
+
+test('invalid prepared metadata is distinct from missing prepared assets and symlinked entries are rejected', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-invalid-app-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const prepared = path.join(appRoot, 'build', app.appId, 'web');
+	await fs.mkdir(prepared, { recursive: true });
+	await fs.writeFile(path.join(prepared, 'app.json'), JSON.stringify({ ...app, appId: 'invalid', entry: 'index.html' }));
+	await fs.writeFile(path.join(prepared, 'index.html'), '<html/>');
+	await fs.mkdir(path.join(prepared, '_cocreate'));
+	await fs.writeFile(path.join(prepared, '_cocreate/apps.js'), 'bridge');
+	const report = collectAndroidDiagnostics({ appRoot, app, host: 'linux', run: successfulTools() });
+	assert.equal(report.paths.preparedAssets.inspection.status, 'invalid-metadata');
+	await fs.writeFile(path.join(prepared, 'app.json'), JSON.stringify({ ...app, entry: 'missing.html' }));
+	const incomplete = collectAndroidDiagnostics({ appRoot, app, host: 'linux', run: successfulTools() });
+	assert.equal(incomplete.paths.preparedAssets.inspection.status, 'incomplete');
+	assert.equal(incomplete.paths.preparedAssets.inspection.entry, false);
+});
+
+test('diagnostics do not expose signing credential values', async t => {
+	const value = await fixture(); t.after(value.cleanup);
+	const secret = 'private-fixture-value-should-not-appear';
+	const report = collectIOSDiagnostics({ repoRoot: value.repoRoot, host: 'darwin', app, env: {
+		COCREATE_IOS_CODE_SIGN_IDENTITY: secret, COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER: secret,
+		COCREATE_IOS_DEVELOPMENT_TEAM: 'ABCDEFGHIJ', COCREATE_IOS_CODE_SIGN_STYLE: 'Manual'
+	}, run: successfulTools() });
+	assert.equal(JSON.stringify(report).includes(secret), false);
 });
