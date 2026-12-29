@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const appsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const defaultPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export function resolveAppConfigPath(configPath, { repoRoot = appsRoot, cwd = process.env.INIT_CWD || process.cwd() } = {}) {
+export function resolveAppConfigPath(configPath, { packageRoot, repoRoot, cwd = process.env.INIT_CWD || process.cwd() } = {}) {
+	const appsPackageRoot = path.resolve(packageRoot ?? repoRoot ?? defaultPackageRoot);
 	const selected = configPath ?? process.env.COCREATE_APPS_CONFIG;
 	if (selected !== undefined) {
 		if (typeof selected !== 'string' || !selected.trim()) throw new Error('Selected application configuration path must be nonempty.');
@@ -21,7 +22,16 @@ export function resolveAppConfigPath(configPath, { repoRoot = appsRoot, cwd = pr
 		if (!fs.statSync(invocationConfig).isFile()) throw new Error(`Application configuration is not a file: ${invocationConfig}`);
 		return invocationConfig;
 	}
-	return path.join(repoRoot, 'CoCreate.config.js');
+	return path.join(appsPackageRoot, 'CoCreate.config.js');
+}
+
+export function resolveAppPaths(configPath, options = {}) {
+	const selectedConfigPath = resolveAppConfigPath(configPath, options);
+	return {
+		packageRoot: path.resolve(options.packageRoot ?? options.repoRoot ?? defaultPackageRoot),
+		appRoot: path.dirname(selectedConfigPath),
+		configPath: selectedConfigPath
+	};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
