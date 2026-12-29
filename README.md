@@ -100,7 +100,7 @@ npm run apps:prepare          # native bundle plus prepared web assets
 npm test                      # Apps regression suite
 ```
 
-`apps:prepare` copies the configured web assets to `build/<appId>/web`, inserts the native bootstrap, preserves the web manifest and artwork files, and writes prepared `app.json` metadata and an asset digest. Artwork is supplied by the web application and consumed by platform packaging; Apps does not generate or resize it.
+`apps:prepare` copies the configured web assets to `build/<appId>/web`, inserts the native bootstrap, preserves the web manifest and artwork files, and writes prepared `app.json` metadata and an asset digest. Artwork is supplied by the web application and consumed by platform packaging; Apps does not generate or resize it. See [asset-generation.md](asset-generation.md) for the cross-platform resource requirements, historical inventory, selection behavior, and store assets.
 
 Run `npm run apps:setup`, `npm run apps:doctor`, or `npm run apps:build` for enabled platforms. Platform-specific commands and environment requirements are in [scripts/README.md](scripts/README.md). Native hosts and build scripts exist, but portable checks are not a substitute for each platform's runtime validation.
 

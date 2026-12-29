@@ -28,54 +28,11 @@ Apps commands select configuration in this order: an explicit `--config <path>` 
 
 For local preparation, explicit `apps.name` and `apps.description` override the linked web manifest's `name` and `description`; description otherwise falls back to the resolved name. Explicit `apps.version` overrides the version in the application-owned `package.json`, which is read beside the selected `CoCreate.config.js` only when no version is configured. Invalid explicit values fail validation instead of being replaced. Remote entries do not fetch a web manifest and still require an explicit name; they may use the adjacent package version. Keep `apps.appId`, `apps.webDir`, and `apps.entry` explicit. Capabilities and native authorization default to empty arrays.
 
-### Native artwork discovery
+### Artwork requirements
 
-Native packaging consumers choose and validate only the artwork required by their target. Use `selectManifestResources()` to select an exact-size, purpose-compatible declaration from the prepared manifest's standard `icons` or `screenshots` collection. When no suitable declaration exists, a consumer may construct a declaration for the canonical path below and pass it to `resolveManifestResource()`. Neither helper scans directories. A canonical declaration can also be resolved when `app.json` has no `webManifest` property.
+See [asset-generation.md](../asset-generation.md) for the authoritative cross-platform artwork inventory, package and store requirements, Windows historical variants, and platform-specific composition guidance. Consumers select only the resources they need through `selectManifestResources()` and `resolveManifestResource()`; the shared preparation path does not require unrelated or missing artwork.
 
-```js
-const candidates = selectManifestResources(manifest?.icons, {
-	sizes: '512x512', purpose: 'any', type: 'image/png', icon: true
-});
-const canonical = {
-	src: '/assets/images/icons/512x512.png', sizes: '512x512', type: 'image/png'
-};
-let artwork;
-for (const declaration of candidates) {
-	artwork = await resolveManifestResource(webRoot, webManifestPath ?? 'app.json', declaration, {
-		type: 'image/png', dimensions: { width: 512, height: 512 }
-	});
-	if (artwork) break;
-}
-if (!artwork) artwork = await resolveManifestResource(webRoot, 'app.json', canonical, {
-	required: true, type: 'image/png', dimensions: { width: 512, height: 512 }
-});
-```
-
-Use the same resolver for required native-only roles by constructing a root-relative declaration, for example `/assets/images/icons/432x432-foreground.png` or `/assets/images/store/1024x500-google-play-feature.png`, with the role's exact dimensions. Missing optional declarations resolve to `undefined`; missing required files produce an error. Unsafe paths and symlinks remain errors. Resolve one role at a time so unrelated missing artwork does not block another package target.
-
-Canonical standard icon names use `assets/images/icons/{width}x{height}.png` (including 44, 50, 63, 75, 100, 150, 192, 200, 512, and 1024 pixel variants). The existing maskable icon remains `assets/images/icons/512x512-maskable.png`. The specialized Android foreground is `assets/images/icons/432x432-foreground.png`, and the Google Play feature graphic is `assets/images/store/1024x500-google-play-feature.png`. Screenshot conventions retain `screenshot-mobile-1.png`, `screenshot-mobile-2.png`, `screenshot-desktop-1.png`, `screenshot-iphone-1179x2556.png`, and `screenshot-ipad-2064x2752.png` under `assets/images/screenshots/`. Consumers address these paths directly; they do not scan the directory. No platform directory hierarchy or additional artwork configuration is required.
-
-`selectWebArtwork()` remains the preparation-time compatibility path for `app.json.icon` and `app.json.maskableIcon`; it selects the largest valid standard web icon. Native consumers with exact requirements should use the declaration selector and resolver directly rather than treating those compatibility fields as an inventory. PNG checks inspect the signature and IHDR dimensions, not complete decoding, transparency, or full-file integrity. No artwork is generated or transformed by these discovery helpers.
-
-Android debug and release packaging resolves the required `432x432-foreground.png` from the prepared web root and stages its bytes in a unique temporary generated resource directory. The generated `mipmap-anydpi-v26/ic_launcher.xml` references that `drawable-xxxhdpi` foreground and a generated color resource. The color comes from the prepared web manifest's `background_color`; only opaque `#RGB` and `#RRGGBB` values are accepted. A missing manifest, missing color, or any other color syntax fails Android packaging rather than selecting an implicit default. The staging directory is passed to Gradle with `-PappsArtwork` and removed when that build process exits. General `apps:prepare` does not require Android launcher artwork.
-
-Windows package preparation uses `scripts/windows/prepare-artwork.mjs` to select an exact-size, `any`-purpose PNG from the prepared web manifest, then tries a dimension-compatible legacy `app.json.icon`, then the canonical file under `assets/images/icons/`. It validates through `resolveManifestResource()` and copies bytes unchanged into the isolated package's `Assets` directory. The required base mapping is `44x44.png` → `Square44x44Logo.png`, `150x150.png` → `Square150x150Logo.png`, and `50x50.png` → `StoreLogo.png`. Optional StoreLogo resources map `63x63.png`, `75x75.png`, `100x100.png`, and `200x200.png` to the conventional `.scale-125`, `.scale-150`, `.scale-200`, and `.scale-400` filenames. Missing base artwork fails packaging; missing optional scales are omitted. Store submission completeness is a separate distribution validation responsibility. Each package staging directory is recreated by the Windows build before these resources are copied, so artwork from another app or earlier build is not retained.
-
-### Store listing artwork
-
-The Android, Windows, and iOS build paths prepare APK/AAB, MSIX, and app/archive/IPA artifacts. They do not submit store listings or upload promotional artwork. Store listing assets are independent inputs, not package prerequisites.
-
-| Store | Required listing artwork for the current targets | Optional or device-dependent artwork |
-| --- | --- | --- |
-| Google Play | A 512×512 32-bit PNG app icon with alpha (maximum 1 MB); a 1024×500 JPEG or 24-bit PNG feature graphic without alpha; and at least two screenshots across device types. For phone listings, upload 2–8 phone screenshots (PNG/JPEG, each side 320–3840 px, maximum 8 MB). | The planned input paths include two phone screenshots but no tablet screenshot, so they do not establish the documented cross-device-type minimum if the listing targets both phone and tablet. Confirm supported categories in Play Console. Foldable, TV, Wear OS, Automotive, and XR targets have additional category-specific requirements. Four 1080px screenshots are required for eligibility in some large recommendation surfaces, not for the basic listing. |
-| Microsoft Store | At least one screenshot for a supported device family. For desktop, use PNG at least 1366×768; each screenshot is limited to 50 MB. | Four or more per supported device family are recommended. Microsoft's current guidance conflicts on Store logos: the MSIX listing workflow calls them optional for ordinary apps and says package imagery can be used, while the image guidance FAQ calls a Store logo mandatory. The 300×300 app tile image is strongly recommended and falls back to the package image. Confirm the applicable Partner Center requirement before submission. Xbox artwork has additional requirements. |
-| Apple App Store | At least one iPhone screenshot for the required Dynamic Island medium display (1179×2556) and, because the current Xcode target supports iPad, at least one 13-inch iPad screenshot (2064×2752). PNG/JPEG screenshots cannot contain alpha channels or transparency. | Up to 10 screenshots per device size; extra device sizes and localizations are optional when the highest required resolution can represent the UI. |
-
-The canonical input paths are `assets/images/icons/512x512.png`, `assets/images/store/1024x500-google-play-feature.png`, and `assets/images/screenshots/screenshot-mobile-1.png`, `screenshot-mobile-2.png`, `screenshot-desktop-1.png`, `screenshot-iphone-1179x2556.png`, and `screenshot-ipad-2064x2752.png`; listing-specific files are not guaranteed to exist in every application. The PWA manifest need not declare every listing-only asset. Select a compatible declared icon or screenshot with `selectManifestResources()` and resolve only that selected declaration with `resolveManifestResource()`. For specialized assets absent from the web manifest, pass a canonical root-relative declaration directly to `resolveManifestResource()`; when there is no web manifest, resolve relative to `app.json`. Do not scan filenames, fetch remote listing assets, or resolve unrelated declarations.
-
-Official requirements: [Google Play preview asset specifications](https://support.google.com/googleplay/android-developer/answer/9866151), [Microsoft Store MSIX listing workflow](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/add-and-edit-store-listing-info) and [screenshots and images guidance](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images), and [App Store Connect screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications).
-
-The shared resolver currently verifies local-path confinement, symlink rejection, PNG signature, IHDR dimensions, declaration compatibility, and exact consumer dimensions. It does not validate complete image decoding, alpha/pixel opacity, color profile, file-size limits, screenshot content or safe zones, device-category completeness, or store certification. Apple and Google also accept some JPEG listing resources, but this shared image resolver validates PNG only. A consumer must not infer listing eligibility from a successful resolution. Store submission remains a separate manual or future distribution integration.
+The current behavior remains platform-specific: Android stages its exact 432×432 adaptive foreground and manifest background color; Windows selects exact-size 44×44, 150×150, and 50×50 package images, plus available StoreLogo scales; iOS stages one exact-size 1024×1024 AppIcon. These paths copy image bytes without transformation. Header checks do not establish full image integrity or store eligibility. Store-listing assets remain separate from package prerequisites.
 
 Android, iOS, and Windows host projects and platform build paths are present under `src/native/<platform>`. A configured build can still be blocked by a missing local toolchain, required assets, signing inputs, or platform-specific validation. Setup and doctor commands do not certify runtime compatibility or store readiness.
 
