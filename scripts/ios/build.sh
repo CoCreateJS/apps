@@ -82,7 +82,6 @@ elif [[ "$ACTION" == "export" ]]; then
 	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$REMOTE_REPO" "$CONFIGURATION")"
 elif [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
 	BUILD_PATHS="$(node "$METADATA_SCRIPT" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "$REMOTE_REPO" "$CONFIGURATION")"
-	(cd -- "$REPO_ROOT" && npm run build:native)
 	LOCAL_ASSET_STAGE="$(build_path "$BUILD_PATHS" localStagingPath)"
 	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --config "$COCREATE_APPS_CONFIG" --output "$LOCAL_ASSET_STAGE")"
 else

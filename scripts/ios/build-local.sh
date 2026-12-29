@@ -73,7 +73,6 @@ else
 	source "$SCRIPT_DIR/build-lock.sh"
 	acquire_ios_build_lock "$BUILD_ROOT" "${COCREATE_IOS_ARCHIVE_PATH:-}"
 	if [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
-		(cd -- "$REPO_ROOT" && npm run build:native)
 		COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --config "$COCREATE_APPS_CONFIG" --output "$DEFAULT_PREPARED_PATH")"
 	fi
 	if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"; fi

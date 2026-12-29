@@ -7,7 +7,8 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 | `apps:setup` | Set up enabled native platforms. |
 | `apps:doctor` | Diagnose enabled native platforms. |
 | `apps:build` | Build enabled native platforms. |
-| `apps:prepare` | Build the native JS bundle and stage the configured app assets. |
+| `build:native` | Compile the Apps native bridge; npm runs it through `prepack` before packaging. |
+| `apps:prepare` | Stage the configured app assets using the compiled native bridge. |
 | `apps:prepare:assets` | Stage app assets with an existing native bundle. |
 | `apps:android:doctor` | Report local tools, configuration, and project status without installing. |
 | `apps:android:setup` | Install JDK/SDK tools on Debian/Ubuntu x86_64 and present SDK licenses. |
@@ -38,7 +39,7 @@ Android, iOS, and Windows host projects and platform build paths are present und
 
 Android command-line tools are checksum-pinned in `android/setup-linux.sh`. Setup does not silently accept SDK licenses. Host project SDK/plugin versions will be pinned with the projects. Use `JAVA_HOME`/`ANDROID_SDK_ROOT` to select installed tools; invalid JAVA_HOME is reported explicitly.
 
-iOS uses the shared app object in `CoCreate.config.js`. `npm run apps:prepare` builds the native JavaScript bundle and writes `build/<appId>/web/app.json` with the shared identity, version, capabilities, and authorization, then stages the web entry and resources. Xcode packages that prepared web directory into the app at `web/` and consumes a validated 1024×1024 AppIcon from the prepared artwork inventory.
+iOS uses the shared app object in `CoCreate.config.js`. `npm run apps:prepare` requires the native JavaScript bundle to have been compiled with `npm run build:native`; it writes `build/<appId>/web/app.json` with the shared identity, version, capabilities, and authorization, then stages the web entry and resources. Xcode packages that prepared web directory into the app at `web/` and consumes a validated 1024×1024 AppIcon from the prepared artwork inventory.
 
 iOS packaging creates the existing universal 1024×1024 `AppIcon.appiconset` and copies an exact-size PNG into it unchanged. It selects an exact `any`-purpose manifest icon, a dimension-compatible legacy `app.json.icon`, or the canonical `assets/images/icons/1024x1024.png` resource in that order. The manifest is optional when canonical artwork exists. Missing required art, unsafe paths, symlinks, non-PNG data, and incorrect dimensions fail preparation. PNG header inspection cannot establish pixel opacity, alpha behavior, complete image integrity, or App Store eligibility; Xcode and App Store validation remain necessary. iOS package preparation does not require Android or Windows artwork or store screenshots.
 

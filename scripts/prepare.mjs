@@ -73,7 +73,12 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  if (!remote && (path.isAbsolute(entry) || entry === '..' || entry.startsWith('..' + path.sep))) throw new Error('App entry must stay within webDir.');
  const configuredIcon = await normalizeIcon(config.icon, source);
  bundlePath ??= path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js');
- const bootstrap = await fs.readFile(bundlePath);
+	let bootstrap;
+	try { bootstrap = await fs.readFile(bundlePath); }
+	catch (error) {
+		if (error.code !== 'ENOENT') throw error;
+		throw new Error(`Compiled native bridge is missing: ${bundlePath}. Run npm run build:native from the Apps package to compile it.`);
+	}
 	const output = outputDir ? path.resolve(outputDir) : path.join(appPaths.appRoot, 'build', config.appId, 'web');
  const relativeOutput = source ? path.relative(source, output) : null;
  if (source && !relativeOutput.startsWith('..' + path.sep) && relativeOutput !== '..' && !path.isAbsolute(relativeOutput)) throw new Error('Generated output must be outside webDir.');

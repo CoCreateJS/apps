@@ -35,7 +35,6 @@ COCREATE_APPS_CONFIG="$(node "$REPO_ROOT/scripts/config-path.mjs")"
 export COCREATE_APPS_CONFIG
 
 if [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
-	(cd -- "$REPO_ROOT" && npm run build:native)
 	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --config "$COCREATE_APPS_CONFIG")"
 fi
 if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then
