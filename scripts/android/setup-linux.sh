@@ -16,15 +16,25 @@ if ! command -v apt-get >/dev/null 2>&1; then
 	exit 1
 fi
 
-echo "Installing JDK 17 and Android SDK download utilities (sudo may prompt for your password)."
-sudo apt-get update
-sudo apt-get install -y openjdk-17-jdk curl unzip zip
+PACKAGES=()
+for package in openjdk-17-jdk curl unzip zip; do
+	if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)" != "install ok installed" ]]; then
+		PACKAGES+=("$package")
+	fi
+done
+
+if (( ${#PACKAGES[@]} )); then
+	echo "Installing missing Android setup dependencies: ${PACKAGES[*]}"
+	sudo apt-get update
+	sudo apt-get install -y "${PACKAGES[@]}"
+fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
 use_android_jdk
 
-SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+use_android_sdk
+SDK_ROOT="$ANDROID_SDK_ROOT"
 CMDLINE_TOOLS="$SDK_ROOT/cmdline-tools/latest"
 SDKMANAGER="$CMDLINE_TOOLS/bin/sdkmanager"
 TOOLS_VERSION="15859902"
@@ -49,10 +59,6 @@ if [[ ! -x "$SDKMANAGER" ]]; then
 	mv "$TMP_DIR/cmdline-tools" "$CMDLINE_TOOLS"
 fi
 
-export ANDROID_HOME="$SDK_ROOT"
-export ANDROID_SDK_ROOT="$SDK_ROOT"
-export PATH="$SDK_ROOT/platform-tools:$CMDLINE_TOOLS/bin:$PATH"
-
 echo "Review and accept the Android SDK license agreements when prompted."
 "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
 "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools"
@@ -63,4 +69,26 @@ fi
 
 echo "Android command-line tools are ready at $SDK_ROOT."
 echo "Build scripts will use ANDROID_SDK_ROOT for this process."
-echo "Gradle wrapper will be added with the Android host project under src/native/android."
+ANDROID_PROJECT="$(cd "$SCRIPT_DIR/../../src/native/android" && pwd)"
+WRAPPER_JAR="$ANDROID_PROJECT/gradle/wrapper/gradle-wrapper.jar"
+GRADLE_VERSION="8.11.1"
+WRAPPER_URL="https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-wrapper.jar"
+WRAPPER_TMP="$(mktemp -d)"
+trap 'rm -rf -- "$WRAPPER_TMP"; if [[ -n "${TMP_DIR:-}" ]]; then rm -rf -- "$TMP_DIR"; fi' EXIT
+
+curl --fail --location --retry 3 "$WRAPPER_URL.sha256" --output "$WRAPPER_TMP/checksum"
+WRAPPER_SHA256="$(tr -d '[:space:]' < "$WRAPPER_TMP/checksum")"
+if [[ ! "$WRAPPER_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]; then
+	echo "Invalid Gradle wrapper checksum." >&2
+	exit 1
+fi
+if [[ ! -f "$WRAPPER_JAR" ]] || ! printf '%s  %s\n' "$WRAPPER_SHA256" "$WRAPPER_JAR" | sha256sum --check --status; then
+	curl --fail --location --retry 3 "https://raw.githubusercontent.com/gradle/gradle/v${GRADLE_VERSION}/gradle/wrapper/gradle-wrapper.jar" --output "$WRAPPER_TMP/gradle-wrapper.jar"
+	printf '%s  %s\n' "$WRAPPER_SHA256" "$WRAPPER_TMP/gradle-wrapper.jar" | sha256sum --check --status || {
+		echo "Gradle wrapper checksum verification failed." >&2
+		exit 1
+	}
+	mv "$WRAPPER_TMP/gradle-wrapper.jar" "$WRAPPER_JAR"
+fi
+chmod +x "$ANDROID_PROJECT/gradlew"
+echo "Gradle wrapper is ready."

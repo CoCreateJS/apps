@@ -1,0 +1,54 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+}
+
+def assetsPath = providers.gradleProperty('appsAssets').orNull
+if (!assetsPath) {
+    throw new GradleException('Provide the prepared web directory with -PappsAssets=<path>.')
+}
+def webAssets = rootProject.file(assetsPath)
+def manifestFile = new File(webAssets, 'app.json')
+if (!manifestFile.isFile()) {
+    throw new GradleException('Prepared app.json missing: ' + manifestFile)
+}
+def appConfig = new JsonSlurper().parse(manifestFile)
+def artworkPath = providers.gradleProperty('appsArtwork').orNull
+if (!artworkPath) {
+    throw new GradleException('Stage required Android adaptive launcher artwork with scripts/android/prepare-launcher-artwork.mjs and provide -PappsArtwork=<resource-directory>.')
+}
+def artworkResources = rootProject.file(artworkPath)
+if (!artworkResources.isDirectory()) {
+    throw new GradleException('Staged Android adaptive launcher resources are missing: ' + artworkResources)
+}
+
+android {
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
+
+    namespace 'com.cocreate.apps'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId appConfig.appId
+        minSdk 35
+        targetSdk 35
+        versionCode providers.gradleProperty('appsVersionCode').orElse('1').get().toInteger()
+        versionName appConfig.version
+        manifestPlaceholders = [appName: appConfig.name]
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            assets.srcDirs = [webAssets]
+            res.srcDir artworkResources
+        }
+    }
+}

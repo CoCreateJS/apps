@@ -16,7 +16,7 @@
   device: { properties: ["name", "email", "tel"], options: { multiple: true } }
 }</code></pre>
 		<h2>Runtime API</h2>
-		<pre><code>const response = await CoCreate.apps.send({
+		<pre><code>const response = await CoCreate.apps.execute({
   execute: "contacts.select",
   device: { properties: ["name", "email", "tel"], options: { multiple: true } }
 });</code></pre>

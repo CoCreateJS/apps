@@ -16,20 +16,25 @@
     "start": "webpack --config webpack.config.js",
     "build": "webpack --mode=production --config webpack.config.js",
     "dev": "webpack --config webpack.config.js --watch",
+    "apps:setup": "node scripts/platform.mjs setup",
+    "apps:doctor": "node bin/cocreate-apps.mjs doctor",
+    "apps:build": "node bin/cocreate-apps.mjs build",
     "apps:android:setup": "bash scripts/android/setup-linux.sh",
     "apps:android:build": "bash scripts/android/build.sh release",
     "apps:android:build:debug": "bash scripts/android/build.sh debug",
     "apps:ios:setup": "bash scripts/ios/setup.sh",
-    "apps:ios:build": "bash scripts/ios/build.sh archive",
+    "apps:ios:build": "bash scripts/ios/build.sh",
     "apps:ios:build:simulator": "bash scripts/ios/build.sh simulator",
+    "apps:ios:validate": "bash scripts/ios/validate-native.sh",
     "apps:ios:export": "bash scripts/ios/build.sh export",
     "apps:windows:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/setup.ps1",
     "apps:windows:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Package",
     "apps:windows:build:debug": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Run -Configuration Debug",
     "test": "node --test test/*.test.mjs",
     "build:native": "webpack --mode=production --config webpack.config.js --env native=true",
-    "apps:prepare": "npm run build:native && node scripts/prepare.mjs",
-    "apps:prepare:assets": "node scripts/prepare.mjs",
+    "prepack": "npm run build:native",
+    "apps:prepare": "node bin/cocreate-apps.mjs prepare",
+    "apps:prepare:assets": "node bin/cocreate-apps.mjs prepare",
     "apps:android:doctor": "node scripts/doctor.mjs android",
     "apps:ios:doctor": "node scripts/doctor.mjs ios",
     "apps:windows:doctor": "node scripts/doctor.mjs windows"
@@ -45,6 +50,27 @@
   },
   "homepage": "https://CoCreateJS.com/docs/apps",
   "main": "./src/index.js",
+  "bin": {
+    "cocreate-apps": "./bin/cocreate-apps.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "scripts/",
+    "docs/",
+    "demo/",
+    "CoCreate.config.js",
+    "asset-generation.md",
+    "icons.json",
+    "webpack.config.js",
+    "dist/native/CoCreate-apps.native.min.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@cocreate/config": "^3.0.2",
+    "@cocreate/utils": "^3.2.0"
+  },
   "devDependencies": {
     "@cocreate/webpack": "^3.0.2",
     "css-loader": "^7.1.4",
@@ -52,9 +78,6 @@
     "mini-css-extract-plugin": "^1.6.2",
     "webpack": "^5.108.4",
     "webpack-cli": "^4.10.0"
-  },
-  "allowScripts": {
-    "@cocreate/webpack@1.9.0": true
   },
   "engines": {
     "node": ">=22"

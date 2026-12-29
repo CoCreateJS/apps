@@ -17,4 +17,12 @@ if ! xcode-select --print-path >/dev/null 2>&1; then
 fi
 
 xcodebuild -version
-echo "Xcode command-line build tools are ready. iOS host project will live in src/native/ios."
+if ! xcodebuild -checkFirstLaunchStatus; then
+	echo "Complete Xcode first-launch setup on the Mac before building (sudo xcodebuild -runFirstLaunch)." >&2
+	exit 1
+fi
+if ! xcrun --sdk iphoneos --show-sdk-path >/dev/null || ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null; then
+	echo "Install the iOS platform SDKs in Xcode before building." >&2
+	exit 1
+fi
+echo "Xcode and iOS SDKs are ready. iOS host project will live in src/native/ios."

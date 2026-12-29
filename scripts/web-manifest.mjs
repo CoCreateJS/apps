@@ -1,0 +1,182 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+// Resolve packaged URL paths, never network resources or filesystem aliases.
+export async function resolveWebAsset(root, from, reference) {
+ if (typeof reference !== 'string' || !reference.trim() || /[\\\u0000-\u001f\u007f]/.test(reference))
+  throw new Error('Invalid packaged asset URL.');
+ const url = reference.trim();
+ if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(url))
+  throw new Error('Packaged asset URL must be local: ' + url);
+ const pathname = url.split(/[?#]/, 1)[0];
+ if (!pathname) throw new Error('Packaged asset URL requires a path.');
+ const parts = pathname.startsWith('/') ? [] : from.split('/').slice(0, -1);
+ for (const encoded of pathname.split('/')) {
+  const part = decodeURIComponent(encoded);
+  if (/[\\/:\u0000-\u001f\u007f]/.test(part))
+   throw new Error('Invalid packaged asset path: ' + url);
+  if (!part || part === '.') continue;
+  if (part === '..') {
+   if (!parts.length) throw new Error('Packaged asset escapes webDir: ' + url);
+   parts.pop();
+  } else parts.push(part);
+ }
+ let resolved = root;
+ for (const part of parts) {
+  resolved = path.join(resolved, part);
+  if ((await fs.lstat(resolved)).isSymbolicLink())
+   throw new Error('Packaged asset must not use symlinks: ' + url);
+ }
+ if (!(await fs.stat(resolved)).isFile()) throw new Error('Packaged asset must be a file: ' + url);
+ return parts.join('/');
+}
+
+// A limited HTML scanner for static manifest links; skip comments and raw text.
+export async function discoverWebManifest(root, entry, html) {
+ const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|template|noscript)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(link|base)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+ let href, base = false;
+ for (const tag of html.matchAll(tags)) {
+  if (!tag[2]) continue;
+  const attributes = new Map();
+  for (const attr of tag[3].matchAll(/([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/g)) {
+   const name = attr[1].toLowerCase();
+   if (!attributes.has(name)) attributes.set(name, attr[2] ?? attr[3] ?? attr[4] ?? '');
+  }
+  if (tag[2].toLowerCase() === 'base') {
+   if (attributes.has('href')) base = true;
+   continue;
+  }
+  if (!(attributes.get('rel') || '').toLowerCase().split(/\s+/).includes('manifest')) continue;
+  if (href !== undefined) throw new Error('Multiple packaged manifest links are unsupported.');
+  href = attributes.get('href') || '';
+ }
+ if (href === undefined) return undefined;
+ if (base || href.includes('&')) throw new Error('Manifest discovery requires a static href without HTML entities or a base URL.');
+ const manifestPath = await resolveWebAsset(root, entry, href);
+ const manifest = JSON.parse(await fs.readFile(path.join(root, manifestPath), 'utf8'));
+ if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+  throw new Error('Web manifest must be a JSON object.');
+ return { path: manifestPath, manifest };
+}
+
+async function pngDimensions(filePath) {
+ const file = await fs.open(filePath, 'r');
+ try {
+  const header = Buffer.alloc(33);
+  const { bytesRead } = await file.read(header, 0, header.length, 0);
+  if (bytesRead !== header.length || !header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ||
+      header.readUInt32BE(8) !== 13 || header.toString('ascii', 12, 16) !== 'IHDR') return undefined;
+  const width = header.readUInt32BE(16), height = header.readUInt32BE(20);
+  return width && height && width <= 0x7fffffff && height <= 0x7fffffff ? { width, height } : undefined;
+ } finally { await file.close(); }
+}
+
+function resourceRequirements(resource, { type, dimensions } = {}) {
+ const expectedType = type || resource?.type || 'a supported PNG image';
+ const expectedSize = dimensions && Number.isInteger(dimensions.width) && Number.isInteger(dimensions.height)
+  ? `${dimensions.width}x${dimensions.height}` : 'dimensions compatible with its declaration';
+ return `${expectedType} with ${expectedSize}`;
+}
+
+// Resolve and inspect one selected declaration; undefined means optional and unavailable.
+export async function resolveManifestResource(root, from, resource, { required = false, type, dimensions } = {}) {
+ const description = resourceRequirements(resource, { type, dimensions });
+ const fail = message => {
+  if (!required) return undefined;
+  throw new Error(`Required manifest resource ${String(resource?.src ?? '(missing src)')} must provide ${description}: ${message}`);
+ };
+ if (!resource || typeof resource !== 'object' || Array.isArray(resource) || typeof resource.src !== 'string')
+  return fail('invalid resource declaration.');
+ if ((type !== undefined && typeof type !== 'string') ||
+     (resource.type !== undefined && typeof resource.type !== 'string'))
+  return fail('invalid media type.');
+ if (type !== undefined && resource.type !== undefined &&
+     resource.type.toLowerCase() !== type.toLowerCase())
+  return fail('declared media type is incompatible.');
+ if (type !== undefined && type.toLowerCase() !== 'image/png') return fail('unsupported media type.');
+ if (resource.type !== undefined && resource.type.toLowerCase() !== 'image/png') return fail('unsupported declared media type.');
+ if (dimensions && (!Number.isInteger(dimensions.width) || !Number.isInteger(dimensions.height) || dimensions.width < 1 || dimensions.height < 1))
+  return fail('invalid required dimensions.');
+
+ let relativePath;
+ try { relativePath = await resolveWebAsset(root, from, resource.src); }
+ catch (error) {
+  if (error.code === 'ENOENT') return fail('file does not exist.');
+  throw error;
+ }
+ let actual;
+ try { actual = await pngDimensions(path.join(root, relativePath)); }
+ catch (error) {
+  if (error.code === 'ENOENT') return fail('file does not exist.');
+  throw error;
+ }
+ if (!actual) return fail('file is not a valid PNG header.');
+ if (dimensions && (actual.width !== dimensions.width || actual.height !== dimensions.height))
+  return fail(`actual dimensions are ${actual.width}x${actual.height}.`);
+ if (Object.hasOwn(resource, 'sizes')) {
+  const declared = parseSizes(resource.sizes);
+  if (!declared?.length || !declared.some(size => size.value === 'any' ||
+      (size.width === actual.width && size.height === actual.height)))
+   return fail(`actual dimensions are ${actual.width}x${actual.height}, incompatible with declared sizes.`);
+ }
+ return { path: relativePath, type: 'image/png', width: actual.width, height: actual.height };
+}
+
+function parseSizes(value) {
+ if (typeof value !== 'string') return null;
+ const sizes = [];
+ for (const token of value.trim().toLowerCase().split(/\s+/)) {
+  if (token === 'any') sizes.push({ value: token, rank: 0 });
+  else {
+   const match = /^(\d+)x(\d+)$/.exec(token);
+   if (match && Number(match[1]) > 0 && Number(match[2]) > 0)
+    sizes.push({ value: token, width: Number(match[1]), height: Number(match[2]), rank: Number(match[1]) * Number(match[2]) });
+  }
+ }
+ return sizes;
+}
+
+// Select declaration candidates only; consumers resolve and validate their files.
+export function selectManifestResources(resources, { sizes, purpose, type, largest = false, icon = false } = {}) {
+ if (!Array.isArray(resources)) return [];
+ const requestedSizes = sizes === undefined ? undefined : parseSizes(sizes);
+ if (sizes !== undefined && (!requestedSizes?.length || requestedSizes.some(size => size.value === 'any'))) return [];
+ if (type !== undefined && typeof type !== 'string') return [];
+ if (purpose !== undefined && !['any', 'maskable', 'monochrome'].includes(purpose)) return [];
+ const matches = [];
+ for (const [order, resource] of resources.entries()) {
+  if (!resource || typeof resource !== 'object' || Array.isArray(resource) ||
+      typeof resource.src !== 'string' || !resource.src.trim()) continue;
+  if (type !== undefined && resource.type !== undefined &&
+      (typeof resource.type !== 'string' || resource.type.toLowerCase() !== type.toLowerCase())) continue;
+  if (icon || purpose !== undefined) {
+   const declared = resource.purpose === undefined ? ['any']
+    : typeof resource.purpose === 'string' ? resource.purpose.trim().split(/\s+/) : [];
+   const purposes = declared.filter(value => ['any', 'maskable', 'monochrome'].includes(value));
+   if (!purposes.length || (purpose !== undefined && !purposes.includes(purpose))) continue;
+  }
+  const hasSizes = Object.hasOwn(resource, 'sizes');
+  const declared = hasSizes ? parseSizes(resource.sizes) : [];
+  if (hasSizes && !declared?.length) continue;
+  if (requestedSizes && !declared.some(size => size.value === 'any' || requestedSizes.some(requested => requested.value === size.value))) continue;
+  const rank = declared.reduce((largestSize, size) => Math.max(largestSize, size.rank), 0);
+  matches.push({ resource, order, rank });
+ }
+ if (largest) matches.sort((a, b) => b.rank - a.rank || a.order - b.order);
+ return matches.map(match => match.resource);
+}
+
+// Choose the largest valid local PNG for each icon purpose; manifest order breaks ties.
+export async function selectWebArtwork(root, manifestPath, manifest) {
+ const selected = {};
+ if (!Array.isArray(manifest?.icons)) return selected;
+ for (const [purpose, property] of [['any', 'icon'], ['maskable', 'maskableIcon']]) {
+  for (const icon of selectManifestResources(manifest.icons, { purpose, type: 'image/png', largest: true, icon: true })) {
+   const resolved = await resolveManifestResource(root, manifestPath, icon, { type: 'image/png' });
+   if (!resolved || resolved.width !== resolved.height) continue;
+   selected[property] = resolved.path;
+   break;
+  }
+ }
+ return selected;
+}

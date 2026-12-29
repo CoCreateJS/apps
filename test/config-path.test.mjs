@@ -1,0 +1,166 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { resolveAppConfigPath } from '../scripts/config-path.mjs';
+
+const root = path.resolve(import.meta.dirname, '..');
+
+async function fixture(t, name = 'external application') {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), `apps-${name.replaceAll(' ', '-')}-`));
+	t.after(() => fs.rm(directory, { recursive: true, force: true }));
+	return directory;
+}
+
+test('application configuration selection honors explicit, invocation, and Apps demo precedence', async t => {
+	const temp = await fixture(t);
+	const invocation = path.join(temp, 'invocation with spaces');
+	await fs.mkdir(invocation);
+	const localConfig = path.join(invocation, 'CoCreate.config.js');
+	const explicitConfig = path.join(temp, 'explicit app', 'CoCreate.config.js');
+	await fs.mkdir(path.dirname(explicitConfig), { recursive: true });
+	await fs.writeFile(localConfig, 'module.exports = {};');
+	await fs.writeFile(explicitConfig, 'module.exports = {};');
+	assert.equal(resolveAppConfigPath(undefined, { cwd: invocation, repoRoot: root }), localConfig);
+	assert.equal(resolveAppConfigPath(explicitConfig, { cwd: invocation, repoRoot: root }), explicitConfig);
+	assert.equal(resolveAppConfigPath(path.relative(invocation, explicitConfig), { cwd: invocation, repoRoot: root }), explicitConfig);
+	assert.equal(resolveAppConfigPath(undefined, { cwd: invocation, repoRoot: root }), localConfig);
+	assert.equal(resolveAppConfigPath(undefined, { cwd: temp, repoRoot: root }), path.join(root, 'CoCreate.config.js'));
+	assert.throws(() => resolveAppConfigPath('missing config.js', { cwd: invocation, repoRoot: root }), /Selected application configuration does not exist/);
+	assert.throws(() => resolveAppConfigPath('', { cwd: invocation, repoRoot: root }), /must be nonempty/);
+});
+
+test('external preparation resolves app-relative paths from an unrelated invocation directory', async t => {
+	const temp = await fixture(t);
+	const app = path.join(temp, 'external app with spaces');
+	const unrelated = path.join(temp, 'unrelated working directory');
+	const web = path.join(app, 'web source');
+	const output = path.join(app, 'build output', 'prepared web');
+	const bundle = path.join(temp, 'native bundle.js');
+	const configPath = path.join(app, 'CoCreate.config.js');
+	await fs.mkdir(web, { recursive: true });
+	await fs.mkdir(unrelated);
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: {
+		appId: 'com.example.external', name: 'External fixture', version: '2.1.0',
+		webDir: './web source', entry: 'index.html', capabilities: []
+	} })};\n`);
+	await fs.writeFile(path.join(web, 'index.html'), '<html><head><link rel="manifest" href="manifest.webmanifest"></head><body></body></html>');
+	await fs.writeFile(path.join(web, 'manifest.webmanifest'), JSON.stringify({ name: 'External fixture', icons: [] }));
+	await fs.writeFile(bundle, 'fixture bridge');
+	const script = `import { prepareApp } from ${JSON.stringify(pathToFileURL(path.join(root, 'scripts/prepare.mjs')).href)};
+const result = await prepareApp({ configPath: process.argv[1], repoRoot: ${JSON.stringify(root)}, bundlePath: process.argv[2], outputDir: process.argv[3] });
+console.log(JSON.stringify({ output: result.output, manifest: result.manifest }));`;
+	const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, configPath, bundle, output], {
+		cwd: unrelated,
+		env: { ...process.env, HOME: path.join(temp, 'empty home'), INIT_CWD: unrelated },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const prepared = JSON.parse(result.stdout.trim());
+	assert.equal(prepared.output, output);
+	assert.equal(prepared.manifest.webManifest, 'manifest.webmanifest');
+	assert.equal(prepared.manifest.entry, 'index.html');
+	assert.deepEqual(prepared.manifest.nativeAuthorization, []);
+	assert.equal(await fs.readFile(path.join(output, 'index.html'), 'utf8').then(value => value.includes('data-cocreate-apps')), true);
+});
+
+test('preparation CLI rejects missing, malformed, and apps-less explicit configurations without demo fallback', async t => {
+	const temp = await fixture(t);
+	const unrelated = path.join(temp, 'other cwd');
+	await fs.mkdir(unrelated);
+	const run = configPath => spawnSync(process.execPath, [path.join(root, 'scripts/prepare.mjs'), '--config', configPath, '--output', path.join(temp, 'output')], {
+		cwd: unrelated,
+		env: { ...process.env, HOME: path.join(temp, 'empty home'), INIT_CWD: unrelated, COCREATE_APPS_CONFIG: undefined },
+		encoding: 'utf8'
+	});
+	let result = run(path.join(temp, 'missing config.js'));
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /Selected application configuration does not exist/);
+	const malformed = path.join(temp, 'malformed config.js');
+	await fs.writeFile(malformed, 'export default { apps: ;');
+	result = run(malformed);
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /requires an apps object/);
+	const noApps = path.join(temp, 'no apps config.js');
+	await fs.writeFile(noApps, 'module.exports = { name: "not native app config" };');
+	result = run(noApps);
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /requires an apps object/);
+	const npmApp = path.join(temp, 'npm invocation app');
+	await fs.mkdir(npmApp);
+	await fs.writeFile(path.join(npmApp, 'CoCreate.config.js'), 'module.exports = { name: "web-only app" };');
+	result = spawnSync('npm', ['--prefix', root, 'run', 'apps:prepare:assets'], {
+		cwd: npmApp,
+		env: { ...process.env, HOME: path.join(temp, 'empty home'), COCREATE_APPS_CONFIG: undefined },
+		encoding: 'utf8'
+	});
+	assert.notEqual(result.status, 0);
+	assert.match(result.stdout + result.stderr, /requires an apps object/);
+});
+
+test('platform dispatcher selects and propagates an explicit external configuration', async t => {
+	const temp = await fixture(t);
+	const app = path.join(temp, 'app with spaces');
+	await fs.mkdir(app);
+	const configPath = path.join(app, 'CoCreate.config.js');
+	const capture = path.join(temp, 'captured dispatch.json');
+	const fakeNpm = path.join(temp, 'mock npm.mjs');
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { platforms: { android: { enabled: true } } } })};\n`);
+	await fs.writeFile(fakeNpm, `import fs from 'node:fs'; fs.writeFileSync(process.env.DISPATCH_CAPTURE, JSON.stringify({ args: process.argv.slice(2), config: process.env.COCREATE_APPS_CONFIG, cwd: process.cwd() }));\n`);
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), 'build', '--config', configPath], {
+		cwd: temp,
+		env: { ...process.env, HOME: path.join(temp, 'empty home'), INIT_CWD: app, npm_execpath: fakeNpm, DISPATCH_CAPTURE: capture },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const dispatched = JSON.parse(await fs.readFile(capture, 'utf8'));
+	assert.deepEqual(dispatched.args, ['run', 'apps:android:build']);
+	assert.equal(dispatched.config, configPath);
+	assert.equal(dispatched.cwd, root);
+});
+
+test('iOS config-based path metadata uses the selected external configuration', async t => {
+	const temp = await fixture(t);
+	const app = path.join(temp, 'selected app');
+	await fs.mkdir(app);
+	const configPath = path.join(app, 'CoCreate.config.js');
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.iosfixture', name: 'iOS fixture', version: '1.2.3' } })};\n`);
+	await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({ version: '9.8.7' }));
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--paths-config', 'simulator', '', 'fixture-run', '', 'Debug'], {
+		cwd: temp,
+		env: { ...process.env, HOME: path.join(temp, 'empty home'), COCREATE_APPS_CONFIG: configPath },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const paths = JSON.parse(result.stdout.trim());
+	assert.equal(paths.appId, 'com.example.iosfixture');
+	assert.equal(paths.version, '1.2.3');
+});
+
+test('iOS config-based build paths derive the version from the application package', async t => {
+	const temp = await fixture(t);
+	const app = path.join(temp, 'package version app');
+	await fs.mkdir(app);
+	const configPath = path.join(app, 'CoCreate.config.js');
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.derived', name: 'Derived app' } })};\n`);
+	await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({ version: '3.4.5' }));
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--paths-config', 'simulator', '', 'fixture-run', '', 'Debug'], {
+		cwd: temp,
+		env: { ...process.env, HOME: path.join(temp, 'empty home'), COCREATE_APPS_CONFIG: configPath },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const paths = JSON.parse(result.stdout.trim());
+	assert.equal(paths.version, '3.4.5');
+	assert.equal(paths.buildRoot, path.join(app, 'build', 'com.example.derived', 'ios', '3.4.5', 'build-1', 'Debug', 'simulator'));
+});
+
+test('Windows build passes the shared selected configuration to preparation', async () => {
+	const source = await fs.readFile(path.join(root, 'scripts/windows/build.ps1'), 'utf8');
+	assert.match(source, /scripts\/config-path\.mjs/);
+	assert.match(source, /\$env:COCREATE_APPS_CONFIG\s*=\s*\$configPath/);
+	assert.match(source, /scripts\/prepare\.mjs\s+--config\s+\$configPath/);
+});

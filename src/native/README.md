@@ -1,13 +1,7 @@
-# Native hosts
+# Native runtime
 
-Platform hosts receive CoCreate device envelopes from the WebView, invoke the operating system capability, and return a response envelope with the original `uuid`.
+`index.js` is the explicit `@cocreate/apps/native` WebView entry. It installs shared transport listeners and the Android Contacts adapter without replacing the navigator object. Its default export includes the shared Apps API plus `installNativeApps()`, `uninstallNativeApps()`, and `initializationError`.
 
-The JavaScript native-build entry is `index.js`. It installs a navigator facade and the initial API shims in `shims/`. The facade forwards APIs it does not override to the original navigator object.
+`runtime.js` owns idempotent installation and teardown. `transport.js` adapts Android MessagePort, iOS WKWebView, and Windows WebView2 messages to the shared JavaScript bridge. Platform hosts validate the request, enforce configured authorization, invoke their native AST evaluator, serialize a response, and preserve request correlation.
 
-Platform-specific implementation notes:
-
-- [Android](android/README.md)
-- [iOS](ios/README.md)
-- [Windows](windows/README.md)
-
-Platform project folders are placeholders. Shared JavaScript bootstrap, facade, lifecycle handling, and platform build orchestration exist; native host projects remain pending.
+The platform source trees contain native host implementations and build tooling. Portable evaluator and transport checks are documented in the repository [README](../../README.md) and [architecture guide](../../docs/architecture.md); they do not by themselves certify each platform's real WebView runtime.
