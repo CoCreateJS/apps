@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
 import { discoverWebManifest, selectWebArtwork } from './web-manifest.mjs';
+import { resolveAppConfigPath } from './config-path.mjs';
 
 function optionalText(value, name) {
  if (value === undefined || value === '') return undefined;
@@ -116,8 +117,21 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
  try {
   const args = process.argv.slice(2);
-  if (args.length && (args.length !== 2 || args[0] !== '--output')) throw new Error('Usage: prepare.mjs [--output <prepared-web-directory>]');
-  console.log((await prepareApp({ outputDir: args[1] })).output);
+  let configPath, outputDir;
+  for (let index = 0; index < args.length; index++) {
+   const option = args[index];
+   if (option !== '--config' && option !== '--output') throw new Error('Usage: prepare.mjs [--config <application-config-path>] [--output <prepared-web-directory>]');
+   const value = args[++index];
+   if (!value) throw new Error(`Usage: prepare.mjs [--config <application-config-path>] [--output <prepared-web-directory>]`);
+   if (option === '--config') {
+    if (configPath !== undefined) throw new Error('The --config option may be supplied only once.');
+    configPath = value;
+   } else {
+    if (outputDir !== undefined) throw new Error('The --output option may be supplied only once.');
+    outputDir = value;
+   }
+  }
+  console.log((await prepareApp({ configPath: resolveAppConfigPath(configPath), outputDir })).output);
  }
  catch (error) { console.error('Apps app preparation failed: ' + error.message); process.exitCode = 1; }
 }

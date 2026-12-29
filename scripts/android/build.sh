@@ -31,9 +31,12 @@ if [[ ! -x "$ANDROID_PROJECT/gradlew" ]]; then
 	exit 1
 fi
 
+COCREATE_APPS_CONFIG="$(node "$REPO_ROOT/scripts/config-path.mjs")"
+export COCREATE_APPS_CONFIG
+
 if [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
 	(cd -- "$REPO_ROOT" && npm run build:native)
-	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs)"
+	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --config "$COCREATE_APPS_CONFIG")"
 fi
 if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then
 	COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"

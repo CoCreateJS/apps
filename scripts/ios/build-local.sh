@@ -7,6 +7,11 @@ IOS_PROJECT="$REPO_ROOT/src/native/ios"
 ACTION="${1:-archive}"
 CONFIGURATION="${2:-}"
 SCHEME="${COCREATE_IOS_SCHEME:-CoCreateApps}"
+COCREATE_APPS_CONFIG="$(node "$SCRIPT_DIR/../config-path.mjs")"
+export COCREATE_APPS_CONFIG
+if [[ -n "${COCREATE_APPS_ASSETS:-}" && "$COCREATE_APPS_ASSETS" != /* ]]; then
+	COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"
+fi
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
 	echo "iOS builds require macOS and Xcode." >&2
@@ -35,7 +40,11 @@ case "$ACTION" in
 esac
 RUN_ID="$(node -e 'process.stdout.write(require("node:crypto").randomUUID())')"
 if [[ "$ACTION" == "export" ]]; then
-	BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "" "$CONFIGURATION")"
+	if [[ -n "${COCREATE_APPS_ASSETS:-}" ]]; then
+		BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths "$COCREATE_APPS_ASSETS/app.json" "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "" "$CONFIGURATION")"
+	else
+		BUILD_PATHS="$(node "$SCRIPT_DIR/build-metadata.mjs" --paths-config "$ACTION" "${COCREATE_IOS_BUILD_NUMBER:-}" "$RUN_ID" "" "$CONFIGURATION")"
+	fi
 	BUILD_ROOT="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).buildRoot)' "$BUILD_PATHS")"
 	DEFAULT_ARCHIVE_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).archivePath)' "$BUILD_PATHS")"
 	ARCHIVE_STAGE_PATH="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).archiveStagePath)' "$BUILD_PATHS")"
@@ -65,7 +74,7 @@ else
 	acquire_ios_build_lock "$BUILD_ROOT" "${COCREATE_IOS_ARCHIVE_PATH:-}"
 	if [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
 		(cd -- "$REPO_ROOT" && npm run build:native)
-		COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --output "$DEFAULT_PREPARED_PATH")"
+		COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --config "$COCREATE_APPS_CONFIG" --output "$DEFAULT_PREPARED_PATH")"
 	fi
 	if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"; fi
 	if [[ ! -f "$COCREATE_APPS_ASSETS/app.json" ]]; then

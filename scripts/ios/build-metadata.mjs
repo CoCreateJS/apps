@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
+import { resolveAppConfigPath } from '../config-path.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -106,7 +107,7 @@ async function writeIOSBuildSettings(manifestPath, { action = 'simulator', build
 	return output;
 }
 
-async function loadConfiguredApp(configPath = path.join(root, 'CoCreate.config.js')) {
+async function loadConfiguredApp(configPath = resolveAppConfigPath(undefined, { repoRoot: root })) {
 	const { apps } = await Config.prompt({ apps: {} }, false, false, configPath);
 	if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('CoCreate configuration requires an apps object.');
 	return apps;

@@ -8,6 +8,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$invocationDirectory = $env:INIT_CWD
+if (-not $invocationDirectory) { $invocationDirectory = (Get-Location).Path }
+$env:INIT_CWD = $invocationDirectory
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $windowsProject = Join-Path $repoRoot "src/native/windows"
 
@@ -31,9 +34,12 @@ if (-not (Get-Command winapp -ErrorAction SilentlyContinue)) {
 
 Push-Location $repoRoot
 try {
+	$configPath = (& node (Join-Path $repoRoot "scripts/config-path.mjs")).Trim()
+	if ($LASTEXITCODE -ne 0) { throw "Application configuration selection failed." }
+	$env:COCREATE_APPS_CONFIG = $configPath
     & npm run build:native
     if ($LASTEXITCODE -ne 0) { throw "Native bootstrap build failed." }
-    $prepared = & node scripts/prepare.mjs
+    $prepared = & node scripts/prepare.mjs --config $configPath
     if ($LASTEXITCODE -ne 0) { throw "App preparation failed." }
     $env:CoCreateWebDir = (Resolve-Path -LiteralPath ($prepared | Select-Object -Last 1)).Path
     $metadataOutput = & node scripts/windows/package-metadata.mjs (Join-Path $env:CoCreateWebDir "app.json") $Architecture $Configuration

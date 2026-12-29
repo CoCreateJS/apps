@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import Config from '@cocreate/config';
+import { resolveAppConfigPath } from './config-path.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createIOSBuildSettings } from './ios/build-metadata.mjs';
@@ -126,7 +127,7 @@ export function collectIOSDiagnostics({ repoRoot = root, host = process.platform
 
 async function main() {
 	if (!tools[platform]) { console.error('Usage: node scripts/doctor.mjs android|ios|windows'); process.exit(2); }
-	const { apps } = await Config.prompt({ apps: {} }, false, false, path.join(root, 'CoCreate.config.js'));
+	const { apps } = await Config.prompt({ apps: {} }, false, false, resolveAppConfigPath(undefined, { repoRoot: root }));
 	const report = { target: platform, host: process.platform, projectDirectory: path.join(root, 'src/native', platform), nativeBundle: fs.existsSync(path.join(root, 'dist/native/CoCreate-apps.native.min.js')), appConfiguration: Boolean(apps && typeof apps === 'object' && !Array.isArray(apps)), tools: {} };
 	if (platform === 'ios') report.ios = collectIOSDiagnostics({ repoRoot: root, app: apps });
 	for (const [command, ...args] of tools[platform]) {
