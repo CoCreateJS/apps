@@ -131,6 +131,16 @@ async function main() {
 	const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
 	const report = { target: platform, host: process.platform, projectDirectory: path.join(root, 'src/native', platform), nativeBundle: fs.existsSync(path.join(root, 'dist/native/CoCreate-apps.native.min.js')), appConfiguration: Boolean(apps && typeof apps === 'object' && !Array.isArray(apps)), tools: {} };
 	if (platform === 'ios') report.ios = collectIOSDiagnostics({ repoRoot: root, appRoot: appPaths.appRoot, app: apps });
+	if (platform === 'android') {
+		const appId = typeof apps?.appId === 'string' && /^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(apps.appId) ? apps.appId : null;
+		const buildWorkspace = appId ? path.join(appPaths.appRoot, 'build', appId, 'android') : null;
+		report.android = {
+			templateDirectory: report.projectDirectory,
+			buildWorkspace,
+			distributionDirectory: path.join(appPaths.appRoot, 'dist/android'),
+			stagedProject: buildWorkspace && fs.existsSync(path.join(buildWorkspace, 'gradlew'))
+		};
+	}
 	for (const [command, ...args] of tools[platform]) {
 		if (platform === 'ios' && command === 'xcodebuild') {
 			report.tools[command] = report.ios.tools.xcode.available ? report.ios.tools.xcode.version : report.ios.tools.xcode.error;

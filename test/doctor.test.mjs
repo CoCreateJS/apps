@@ -6,6 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { collectIOSDiagnostics } from '../scripts/doctor.mjs';
 
+const root = path.resolve(import.meta.dirname, '..');
+
 const app = { appId: 'com.example.doctor', name: 'Doctor Fixture', version: '1.2.3', entry: 'index.html', icon: 'icon.png' };
 
 async function fixture() {
@@ -119,4 +121,17 @@ test('existing iOS doctor CLI remains JSON-compatible on Linux', () => {
 	assert.equal(report.target, 'ios');
 	assert.equal(report.ios.host.os, process.platform);
 	assert.equal(report.ios.localBuild, 'unavailable-host-requires-macos');
+});
+
+test('Android doctor distinguishes the package template from application-owned outputs', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-doctor-')); t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.writeFile(configPath, 'module.exports = { apps: { appId: "com.example.androiddoctor" } };\n');
+	const result = spawnSync(process.execPath, ['scripts/doctor.mjs', 'android'], { encoding: 'utf8', env: { ...process.env, COCREATE_APPS_CONFIG: configPath } });
+	assert.equal(result.status, 0, result.stderr);
+	const report = JSON.parse(result.stdout);
+	assert.equal(report.android.templateDirectory, path.join(root, 'src/native/android'));
+	assert.equal(report.android.buildWorkspace, path.join(appRoot, 'build/com.example.androiddoctor/android'));
+	assert.equal(report.android.distributionDirectory, path.join(appRoot, 'dist/android'));
+	assert.equal(report.android.stagedProject, false);
 });
