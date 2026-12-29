@@ -17,8 +17,8 @@
     "build": "webpack --mode=production --config webpack.config.js",
     "dev": "webpack --config webpack.config.js --watch",
     "apps:setup": "node scripts/platform.mjs setup",
-    "apps:doctor": "node scripts/platform.mjs doctor",
-    "apps:build": "node scripts/platform.mjs build",
+    "apps:doctor": "node bin/cocreate-apps.mjs doctor",
+    "apps:build": "node bin/cocreate-apps.mjs build",
     "apps:android:setup": "bash scripts/android/setup-linux.sh",
     "apps:android:build": "bash scripts/android/build.sh release",
     "apps:android:build:debug": "bash scripts/android/build.sh debug",
@@ -33,8 +33,8 @@
     "test": "node --test test/*.test.mjs",
     "build:native": "webpack --mode=production --config webpack.config.js --env native=true",
     "prepack": "npm run build:native",
-    "apps:prepare": "node scripts/prepare.mjs",
-    "apps:prepare:assets": "node scripts/prepare.mjs",
+    "apps:prepare": "node bin/cocreate-apps.mjs prepare",
+    "apps:prepare:assets": "node bin/cocreate-apps.mjs prepare",
     "apps:android:doctor": "node scripts/doctor.mjs android",
     "apps:ios:doctor": "node scripts/doctor.mjs ios",
     "apps:windows:doctor": "node scripts/doctor.mjs windows"
@@ -50,7 +50,11 @@
   },
   "homepage": "https://CoCreateJS.com/docs/apps",
   "main": "./src/index.js",
+  "bin": {
+    "cocreate-apps": "./bin/cocreate-apps.mjs"
+  },
   "files": [
+    "bin/",
     "src/",
     "scripts/",
     "docs/",

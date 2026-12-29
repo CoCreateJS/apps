@@ -7,6 +7,7 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 | `apps:setup` | Set up enabled native platforms. |
 | `apps:doctor` | Diagnose enabled native platforms. |
 | `apps:build` | Build enabled native platforms. |
+| `cocreate-apps` | Invoke `prepare`, `build`, or `doctor` from an application directory. |
 | `build:native` | Compile the Apps native bridge; npm runs it through `prepack` before packaging. |
 | `apps:prepare` | Stage the configured app assets using the compiled native bridge. |
 | `apps:prepare:assets` | Stage app assets with an existing native bundle. |
@@ -24,6 +25,8 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 | `apps:windows:build` | Package the Windows app as an unsigned MSIX. |
 
 Application settings are resolved through `@cocreate/config` using the `apps` property in `CoCreate.config.js`, global configuration and environment values. Preparation and platform dispatch request required settings through Config's prompting interface. Configure `apps.platforms` with per-platform `enabled` flags. Pass an explicit target (for example, `npm run apps:setup -- android`) to override platform selection.
+
+In a consuming application, add `"apps": "cocreate-apps"` to its npm scripts, then run `npm run apps -- prepare`, `npm run apps -- build android`, or `npm run apps -- doctor`. The executable forwards preparation options and platform selection to the existing Apps scripts.
 
 Apps commands select configuration in this order: an explicit `--config <path>` option, `COCREATE_APPS_CONFIG`, `CoCreate.config.js` in npm's original invocation directory (or the current directory for direct Node execution), then the Apps demo configuration. Explicit paths are resolved before scripts change to the Apps tooling directory; a selected missing file fails instead of falling back. From an external app directory, `npm --prefix /path/to/CoCreateJS/modules/apps run apps:prepare` discovers that directory's config; use `npm --prefix /path/to/CoCreateJS/modules/apps run apps:prepare -- --config /path/to/application/CoCreate.config.js` to select one explicitly. The dispatcher accepts the same option, such as `npm run apps:build -- android --config /path/to/application/CoCreate.config.js`. Direct platform scripts accept `COCREATE_APPS_CONFIG=/path/to/application/CoCreate.config.js`, for example `COCREATE_APPS_CONFIG=/path/to/application/CoCreate.config.js npm run apps:android:build:debug`. The Apps demo remains the default when no invocation-directory config or explicit selection is present.
 
