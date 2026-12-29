@@ -123,6 +123,7 @@ test('signing, release build number, and local or remote export options are repo
 	assert.equal(report.remote.status, 'invalid-incomplete-configuration');
 	report = collectIOSDiagnostics({ repoRoot: value.repoRoot, host: 'linux', app, env: { COCREATE_IOS_SSH_HOST: 'builder', COCREATE_IOS_REMOTE_DIR: '/Users/builder/apps' }, run: successfulTools() });
 	assert.equal(report.remote.status, 'configured-unverified');
+	assert.equal(report.remote.workspaceConfigured, true);
 	assert.equal(report.remote.readiness, 'not-checked; doctor does not connect to the host');
 });
 

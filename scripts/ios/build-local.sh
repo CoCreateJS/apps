@@ -7,8 +7,10 @@ IOS_PROJECT="$REPO_ROOT/src/native/ios"
 ACTION="${1:-archive}"
 CONFIGURATION="${2:-}"
 SCHEME="${COCREATE_IOS_SCHEME:-CoCreateApps}"
-COCREATE_APPS_CONFIG="$(node "$SCRIPT_DIR/../config-path.mjs")"
-export COCREATE_APPS_CONFIG
+if [[ "${COCREATE_IOS_REMOTE_BUILD:-0}" != 1 ]]; then
+	COCREATE_APPS_CONFIG="$(node "$SCRIPT_DIR/../config-path.mjs")"
+	export COCREATE_APPS_CONFIG
+fi
 if [[ -n "${COCREATE_APPS_ASSETS:-}" && "$COCREATE_APPS_ASSETS" != /* ]]; then
 	COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"
 fi
@@ -97,6 +99,9 @@ else
 		node "$SCRIPT_DIR/build-metadata.mjs" --xcodebuild "$METADATA_FILE"
 	)
 	node "$REPO_ROOT/scripts/stage-template.mjs" "$IOS_PROJECT" "$PROJECT_WORKSPACE" --exclude-dir DerivedData --exclude-dir .swiftpm --exclude-dir xcuserdata
+	PROJECT_ASSET_SCRIPT="$PROJECT_WORKSPACE/../../../scripts/ios/copy-assets.sh"
+	mkdir -p -- "$(dirname -- "$PROJECT_ASSET_SCRIPT")"
+	cp -p "$SCRIPT_DIR/copy-assets.sh" "$PROJECT_ASSET_SCRIPT"
 	node "$SCRIPT_DIR/prepare-icon.mjs" "$METADATA_FILE"
 fi
 if [[ "$ACTION" == "export" ]]; then

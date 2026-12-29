@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
@@ -317,12 +317,15 @@ test('Android launcher preparation reports missing required foreground artwork',
  await assert.rejects(prepareAndroidLauncherArtwork(web, path.join(temp, 'resources')),
   /Required manifest resource \/assets\/images\/icons\/432x432-foreground\.png must provide image\/png with 432x432: file does not exist/);
 });
-test('iOS remote runner rejects a mismatched source revision before invoking a build', { skip: process.platform === 'win32' }, async t => {
+test('iOS remote build validates staged inputs without checking Git metadata', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-remote-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
- assert.equal(spawnSync('git', ['init', temp]).status, 0);
- // Empty repository has no matching HEAD; no xcodebuild or remote connection is involved.
- const result = spawnSync('bash', ['scripts/ios/build-remote.sh', temp, 'archive', 'CoCreateApps', '', '', '', 'different-revision'], { cwd: root, encoding: 'utf8' });
- assert.notEqual(result.status, 0); assert.match(result.stderr, /must be clean and match revision/);
+ const remoteApp = path.join(temp, 'applications/com.example.test'); const operation = path.join(remoteApp, '.cocreate/ios-operations/run-1');
+ const assets = path.join(operation, 'assets'); await fs.mkdir(assets, { recursive: true });
+ await fs.writeFile(path.join(assets, 'app.json'), JSON.stringify({ appId: 'com.example.test' }));
+ const result = spawnSync('bash', ['scripts/ios/build-remote.sh', temp, remoteApp, operation, 'archive', 'CoCreateApps', '', '', '', assets,
+  '1', 'Release', '', '', '', '', '3.0.2', 'digest'], { cwd: root, encoding: 'utf8' });
+ assert.notEqual(result.status, 0); assert.match(result.stderr, /Transferred iOS toolchain is incomplete/);
+ await assert.rejects(fs.stat(operation));
 });
 test('iOS metadata maps prepared identity and validates Apple bundle and version rules', async t => {
  const app = { appId: 'com.co-create.example-app', name: 'CoCreate Example', version: '1.2.3', publisher: 'not a signing team', publisherDisplayName: 'CoCreate' };
@@ -543,29 +546,6 @@ test('iOS entry validation accepts nested fragments and rejects remote, traversa
  try { await fs.symlink(outside, path.join(temp, 'escape')); await assert.rejects(resolveLocalEntry(temp, 'escape')); }
  finally { await fs.rm(outside, { force: true }); }
 });
-test('remote iOS build runner forwards configuration and non-secret signing settings', { skip: process.platform === 'win32' }, async t => {
- const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-runner-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
- assert.equal(spawnSync('git', ['init', '-q', temp]).status, 0);
- const scriptDir = path.join(temp, 'scripts/ios'); await fs.mkdir(scriptDir, { recursive: true });
- await fs.writeFile(path.join(temp, '.gitignore'), 'build/\ndist/\n');
- const capture = path.join(temp, 'captured-build-settings');
-	await fs.writeFile(path.join(scriptDir, 'build-local.sh'), `#!/usr/bin/env bash\nprintf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n%s' "$COCREATE_IOS_BUILD_NUMBER" "$COCREATE_APPS_ASSETS" "$COCREATE_IOS_EXPORT_PATH" "$COCREATE_IOS_DEVELOPMENT_TEAM" "$COCREATE_IOS_CODE_SIGN_STYLE" "$COCREATE_IOS_CODE_SIGN_IDENTITY" "$COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER" "$1" "$2" "$COCREATE_APPS_CONFIG" > '${capture}'\n`);
- await fs.chmod(path.join(scriptDir, 'build-local.sh'), 0o755);
- spawnSync('git', ['-C', temp, 'add', '.']);
- spawnSync('git', ['-C', temp, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'fixture']);
- const revision = spawnSync('git', ['-C', temp, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
- const assets = path.join(temp, 'build/ios-input/com.example.app/1.0.0/build-73/Release/device/run-1/web');
- const operation = path.dirname(assets);
-	const configPath = path.join(operation, 'application-CoCreate.config.js');
- const exportPath = path.join(temp, 'dist/ios/com.example.app/1.0.0/build-73');
- await fs.mkdir(assets, { recursive: true }); await fs.writeFile(path.join(assets, 'app.json'), '{}');
-	await fs.writeFile(configPath, 'module.exports = {};');
-	const result = spawnSync('bash', [path.join(root, 'scripts/ios/build-remote.sh'), temp, 'archive', 'CoCreateApps', '', '', exportPath, revision, assets, '73', 'Release', 'ABCDEFGHIJ', 'Manual', 'Apple Development: Fixture', 'Fixture Profile', operation, configPath], { cwd: root, encoding: 'utf8' });
- assert.equal(result.status, 0, result.stderr);
-	assert.equal(await fs.readFile(capture, 'utf8'), `73\n${assets}\n${exportPath}\nABCDEFGHIJ\nManual\nApple Development: Fixture\nFixture Profile\narchive\nRelease\n${configPath}`);
- await assert.rejects(fs.stat(operation));
-});
-
 test('iOS local build maps simulator, device, archive, configuration, and signing settings to mocked xcodebuild', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-xcode-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  const bin = path.join(temp, 'bin'); const assets = path.join(temp, 'prepared web'); const source = path.join(temp, 'source web'); const appRoot = path.join(temp, 'consumer app'); const configPath = path.join(appRoot, 'CoCreate.config.js'); const capture = path.join(temp, 'xcode-args');
@@ -623,6 +603,7 @@ else products="$derived/Build/Products/$configuration-$sdk/CoCreateApps.app"; mk
   assert(args.includes(`COCREATE_IOS_DERIVED_DATA=${path.join(buildRoot, 'DerivedData')}`));
   assert(args.includes(`COCREATE_IOS_ASSET_CATALOG=${path.join(buildRoot, 'Assets.xcassets')}`));
   assert(args.includes('-project')); assert.equal(args[args.indexOf('-project') + 1], path.join(buildRoot, 'project/CoCreateApps.xcodeproj'));
+  assert.equal(await fs.readFile(path.join(buildRoot, 'project/../../../scripts/ios/copy-assets.sh'), 'utf8'), await fs.readFile(path.join(root, 'scripts/ios/copy-assets.sh'), 'utf8'));
   assert.equal(await fs.readFile(path.join(buildRoot, 'project/App/NativeEvaluate.swift'), 'utf8'), await fs.readFile(path.join(root, 'src/native/ios/App/NativeEvaluate.swift'), 'utf8'));
   if (item.prepare) {
    const prepared = path.join(appRoot, 'build', appId, 'web');
@@ -706,146 +687,98 @@ test('native platform dispatcher forwards iOS destination and configuration whil
  assert.equal(scripts['apps:ios:build:simulator'], 'bash scripts/ios/build.sh simulator');
 });
 
-test('remote iOS dispatcher forwards device configuration and signing values without transferring credentials', { skip: process.platform === 'win32' }, async t => {
- const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-remote-dispatch-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
- const bin = path.join(temp, 'bin'); const capture = path.join(temp, 'remote-command'); const input = path.join(temp, 'remote-input');
- const assets = path.join(temp, 'web'); const configPath = path.join(temp, 'CoCreate.config.js');
- await fs.mkdir(bin); await fs.mkdir(assets);
- const app = { appId: `com.example.remote-${randomUUID().replaceAll('-', '')}`, name: 'Remote', version: '1.0.0', entry: 'index.html' };
+test('installed-package remote iOS build stages only toolchain and prepared assets without Git', { skip: process.platform === 'win32' }, async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-remote-package-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const packageRoot = path.join(temp, 'installed package'); const appRoot = path.join(temp, 'consumer app'); const remoteRoot = path.join(temp, 'remote Mac workspace');
+ const assets = path.join(appRoot, 'build/assets fixture'); const configPath = path.join(appRoot, 'CoCreate.config.js'); const bin = path.join(temp, 'bin');
+ await fs.mkdir(bin, { recursive: true }); await fs.mkdir(assets, { recursive: true });
+ const app = { appId: `com.example.remote-${randomUUID().replaceAll('-', '')}`, name: 'Remote', version: '1.0.0', entry: 'index.html', icon: 'icon.png' };
  await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: app }) + ';\n');
- await fs.writeFile(path.join(assets, 'app.json'), JSON.stringify(app)); await fs.writeFile(path.join(assets, 'index.html'), '<html><head></head></html>');
- const writeCommand = async (name, source) => { const file = path.join(bin, name); await fs.writeFile(file, `#!/bin/sh\n${source}\n`); await fs.chmod(file, 0o755); };
- await writeCommand('git', 'case "$*" in *"rev-parse HEAD"*) echo 1111111111111111111111111111111111111111 ;; *"status --porcelain"*) exit 0 ;; *) exit 2 ;; esac');
- const rsyncCapture = path.join(temp, 'rsync-args');
- await writeCommand('ssh', `if [ "$2" ]; then case "$2" in 'mkdir -p -- '*|'rm -rf -- '*) bash -c "$2" ;; *)
- if [ "$IOS_FAIL_REMOTE" = 1 ]; then printf 'remote compiler stdout failure fixture\\n'; printf 'remote compiler stderr failure fixture\\n' >&2; exit 45; fi
- printf '%s' "$2" > '${capture}'; cat > '${input}'
- case "$IOS_REMOTE_ARTIFACT" in *.app) mkdir -p "$IOS_REMOTE_ARTIFACT"; printf 'app' > "$IOS_REMOTE_ARTIFACT/fixture.txt" ;; *.xcarchive) mkdir -p "$IOS_REMOTE_ARTIFACT"; printf 'archive' > "$IOS_REMOTE_ARTIFACT/Info.plist" ;; *.ipa) mkdir -p "$(dirname "$IOS_REMOTE_ARTIFACT")"; printf 'ipa' > "$IOS_REMOTE_ARTIFACT" ;; esac
- printf 'IOS_ARTIFACT_PATH=/diagnostic/stderr/must-not-be-used\\n' >&2
- printf 'IOS_ARTIFACT_PATH=%s\\n' "$IOS_REMOTE_ARTIFACT" ;; esac; fi`);
- await writeCommand('rsync', `printf '%s\\n' "$@" >> '${rsyncCapture}'
-for value in "$@"; do previous="$last"; last="$value"; done
-source="$previous"; destination="$last"
-case "$destination" in fixture:*)
- remote="\${destination#fixture:}"
- if [ "$IOS_FAIL_RSYNC" = input ]; then exit 46; fi
- if [ -d "$source" ]; then case "$source" in */) mkdir -p "$remote"; cp -R "\${source%/}/." "$remote/" ;; *) mkdir -p "$remote"; cp -R "$source" "$remote/" ;; esac
- else mkdir -p "$(dirname "$remote")"; cp -p "$source" "$remote"; fi ;;
-*) case "$source" in fixture:*)
- remote="\${source#fixture:}"
- if [ "$IOS_FAIL_RSYNC" = artifact ]; then exit 46; fi
- if [ -d "$remote" ]; then case "$source" in */) mkdir -p "$destination"; cp -R "$remote/." "$destination/" ;; *) mkdir -p "$destination"; cp -R "$remote" "$destination/" ;; esac
- else mkdir -p "$(dirname "$destination")"; cp -p "$remote" "$destination"; fi ;;
- esac ;;
-esac`);
- const remoteRoot = path.join(temp, 'remote host');
- t.after(() => fs.rm(path.join(root, 'build', app.appId), { recursive: true, force: true }));
- const remoteArtifact = path.join(remoteRoot, 'build/ios/apps', app.appId, app.version, 'build-91/Release/device/DerivedData/Build/Products/Release-iphoneos/CoCreateApps.app');
- const result = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'device', 'Release'], {
-  cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture',
-   COCREATE_IOS_REMOTE_DIR: remoteRoot, COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91',
-   COCREATE_IOS_DEVELOPMENT_TEAM: 'ABCDEFGHIJ', COCREATE_IOS_CODE_SIGN_STYLE: 'Manual',
-   COCREATE_IOS_CODE_SIGN_IDENTITY: 'AppleDevelopmentFixture', COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER: 'Profile-91',
-   IOS_REMOTE_ARTIFACT: remoteArtifact }
- });
- assert.equal(result.status, 0, result.stderr || result.stdout);
- const command = await fs.readFile(capture, 'utf8');
- for (const value of ['device', 'Release', '91', 'ABCDEFGHIJ', 'Manual', 'AppleDevelopmentFixture', 'Profile-91']) assert(command.includes(value), value);
- assert.equal(await fs.readFile(input, 'utf8'), await fs.readFile(path.join(root, 'scripts/ios/build-remote.sh'), 'utf8'));
- assert(result.stdout.includes('Collected iOS app bundle:'));
- const localAppPath = path.join(root, 'build', app.appId, 'ios', app.version, 'build-91/Release/device/artifacts/CoCreateApps.app');
- assert.equal(await fs.readFile(path.join(localAppPath, 'fixture.txt'), 'utf8'), 'app');
- const failedRemote = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'device', 'Release'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
-  COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91', IOS_REMOTE_ARTIFACT: remoteArtifact, IOS_FAIL_REMOTE: '1'
- } });
- assert.equal(failedRemote.status, 45);
- assert(failedRemote.stdout.includes('remote compiler stdout failure fixture'));
- assert(failedRemote.stderr.includes('remote compiler stderr failure fixture'));
- const failedTransfer = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'device', 'Release'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
-  COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91', IOS_REMOTE_ARTIFACT: remoteArtifact, IOS_FAIL_RSYNC: 'artifact'
- } });
- assert.notEqual(failedTransfer.status, 0);
- assert.equal(await fs.readFile(path.join(localAppPath, 'fixture.txt'), 'utf8'), 'app');
-
- const simulatorArtifact = path.join(remoteRoot, 'build/ios/apps', app.appId, app.version, 'build-91/Debug/simulator/DerivedData/Build/Products/Debug-iphonesimulator/CoCreateApps.app');
- const simulatorBuild = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'simulator', 'Debug'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
-  COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91', IOS_REMOTE_ARTIFACT: simulatorArtifact }
- });
- assert.equal(simulatorBuild.status, 0, simulatorBuild.stderr || simulatorBuild.stdout);
- const localSimulatorPath = path.join(root, 'build', app.appId, 'ios', app.version, 'build-91/Debug/simulator/artifacts/CoCreateApps.app');
- assert.equal(await fs.readFile(path.join(localSimulatorPath, 'fixture.txt'), 'utf8'), 'app');
-
- const remoteArchive = path.join(remoteRoot, 'build/ios/apps', app.appId, app.version, 'build-91/Release/device/archive', `${app.appId}-1.0.0-91.xcarchive`);
- const archiveBuild = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'archive'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
-  COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91', IOS_REMOTE_ARTIFACT: remoteArchive }
- });
- assert.equal(archiveBuild.status, 0, archiveBuild.stderr || archiveBuild.stdout);
- const localArchive = path.join(root, 'build', app.appId, 'ios', app.version, 'build-91/Release/device/archive', `${app.appId}-1.0.0-91.xcarchive`);
- assert.equal(await fs.readFile(path.join(localArchive, 'Info.plist'), 'utf8'), 'archive');
-
- const customRemoteArchive = path.join(remoteRoot, 'build/ios/custom archive [review].xcarchive');
- const customArchiveBuild = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'archive'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
-  COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91', COCREATE_IOS_ARCHIVE_PATH: customRemoteArchive,
-  IOS_REMOTE_ARTIFACT: customRemoteArchive }
- });
- assert.equal(customArchiveBuild.status, 0, customArchiveBuild.stderr || customArchiveBuild.stdout);
- const customLocalArchive = path.join(root, 'build/ios/custom archive [review].xcarchive');
- assert.equal(await fs.readFile(path.join(customLocalArchive, 'Info.plist'), 'utf8'), 'archive');
- t.after(() => fs.rm(customLocalArchive, { recursive: true, force: true }));
-
- const exportOptions = path.join(temp, 'Local Export Options.plist');
- await fs.writeFile(exportOptions, '<plist/>');
- const exportBuildNumber = `${Date.now()}`;
- const localExportDir = path.join(root, 'dist/ios/app.cocreate.example/1.0.0', `build-${exportBuildNumber}`);
- await fs.mkdir(localExportDir, { recursive: true });
- await fs.writeFile(path.join(localExportDir, 'Old stale.ipa'), 'old'); await fs.writeFile(path.join(localExportDir, 'keep.txt'), 'keep');
- t.after(() => fs.rm(localExportDir, { recursive: true, force: true }));
- const remoteIpa = path.join(remoteRoot, 'dist/ios/app.cocreate.example/1.0.0', `build-${exportBuildNumber}`, 'Fixture.ipa');
- const exportEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture',
-  COCREATE_IOS_REMOTE_DIR: remoteRoot, COCREATE_IOS_BUILD_NUMBER: exportBuildNumber, COCREATE_IOS_EXPORT_OPTIONS: exportOptions,
-  IOS_REMOTE_ARTIFACT: remoteIpa };
- const localPlistExport = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'export'], { cwd: root, encoding: 'utf8', env: exportEnv });
- assert.equal(localPlistExport.status, 0, localPlistExport.stderr || localPlistExport.stdout);
- let rsyncArgs = await fs.readFile(rsyncCapture, 'utf8');
- assert(rsyncArgs.includes(exportOptions)); assert(rsyncArgs.includes('ExportOptions.plist'));
- const remotePlistArg = rsyncArgs.split('\n').find(value => value.includes('ExportOptions.plist'));
- assert(remotePlistArg);
- const remotePlistPath = remotePlistArg.replace(/^fixture:/, '');
- await assert.rejects(fs.stat(path.dirname(remotePlistPath)));
- assert(localPlistExport.stdout.includes('Collected exported IPA:'));
- assert.equal(await fs.readFile(path.join(localExportDir, 'Fixture.ipa'), 'utf8'), 'ipa');
- assert.equal(await fs.readFile(path.join(localExportDir, 'keep.txt'), 'utf8'), 'keep');
- await assert.rejects(fs.stat(path.join(localExportDir, 'Old stale.ipa')));
-
- await fs.writeFile(rsyncCapture, '');
- const explicitRemoteOptions = '/Users/iosbuilder/Export Options.plist';
- const remotePlistExport = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'export'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
-  COCREATE_IOS_BUILD_NUMBER: exportBuildNumber, COCREATE_IOS_REMOTE_EXPORT_OPTIONS: explicitRemoteOptions, IOS_REMOTE_ARTIFACT: remoteIpa }
- });
- assert.equal(remotePlistExport.status, 0, remotePlistExport.stderr || remotePlistExport.stdout);
- rsyncArgs = await fs.readFile(rsyncCapture, 'utf8');
- assert(!rsyncArgs.includes('ExportOptions.plist'));
- assert((await fs.readFile(capture, 'utf8')).includes('Export\\ Options.plist'));
-
- const remoteCustomExport = path.join(remoteRoot, 'dist/ios/custom export [final]');
- const localCustomExport = path.join(root, 'dist/ios/custom export [final]');
- await fs.mkdir(localCustomExport, { recursive: true }); await fs.writeFile(path.join(localCustomExport, 'keep.txt'), 'keep custom');
- t.after(() => fs.rm(localCustomExport, { recursive: true, force: true }));
- const customIpa = path.join(remoteCustomExport, 'Fixture.ipa');
- const customExport = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'export'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
-  COCREATE_IOS_BUILD_NUMBER: exportBuildNumber, COCREATE_IOS_REMOTE_EXPORT_OPTIONS: explicitRemoteOptions,
-  COCREATE_IOS_EXPORT_PATH: remoteCustomExport, IOS_REMOTE_ARTIFACT: customIpa }
- });
- assert.equal(customExport.status, 0, customExport.stderr || customExport.stdout);
- assert.equal(await fs.readFile(path.join(localCustomExport, 'Fixture.ipa'), 'utf8'), 'ipa');
- assert.equal(await fs.readFile(path.join(localCustomExport, 'keep.txt'), 'utf8'), 'keep custom');
+ await fs.writeFile(path.join(assets, 'index.html'), '<html><head></head></html>');
+ const png = Buffer.alloc(33); Buffer.from([137,80,78,71,13,10,26,10]).copy(png); png.writeUInt32BE(13, 8); png.write('IHDR', 12, 'ascii'); png.writeUInt32BE(1024, 16); png.writeUInt32BE(1024, 20); await fs.writeFile(path.join(assets, 'icon.png'), png);
+ await fs.mkdir(path.join(assets, '_cocreate')); await fs.writeFile(path.join(assets, '_cocreate/apps.js'), 'native bridge fixture');
+ const assetFiles = ['_cocreate/apps.js', 'icon.png', 'index.html']; const assetHash = createHash('sha256');
+ for (const name of assetFiles) assetHash.update(`${name}\0`).update(await fs.readFile(path.join(assets, name)));
+ app.assetsSha256 = assetHash.digest('hex'); await fs.writeFile(path.join(assets, 'app.json'), JSON.stringify(app));
+ const files = ['scripts/config-path.mjs', 'scripts/stage-template.mjs', 'scripts/web-manifest.mjs', 'scripts/ios/build.sh', 'scripts/ios/build-remote.sh', 'scripts/ios/build-local.sh', 'scripts/ios/build-lock.sh', 'scripts/ios/build-metadata.mjs', 'scripts/ios/copy-assets.sh', 'scripts/ios/prepare-icon.mjs', 'scripts/ios/project.sh', 'scripts/ios/reset-build-outputs.sh'];
+ for (const relative of files) { const target = path.join(packageRoot, relative); await fs.mkdir(path.dirname(target), { recursive: true }); await fs.copyFile(path.join(root, relative), target); await fs.chmod(target, (await fs.stat(path.join(root, relative))).mode); }
+ await fs.mkdir(path.join(packageRoot, 'src/native'), { recursive: true }); await fs.cp(path.join(root, 'src/native/ios'), path.join(packageRoot, 'src/native/ios'), { recursive: true, preserveTimestamps: true });
+ await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ version: '3.0.2' }));
+ assert.equal(await fs.stat(path.join(packageRoot, '.git')).then(() => true, () => false), false);
+ assert.equal(await fs.stat(path.join(packageRoot, 'node_modules')).then(() => true, () => false), false);
+ const rsyncLog = path.join(temp, 'rsync log'); const sshLog = path.join(temp, 'ssh log'); const inventoryLog = path.join(temp, 'transfer inventory'); const gitLog = path.join(temp, 'git invocation');
+ const writeCommand = async (name, body) => { const file = path.join(bin, name); await fs.writeFile(file, `#!/usr/bin/env bash\nset -e\n${body}\n`); await fs.chmod(file, 0o755); };
+ await writeCommand('uname', '[[ "${IOS_REMOTE_PROCESS:-0}" == 1 ]] && echo Darwin || echo Linux');
+ await writeCommand('git', `echo called >> ${JSON.stringify(gitLog)}; exit 99`);
+ await writeCommand('ssh', `printf '%s\\n' "$2" >> ${JSON.stringify(sshLog)}
+case "$2" in 'mkdir -p -- '*|'rm -rf -- '*) bash -c "$2" ;; *)
+ if [[ "${'$'}IOS_FAIL_REMOTE" == 1 ]]; then echo 'mock remote build failed'; echo 'mock remote diagnostic' >&2; exit 45; fi
+ IOS_REMOTE_PROCESS=1 bash -c "$2" ;; esac`);
+ await writeCommand('rsync', `printf '%s\\n' "$*" >> ${JSON.stringify(rsyncLog)}
+last=''; previous=''; for value in "$@"; do previous="${'$'}last"; last="${'$'}value"; done
+source="${'$'}previous"; destination="${'$'}last"
+if [[ "${'$'}IOS_FAIL_RSYNC" == input && "${'$'}destination" == fixture:* ]]; then exit 46; fi
+if [[ "${'$'}source" == fixture:* ]]; then remote="${'$'}{source#fixture:}"; if [[ "${'$'}IOS_FAIL_RSYNC" == artifact ]]; then exit 47; fi; mkdir -p "$(dirname "${'$'}destination")"; if [[ -d "${'$'}remote" ]]; then if [[ "${'$'}source" == */ ]]; then mkdir -p "${'$'}destination"; cp -R "${'$'}{remote%/}/." "${'$'}destination/"; else mkdir -p "${'$'}destination/$(basename "${'$'}{remote%/}")"; cp -R "${'$'}remote/." "${'$'}destination/$(basename "${'$'}{remote%/}")/"; fi; else cp -p "${'$'}remote" "${'$'}destination"; fi
+else remote="${'$'}{destination#fixture:}"; if [[ -d "${'$'}source" ]]; then find "${'$'}source" -type f -printf '%P\\n' >> ${JSON.stringify(inventoryLog)}; mkdir -p "${'$'}remote"; cp -R "${'$'}source/." "${'$'}remote/"; else mkdir -p "$(dirname "${'$'}remote")"; cp -p "${'$'}source" "${'$'}remote"; fi; fi`);
+ await writeCommand('xcodebuild', `derived=''; configuration=''; sdk=''; archive=''; export_path=''; export_mode=0
+while [[ "${'$'}#" -gt 0 ]]; do case "${'$'}1" in -exportArchive) export_mode=1; shift ;; -derivedDataPath) derived="${'$'}2"; shift 2 ;; -configuration) configuration="${'$'}2"; shift 2 ;; -sdk) sdk="${'$'}2"; shift 2 ;; -archivePath) archive="${'$'}2"; shift 2 ;; -exportPath) export_path="${'$'}2"; shift 2 ;; *) shift ;; esac; done
+if [[ "${'$'}export_mode" == 1 ]]; then mkdir -p "${'$'}export_path"; echo ipa > "${'$'}export_path/Fixture.ipa"; elif [[ -n "${'$'}archive" ]]; then mkdir -p "${'$'}archive"; echo archive > "${'$'}archive/Info.plist"; else product="${'$'}derived/Build/Products/${'$'}configuration-${'$'}sdk/CoCreateApps.app"; mkdir -p "${'$'}product"; echo app > "${'$'}product/Info.plist"; fi`);
+ const remoteAppRoot = path.join(remoteRoot, 'applications', app.appId);
+ const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, INIT_CWD: appRoot, COCREATE_IOS_SSH_HOST: 'fixture', COCREATE_IOS_REMOTE_DIR: remoteRoot,
+  COCREATE_APPS_ASSETS: assets, COCREATE_IOS_BUILD_NUMBER: '91', COCREATE_IOS_DEVELOPMENT_TEAM: 'ABCDEFGHIJ', COCREATE_IOS_CODE_SIGN_STYLE: 'Manual',
+  COCREATE_IOS_CODE_SIGN_IDENTITY: 'AppleDevelopmentFixture', COCREATE_IOS_PROVISIONING_PROFILE_SPECIFIER: 'Profile-91' };
+ const run = (action = 'device', configuration = 'Release', extra = {}) => spawnSync('bash', [path.join(packageRoot, 'scripts/ios/build.sh'), action, configuration], { cwd: appRoot, encoding: 'utf8', env: { ...env, ...extra } });
+ const result = run(); assert.equal(result.status, 0, result.stderr || result.stdout);
+ const localProduct = path.join(appRoot, 'build', app.appId, 'ios', app.version, 'build-91/Release/device/artifacts/CoCreateApps.app');
+ assert.equal(await fs.stat(localProduct).then(() => true, () => false), true, `${result.stdout}\n${result.stderr}\n${await fs.readFile(rsyncLog, 'utf8').catch(() => '')}`);
+ assert.equal(await fs.readFile(path.join(localProduct, 'Info.plist'), 'utf8'), 'app\n');
+ const inventory = await fs.readFile(inventoryLog, 'utf8');
+ for (const required of ['scripts/ios/build-local.sh', 'scripts/ios/build-metadata.mjs', 'src/native/ios/CoCreateApps.xcodeproj/project.pbxproj', 'app.json', 'index.html', 'icon.png', '_cocreate/apps.js']) assert(inventory.includes(required), required);
+ for (const excluded of ['node_modules', '.git', 'CoCreate.config.js', 'test/', 'src/native/android', 'src/native/windows', 'src/native/ios/README.md']) assert(!inventory.includes(excluded), excluded);
+ assert(inventory.includes('NativeEvaluate.swift')); assert(!inventory.includes('package.json'));
+ assert.equal(await fs.stat(path.join(packageRoot, 'build')).then(() => true, () => false), false, 'remote packaging must not write into the installed package');
+ assert.equal(await fs.stat(path.join(packageRoot, 'dist')).then(() => true, () => false), false, 'remote distributions must not write into the installed package');
+ assert.equal(await fs.stat(path.join(remoteAppRoot, '.git')).then(() => true, () => false), false, 'remote workspace needs no Git checkout');
+ assert.equal(await fs.readdir(path.join(remoteAppRoot, '.cocreate/ios-operations')).then(items => items.length), 0, 'successful operations are cleaned');
+ const sshCommands = await fs.readFile(sshLog, 'utf8'); assert(sshCommands.includes('applications/')); assert(sshCommands.includes('bash -s --'));
+ const transferLog = await fs.readFile(rsyncLog, 'utf8'); assert(transferLog.includes('toolchain')); assert(transferLog.includes('assets'));
+ const checkoutBuild = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'simulator', 'Debug'], { cwd: appRoot, encoding: 'utf8', env: { ...env, COCREATE_IOS_DEVELOPMENT_TEAM: '', COCREATE_IOS_CODE_SIGN_STYLE: 'Automatic' } });
+ assert.equal(checkoutBuild.status, 0, checkoutBuild.stderr || checkoutBuild.stdout);
+ const checkoutProduct = path.join(appRoot, 'build', app.appId, 'ios', app.version, 'build-91/Debug/simulator/artifacts/CoCreateApps.app');
+ assert.equal(await fs.readFile(path.join(checkoutProduct, 'Info.plist'), 'utf8'), 'app\n');
+ assert.equal(await fs.stat(gitLog).then(() => true, () => false), false, 'Apps checkout builds must not invoke Git');
+ await assert.rejects(fs.stat(path.join(root, 'build', app.appId)));
+ const failedRemote = run('device', 'Release', { IOS_FAIL_REMOTE: '1' }); assert.equal(failedRemote.status, 45); assert.match(failedRemote.stdout, /mock remote build failed/); assert.match(failedRemote.stderr, /mock remote diagnostic/);
+ const failedTransfer = run('device', 'Release', { IOS_FAIL_RSYNC: 'input' }); assert.notEqual(failedTransfer.status, 0);
+ const badArtifactTransfer = run('device', 'Release', { IOS_FAIL_RSYNC: 'artifact' }); assert.equal(badArtifactTransfer.status, 47);
+ assert.equal(await fs.readFile(path.join(localProduct, 'Info.plist'), 'utf8'), 'app\n', 'failed operations do not replace a previously collected artifact');
+ assert.equal(await fs.readdir(path.join(remoteAppRoot, '.cocreate/ios-operations')).then(items => items.length), 0, 'failed operations are cleaned');
+ const archive = run('archive', 'Release'); assert.equal(archive.status, 0, archive.stderr || archive.stdout);
+ const localArchive = path.join(appRoot, 'build', app.appId, 'ios', app.version, 'build-91/Release/device/archive', `${app.appId}-1.0.0-91.xcarchive`);
+ assert.equal(await fs.readFile(path.join(localArchive, 'Info.plist'), 'utf8'), 'archive\n');
+ const customRemoteArchive = path.join(remoteAppRoot, 'build', app.appId, 'ios', 'custom archive [review].xcarchive');
+ const custom = run('archive', 'Release', { COCREATE_IOS_ARCHIVE_PATH: customRemoteArchive });
+ assert.equal(custom.status, 0, custom.stderr || custom.stdout);
+ assert.equal(await fs.readFile(path.join(appRoot, 'build', app.appId, 'ios', 'custom archive [review].xcarchive', 'Info.plist'), 'utf8'), 'archive\n');
+ const exportOptions = path.join(temp, 'ExportOptions.plist'); await fs.writeFile(exportOptions, '<plist/>');
+ const localDistOverride = path.join(appRoot, 'release output');
+ const exported = run('export', 'Release', { COCREATE_IOS_EXPORT_OPTIONS: exportOptions, COCREATE_IOS_DIST_DIR: localDistOverride });
+ assert.equal(exported.status, 0, exported.stderr || exported.stdout);
+ const localExport = path.join(localDistOverride, app.appId, '1.0.0', 'build-91/Fixture.ipa');
+ assert.equal(await fs.readFile(localExport, 'utf8'), 'ipa\n');
+ assert.equal(await fs.stat(path.join(remoteAppRoot, 'dist/ios', app.appId, '1.0.0', 'build-91/Fixture.ipa')).then(() => true, () => false), true);
+ const remoteOptions = path.join(remoteRoot, 'signing', 'Export Options.plist'); await fs.mkdir(path.dirname(remoteOptions), { recursive: true }); await fs.writeFile(remoteOptions, '<plist/>');
+ const explicitExportDir = path.join(remoteAppRoot, 'dist/ios/custom export [final]');
+ const explicitExport = run('export', 'Release', { COCREATE_IOS_REMOTE_EXPORT_OPTIONS: remoteOptions, COCREATE_IOS_EXPORT_PATH: explicitExportDir });
+ assert.equal(explicitExport.status, 0, explicitExport.stderr || explicitExport.stdout);
+ assert.equal(await fs.readFile(path.join(appRoot, 'dist/ios/custom export [final]/Fixture.ipa'), 'utf8'), 'ipa\n');
+ assert.equal(await fs.readFile(remoteOptions, 'utf8'), '<plist/>', 'remote signing resources remain untouched');
+ const configOnlyEnv = { ...env, COCREATE_APPS_CONFIG: configPath, COCREATE_IOS_EXPORT_OPTIONS: exportOptions };
+ delete configOnlyEnv.COCREATE_APPS_ASSETS;
+ const configOnlyExport = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'export'], { cwd: appRoot, encoding: 'utf8', env: configOnlyEnv });
+ assert.equal(configOnlyExport.status, 0, configOnlyExport.stderr || configOnlyExport.stdout);
+ assert.equal(await fs.readFile(path.join(appRoot, 'dist/ios', app.appId, '1.0.0/build-91/Fixture.ipa'), 'utf8'), 'ipa\n');
+ assert.equal(await fs.stat(path.join(appRoot, 'build', app.appId, 'web')).then(() => true, () => false), false, 'export reuses its archive without preparing web assets');
 });
 
 test('Xcode target compiles configuration, packages assets, and wires configured native execution', async () => {

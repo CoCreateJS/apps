@@ -1,7 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Config from '@cocreate/config';
 import { resolveAppPaths } from '../config-path.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -58,7 +57,7 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configura
 	if (!/^[A-Za-z0-9-]+$/.test(runId)) throw new Error('iOS build run ID must contain only letters, digits, or hyphens.');
 	const buildConfiguration = configuration || (action === 'simulator' || action === 'device' ? 'Debug' : 'Release');
 	const destination = action === 'simulator' ? 'simulator' : 'device';
-	const applicationWorkspace = appRoot && (workspaceRoot || path.join(appRoot, 'build', settings.PRODUCT_BUNDLE_IDENTIFIER, 'ios'));
+	const applicationWorkspace = workspaceRoot || (appRoot && path.join(appRoot, 'build', settings.PRODUCT_BUNDLE_IDENTIFIER, 'ios'));
 	const buildRoot = applicationWorkspace
 		? path.join(applicationWorkspace, settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`, buildConfiguration, destination)
 		: path.join(buildDirectory, 'ios', 'apps', settings.PRODUCT_BUNDLE_IDENTIFIER,
@@ -86,7 +85,7 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configura
 		archivePath: path.join(buildRoot, 'archive', `${settings.PRODUCT_BUNDLE_IDENTIFIER}-${settings.MARKETING_VERSION}-${settings.CURRENT_PROJECT_VERSION}.xcarchive`),
 		archiveStagePath: path.join(buildRoot, 'archive-operations', runId, `${settings.PRODUCT_BUNDLE_IDENTIFIER}-${settings.MARKETING_VERSION}-${settings.CURRENT_PROJECT_VERSION}.xcarchive`),
 		exportStagePath: path.join(buildRoot, 'export-operations', runId),
-		exportPath: path.join(distributionDirectory, ...(appRoot ? [] : ['ios']), settings.PRODUCT_BUNDLE_IDENTIFIER,
+		exportPath: path.join(distributionDirectory, ...(applicationWorkspace ? [] : ['ios']), settings.PRODUCT_BUNDLE_IDENTIFIER,
 			settings.MARKETING_VERSION, `build-${settings.CURRENT_PROJECT_VERSION}`),
 		remoteStageRoot,
 		remoteAssetsPath: path.join(remoteStageRoot, 'web'),
@@ -96,12 +95,14 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configura
 
 function configuredBuildPaths(app, action, buildNumber, configuration, runId = 'local', remoteRoot = root) {
 	const remoteBuild = process.env.COCREATE_IOS_REMOTE_BUILD === '1';
-	const appPaths = resolveAppPaths(process.env.COCREATE_APPS_CONFIG, { packageRoot: root });
-	const appRoot = remoteBuild ? undefined : appPaths.appRoot;
+	const appPaths = remoteBuild ? undefined : resolveAppPaths(process.env.COCREATE_APPS_CONFIG, { packageRoot: root });
+	const appRoot = appPaths?.appRoot;
 	const resolveOverride = (value, fallback) => value ? path.resolve(appRoot || root, value) : fallback;
-	const workspaceRoot = appRoot && resolveOverride(process.env.COCREATE_IOS_BUILD_DIR, path.join(appRoot, 'build', app.appId, 'ios'));
+	const workspaceRoot = process.env.COCREATE_IOS_BUILD_DIR
+		? resolveOverride(process.env.COCREATE_IOS_BUILD_DIR, undefined)
+		: (appRoot && path.join(appRoot, 'build', app.appId, 'ios'));
 	const distributionDirectory = remoteBuild
-		? path.join(root, 'dist')
+		? resolveOverride(process.env.COCREATE_IOS_DIST_DIR, path.join(root, 'dist'))
 		: resolveOverride(process.env.COCREATE_IOS_DIST_DIR, path.join(appRoot || root, 'dist', ...(appRoot ? ['ios'] : [])));
 	return createIOSBuildPaths(app, { action, buildNumber, configuration, runId, remoteRoot, appRoot, workspaceRoot, distributionDirectory });
 }
@@ -127,6 +128,7 @@ async function writeIOSBuildSettings(manifestPath, { action = 'simulator', build
 }
 
 async function loadConfiguredApp(configPath) {
+	const { default: Config } = await import('@cocreate/config');
 	const appPaths = resolveAppPaths(configPath, { packageRoot: root });
 	const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
 	if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('CoCreate configuration requires an apps object.');

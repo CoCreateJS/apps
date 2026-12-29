@@ -127,7 +127,7 @@ export function collectIOSDiagnostics({ repoRoot = root, appRoot = repoRoot, hos
 			exportOptions
 		},
 		release: { buildNumberConfigured: Boolean(buildNumber), buildNumberValid, requiredFor: ['archive', 'export'] },
-		remote: { status: remote, hostConfigured: remoteHost, repositoryConfigured: remoteDirectory, readiness: remote === 'configured-unverified' ? 'not-checked; doctor does not connect to the host' : 'unavailable' }
+		remote: { status: remote, hostConfigured: remoteHost, workspaceConfigured: remoteDirectory, readiness: remote === 'configured-unverified' ? 'not-checked; doctor does not connect to the host' : 'unavailable' }
 	};
 }
 
