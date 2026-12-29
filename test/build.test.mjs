@@ -13,6 +13,7 @@ import { createWindowsPackageMetadata } from '../scripts/windows/package-metadat
 import { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry } from '../scripts/ios/build-metadata.mjs';
 import { createAssetCatalog } from '../scripts/ios/prepare-icon.mjs';
 import { prepareAndroidLauncherArtwork } from '../scripts/android/prepare-launcher-artwork.mjs';
+import { stageTemplate } from '../scripts/stage-template.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 
 test('webpack selects separate native entry/output and uploads only with explicit flag', async () => {
@@ -134,13 +135,52 @@ test('Windows packaging consumes validated metadata, preserves identity and writ
  const build = await fs.readFile(path.join(root, 'scripts/windows/build.ps1'), 'utf8');
  const prepare = await fs.readFile(path.join(root, 'scripts/windows/prepare-package.ps1'), 'utf8');
  assert.match(build, /package-metadata\.mjs/);
- assert.match(build, /dist\/windows/);
+ assert.match(build, /COCREATE_WINDOWS_BUILD_DIR/);
+ assert.match(build, /COCREATE_WINDOWS_DIST_DIR/);
+ assert.match(build, /scripts\/stage-template\.mjs/);
+ assert.match(build, /resolveAppPaths/);
+ assert.match(build, /prepare-artwork\.mjs/);
+ assert.match(build, /prepare-package\.ps1/);
+ assert.match(build, /Join-Path \$appRoot "dist\/windows"/);
  assert.match(build, /packageMetadata\.fileName/);
+ assert.match(build, /& winapp run \$project\.FullName -c \$Configuration --arch \$Architecture/);
+ assert.match(build, /& winapp pack \$project\.FullName -c \$Configuration --arch \$Architecture --no-sign --output \$outputPath/);
+ assert.match(build, /Windows \$Action failed/);
+ assert.doesNotMatch(build, /build:native/);
  assert.match(build, /--no-sign/);
  assert.match(prepare, /Identity\.Name = \$PackageIdentityName/);
  assert.match(prepare, /Identity\.Version = \$PackageVersion/);
  assert.match(prepare, /X500DistinguishedName/);
  assert.match(prepare, /match the signing certificate/);
+});
+test('shared template staging applies Windows exclusions and preserves build caches', async t => {
+	const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-windows-template-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+	const template = path.join(temp, 'package/src/native/windows'); const workspace = path.join(temp, 'app/build/test/windows/x64/Release');
+	await fs.mkdir(path.join(template, 'bin/Release'), { recursive: true });
+	await fs.mkdir(path.join(template, 'obj/Release'), { recursive: true });
+	await fs.mkdir(path.join(template, '.vs/settings'), { recursive: true });
+	await fs.mkdir(path.join(template, 'Assets'), { recursive: true });
+	await fs.writeFile(path.join(template, 'App.csproj'), '<Project/>');
+	await fs.writeFile(path.join(template, 'App.xaml.cs'), 'template');
+	await fs.writeFile(path.join(template, 'bin/Release/package-cache'), 'must not stage');
+	await fs.writeFile(path.join(template, 'obj/Release/package-cache'), 'must not stage');
+	await fs.writeFile(path.join(template, '.vs/settings/package-cache'), 'must not stage');
+	await fs.writeFile(path.join(template, 'Assets/base.png'), 'source artwork');
+	await stageTemplate(template, workspace, { excludeDirectories: ['.vs'] });
+	await fs.mkdir(path.join(workspace, 'bin/Release'), { recursive: true });
+	await fs.mkdir(path.join(workspace, 'obj/Release'), { recursive: true });
+	await fs.writeFile(path.join(workspace, 'bin/Release/app-cache'), 'preserve');
+	await fs.writeFile(path.join(workspace, 'obj/Release/app-cache'), 'preserve');
+	await fs.writeFile(path.join(workspace, 'App.xaml.cs'), 'obsolete');
+	await fs.rm(path.join(template, 'App.xaml.cs'));
+	await fs.writeFile(path.join(template, 'App.csproj'), '<Project Updated="true"/>');
+	await stageTemplate(template, workspace, { excludeDirectories: ['.vs'] });
+	assert.equal(await fs.readFile(path.join(workspace, 'App.csproj'), 'utf8'), '<Project Updated="true"/>');
+	await assert.rejects(fs.access(path.join(workspace, 'App.xaml.cs')));
+	assert.equal(await fs.readFile(path.join(workspace, 'Assets/base.png'), 'utf8'), 'source artwork');
+	assert.equal(await fs.readFile(path.join(workspace, 'bin/Release/app-cache'), 'utf8'), 'preserve');
+	assert.equal(await fs.readFile(path.join(workspace, 'obj/Release/app-cache'), 'utf8'), 'preserve');
+	for (const excluded of ['bin/Release/package-cache', 'obj/Release/package-cache', '.vs']) await assert.rejects(fs.access(path.join(workspace, excluded)));
 });
 test('Android build forwards prepared assets and isolated generated artwork to Gradle', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps android build ')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
@@ -161,7 +201,7 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  await fs.copyFile(path.join(root, 'scripts/android/build.sh'), path.join(scriptDir, 'build.sh'));
  await fs.copyFile(path.join(root, 'scripts/android/env.sh'), path.join(scriptDir, 'env.sh'));
  await fs.copyFile(path.join(root, 'scripts/config-path.mjs'), path.join(repo, 'scripts/config-path.mjs'));
- await fs.copyFile(path.join(root, 'scripts/android/stage-project.mjs'), path.join(scriptDir, 'stage-project.mjs'));
+ await fs.copyFile(path.join(root, 'scripts/stage-template.mjs'), path.join(repo, 'scripts/stage-template.mjs'));
  await fs.copyFile(path.join(root, 'scripts/android/prepare-launcher-artwork.mjs'), path.join(scriptDir, 'prepare-launcher-artwork.mjs'));
  await fs.mkdir(path.join(android, 'gradle/wrapper'), { recursive: true });
  await fs.mkdir(path.join(android, 'app/src/main/java/com/example'), { recursive: true });

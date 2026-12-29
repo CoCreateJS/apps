@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const manifestName = '.cocreate-template-files.json';
+const defaultExcludedDirectories = new Set(['.gradle', 'build', '.git', 'node_modules', 'bin', 'obj']);
 
 function relativeFile(value) {
 	if (typeof value !== 'string' || !value || value.includes('\\') || path.isAbsolute(value) || value.split('/').some(part => !part || part === '..' || part === '.'))
@@ -10,13 +11,14 @@ function relativeFile(value) {
 	return value.split('/').join(path.sep);
 }
 
-export async function stageAndroidProject(templateRoot, workspaceRoot) {
+export async function stageTemplate(templateRoot, workspaceRoot, { excludeDirectories = [] } = {}) {
 	const source = await fs.realpath(templateRoot);
 	const workspace = path.resolve(workspaceRoot);
+	const excludedDirectories = new Set([...defaultExcludedDirectories, ...excludeDirectories]);
 	const files = [];
 	async function copyTree(relative = '') {
 		for (const entry of await fs.readdir(path.join(source, relative), { withFileTypes: true })) {
-			if (entry.name === '.gradle' || entry.name === 'build' || entry.name === 'local.properties' || entry.name === '.git' || entry.name === 'node_modules') continue;
+			if (entry.name === 'local.properties' || (entry.isDirectory() && excludedDirectories.has(entry.name))) continue;
 			const name = path.posix.join(relative.split(path.sep).join('/'), entry.name);
 			const from = path.join(source, ...name.split('/'));
 			const to = path.join(workspace, ...name.split('/'));
@@ -61,10 +63,16 @@ export async function stageAndroidProject(templateRoot, workspaceRoot) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	try {
 		const [template, workspace, ...extra] = process.argv.slice(2);
-		if (!template || !workspace || extra.length) throw new Error('Usage: stage-project.mjs <read-only-template> <application-build-workspace>');
-		console.log(await stageAndroidProject(template, workspace));
+		if (!template || !workspace) throw new Error('Usage: stage-template.mjs <read-only-template> <application-build-workspace> [--exclude-dir <name> ...]');
+		const excludeDirectories = [];
+		for (let index = 0; index < extra.length; index++) {
+			if (extra[index] !== '--exclude-dir' || !extra[index + 1] || extra[index + 1].includes('/') || extra[index + 1].includes('\\'))
+				throw new Error('Usage: stage-template.mjs <read-only-template> <application-build-workspace> [--exclude-dir <name> ...]');
+			excludeDirectories.push(extra[++index]);
+		}
+		console.log(await stageTemplate(template, workspace, { excludeDirectories }));
 	} catch (error) {
-		console.error(`Android project staging failed: ${error.message}`);
+		console.error(`Native project template staging failed: ${error.message}`);
 		process.exitCode = 1;
 	}
 }

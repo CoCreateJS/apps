@@ -54,7 +54,7 @@ BUILD_WORKSPACE="${COCREATE_ANDROID_BUILD_DIR:-$APP_ROOT/build/$APP_ID/android}"
 DIST_DIRECTORY="${COCREATE_ANDROID_DIST_DIR:-$APP_ROOT/dist/android}"
 if [[ "$BUILD_WORKSPACE" != /* ]]; then BUILD_WORKSPACE="$APP_ROOT/$BUILD_WORKSPACE"; fi
 if [[ "$DIST_DIRECTORY" != /* ]]; then DIST_DIRECTORY="$APP_ROOT/$DIST_DIRECTORY"; fi
-node "$REPO_ROOT/scripts/android/stage-project.mjs" "$ANDROID_PROJECT" "$BUILD_WORKSPACE"
+node "$REPO_ROOT/scripts/stage-template.mjs" "$ANDROID_PROJECT" "$BUILD_WORKSPACE"
 
 mkdir -p -- "$BUILD_WORKSPACE/app/build/generated"
 ARTWORK_RESOURCES="$(mktemp -d "$BUILD_WORKSPACE/app/build/generated/native-artwork.XXXXXX")"

@@ -141,6 +141,16 @@ async function main() {
 			stagedProject: buildWorkspace && fs.existsSync(path.join(buildWorkspace, 'gradlew'))
 		};
 	}
+	if (platform === 'windows') {
+		const appId = typeof apps?.appId === 'string' && /^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(apps.appId) ? apps.appId : null;
+		const buildWorkspace = appId ? path.join(appPaths.appRoot, 'build', appId, 'windows') : null;
+		report.windows = {
+			templateDirectory: report.projectDirectory,
+			buildWorkspace,
+			distributionDirectory: path.join(appPaths.appRoot, 'dist/windows'),
+			workspaceExists: Boolean(buildWorkspace && fs.existsSync(buildWorkspace))
+		};
+	}
 	for (const [command, ...args] of tools[platform]) {
 		if (platform === 'ios' && command === 'xcodebuild') {
 			report.tools[command] = report.ios.tools.xcode.available ? report.ios.tools.xcode.version : report.ios.tools.xcode.error;

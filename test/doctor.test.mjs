@@ -135,3 +135,16 @@ test('Android doctor distinguishes the package template from application-owned o
 	assert.equal(report.android.distributionDirectory, path.join(appRoot, 'dist/android'));
 	assert.equal(report.android.stagedProject, false);
 });
+
+test('Windows doctor reports the package template and application-owned workspace and distribution', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-windows-doctor-')); t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.writeFile(configPath, 'module.exports = { apps: { appId: "com.example.windowsdoctor" } };\n');
+	const result = spawnSync(process.execPath, ['scripts/doctor.mjs', 'windows'], { encoding: 'utf8', env: { ...process.env, COCREATE_APPS_CONFIG: configPath } });
+	assert.equal(result.status, 0, result.stderr);
+	const report = JSON.parse(result.stdout);
+	assert.equal(report.windows.templateDirectory, path.join(root, 'src/native/windows'));
+	assert.equal(report.windows.buildWorkspace, path.join(appRoot, 'build/com.example.windowsdoctor/windows'));
+	assert.equal(report.windows.distributionDirectory, path.join(appRoot, 'dist/windows'));
+	assert.equal(report.windows.workspaceExists, false);
+});
