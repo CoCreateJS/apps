@@ -1,16 +1,38 @@
-# Asset Generation
+| iPhone App Store screenshot | Medium: 1179×2556 or 1206×2622; large: see below | `assets/images/screenshots/screenshot-iphone-1179x2556.png` (existing convention) | JPEG or PNG, no alpha | Required display coverage; prepare large and medium sets for conservative release readiness | Product page |neration
 
 This is the authoritative artwork requirements and consumption reference for CoCreate Apps. Requirements below distinguish package inputs, store-listing inputs, platform guidance, and optional polish. Platform rules were checked on 2026-12-29; stores and operating systems can revise submission rules.
 
+## Release checklist
+
+Prepare the following artwork for a web, Android, iOS and Windows release. Counts are logical resources, not necessarily unique image compositions. Store acceptance requires submission validation; this checklist is not a certification guarantee.
+
+| Asset | Dimensions (px) | Count | Release expectation |
+| --- | --- | ---: | --- |
+| Master | 1024×1024 minimum | 1 | Source |
+| PWA standard | 192×192, 512×512 | 2 | Installability |
+| PWA maskable | 512×512 | 1 | Recommended |
+| Apple touch | 180×180 | 1 | Web compatibility |
+| Favicon | 16, 32, 48 in ICO | 1 | Browser compatibility |
+| Android adaptive foreground | 432×432 | 1 | Package |
+| Android adaptive background | Opaque color | 0 files | Package |
+| iOS AppIcon | 1024×1024 | 1 | Package |
+| Windows | See 53-resource profile below | 53 | Proposed release profile; three base roles for current packaging |
+| Google Play listing icon | 512×512 | 0–1 additional | Required; reuse compliant PWA icon |
+| Google Play feature graphic | 1024×500 | 1 | Required |
+| Store screenshots | See platform tables | Variable | Required |
+
 ## Master Artwork
 
-Keep an editable vector or layered source when available, and export high-resolution, square PNG artwork for icon consumers. CoCreate App currently has 1640×1640 PNG artwork; no generator or source vector is part of Apps. A 1024×1024-or-larger square master is a practical minimum for the current iOS, Android Play, and Windows resources. Keep a clean edge, a centered mark with room for platform cropping, and no platform-baked rounded corners. The Android adaptive foreground specifically needs transparent pixels outside its mark. The iOS flat icon should have a deliberate background and remain legible after system masking; opaque output is a conservative convention for this pipeline, not a universal Apple rule. Use sRGB as the interoperable default; preserve color profiles in the source workflow and check the final appearance on target displays.
+- Square transparent PNG, minimum 1024×1024 pixels; larger sources are welcome. SVG is also a suitable resolution-independent source for a separate artwork preparation process.
+- Keep the mark unmasked, without baked-in rounded corners or platform-specific backgrounds. Use sRGB for interoperable raster exports.
+- 1024×1024 covers the current release icon sizes without enlarging the full source. Cropping may require extra source resolution. Legacy Windows tiles, splash screens and optional promotional graphics are separate compositions, not part of this minimum.
+- Produce role-specific backgrounds, safe margins and contrast variants from the same identity. Screenshots must depict the actual application.
 
-One composition can supply the visual identity, but one raster file cannot meet every role safely: Android needs separated adaptive layers, app icons use square formats, and store graphics/screenshots have different aspect ratios and content rules. Prepare purpose-specific compositions from the master. These are artwork-production requirements, not transformations performed by Apps.
+Apps consumes prepared artwork; it does not generate or transform images.
 
 ## PWA
 
-The Web App Manifest is the canonical web artwork inventory. Chromium's installability audit expects 192×192 and 512×512 icons, although installation UI and criteria vary by browser. `purpose: "maskable"` supplies a separate icon whose important content fits the maskable safe area; it is not a replacement for the standard icon. A manifest `screenshots` collection is optional presentation metadata and is not required for installation.
+The Web App Manifest is the canonical web artwork inventory. Chromium's installability audit expects 192×192 and 512×512 icons, although installation UI and criteria vary by browser. `purpose: "maskable"` supplies a separate icon whose important content fits the maskable safe area; it is not a replacement for the standard icon. For maskable artwork, extend the background to every edge and keep essential content inside a centered circle with radius 40% of the canvas width (204.8 px radius, 409.6 px diameter at 512×512). A manifest `screenshots` collection is optional presentation metadata and is not required for installation.
 
 | Resource | Dimensions | Filename | Format | Requirement | Purpose |
 | --- | --- | --- | --- | --- | --- |
@@ -54,7 +76,16 @@ The current Xcode project targets iOS 16 and both iPhone and iPad. Apps creates 
 | iPhone App Store screenshot | Accepted iPhone display size; current App resource is 1179×2556 | `assets/images/screenshots/screenshot-iphone-1179x2556.png` | JPEG or PNG, no alpha/transparency | At least one accepted iPhone screenshot is required for submission; Apple may use a higher required display resolution for the selected device set | App Store product page |
 | iPad App Store screenshot | Accepted 13-inch iPad display size; current App resource is 2064×2752 | `assets/images/screenshots/screenshot-ipad-2064x2752.png` | JPEG or PNG, no alpha/transparency | Required when the application supports iPadOS, as this project does | App Store product page |
 
-App Store Connect accepts up to ten screenshots per device size and can scale the highest required resolution to smaller sizes when the UI is consistent. Apple changes the device-to-resolution table over time; verify the exact accepted resolution in App Store Connect at submission. The current two canonical filenames are inputs, not proof that they cover every future device-size or product-page requirement. Flat PNG remains supported alongside Apple's layered format; this project currently consumes only the flat 1024 PNG. System masking supplies rounded corners, so do not add a rounded-corner matte. An opaque background is a prudent flat-icon composition choice, but Apps does not inspect alpha and this document does not state it as a universal Apple restriction.
+App Store Connect accepts 1–10 screenshots per device size, with landscape equivalents obtained by swapping dimensions. The current reference lists medium Dynamic Island and 13-inch iPad (when supported) as required, while its detailed table also requires large Face ID coverage when large Dynamic Island artwork is absent. Prepare both iPhone categories to avoid relying on that ambiguity:
+
+| Display | Accepted portrait dimensions | Release choice |
+| --- | --- | --- |
+| iPhone Dynamic Island medium | 1179×2556, 1206×2622 | 1179×2556 |
+| iPhone Dynamic Island large | 1260×2736, 1290×2796, 1320×2868 | 1320×2868 |
+| iPhone Face ID large | 1284×2778, 1242×2688 | Alternative to large Dynamic Island |
+| iPad 13-inch | 2064×2752, 2048×2732 | 2064×2752 |
+
+Smaller categories can use scaled screenshots when the UI is consistent. Apple also announces conditional iPhone Duo screenshots from April 2027 for iOS 27.1 SDK or later (1398×2034 outer and 2007×2853 inner). Confirm the actual submission console when that condition applies. Flat PNG remains supported alongside Apple's layered format; this project currently consumes only the flat 1024 PNG. System masking supplies rounded corners, so do not add a rounded-corner matte. An opaque background is a prudent flat-icon composition choice, but Apps does not inspect alpha and this document does not state it as a universal Apple restriction.
 
 ## Windows
 
@@ -75,7 +106,23 @@ The current host is a WinUI 3 desktop MSIX targeting Windows 11 (`Windows.Deskto
 
 Current Apps also stages four optional StoreLogo scales (125%, 150%, 200%, 400%) as 63, 75, 100, and 200 px. The 50 px source is scale-100. Store listing uploads are separate from package StoreLogo resources: Microsoft's ordinary MSIX listing guidance says uploaded Store logos are optional/recommended, while package icon construction marks package StoreLogo scale files required to publish. Keep those roles separate; do not infer one rule from the other. Microsoft's documentation and the actual Partner Center/WACK result are the authorities for submission.
 
-### Recovered historical 80-entry Windows inventory
+### Proposed modern release profile — 53 resources
+
+Generate the following named PNG resources. Braced values expand to individual filenames; sizes are square unless stated otherwise. Use transparent artwork and test contrast against light and dark backgrounds. This is a proposed quality/release profile, not a proven certification minimum.
+
+| Filename pattern | Qualifiers / dimensions (px) | Count |
+| --- | --- | ---: |
+| `Square44x44Logo.targetsize-{size}.png` | 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256 | 14 |
+| `Square44x44Logo.targetsize-{size}_altform-unplated.png` | Same 14 sizes | 14 |
+| `Square44x44Logo.targetsize-{size}_altform-lightunplated.png` | Same 14 sizes | 14 |
+| `StoreLogo.scale-{100,125,150,200,400}.png` | 50, 63, 75, 100, 200 respectively | 5 |
+| `Square44x44Logo.scale-{100,200,400}.png` | 44, 88, 176 respectively | 3 |
+| `Square150x150Logo.scale-{100,200,400}.png` | 150, 300, 600 respectively | 3 |
+| **Total** | | **53** |
+
+Microsoft uses AppList as the example resource basename; the proposed names above use the existing package's Square44x44Logo role. Qualifier resolution and staging must be validated before adopting this naming contract. Current Apps does not stage the full profile. The three scale-100 roles correspond to the current base package images, not three additional artwork compositions. Keep native-only files out of the web manifest; a platform-specific directory is a possible future convention, not a current requirement.
+
+### Recovered historical 80-entry Windows inventory (reference)
 
 `YellowOracle/src-old/assets/icons/icons.json` contains 80 Windows declarations, 6 Android declarations, and 26 iOS declarations. Its 80 Windows rows are a historical inventory, not a tested list of current mandatory files. The file stores `src` and `sizes`, but no requirement classification or generator. It is not a second current configuration source. The table below preserves all 80 declarations by family; every family is PNG and was intended for its named Windows UI role.
 
@@ -124,7 +171,7 @@ The application creator owns and supplies the master artwork and any platform-sp
 
 ## References
 
-Requirements checked 2026-12-29. Use the platform consoles and validators at submission because listings can change independently of package build behavior.
+Requirements recorded 2026-12-29; Apple screenshot reference rechecked during this revision. Use the platform consoles and validators at submission because listings can change independently of package build behavior.
 
 - [Chrome installability manifest requirements](https://developer.chrome.com/docs/lighthouse/pwa/installable-manifest/) and [Chrome PWA installation guidance](https://developer.chrome.com/docs/modern-web-guidance/guides/pwa/install-web-app/).
 - [Android adaptive icon design](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive) (108 dp canvas, 66 dp safe zone, API 33 monochrome theming).
