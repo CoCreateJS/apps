@@ -128,6 +128,7 @@ test('iOS config-based path metadata uses the selected external configuration', 
 	await fs.mkdir(app);
 	const configPath = path.join(app, 'CoCreate.config.js');
 	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.iosfixture', name: 'iOS fixture', version: '1.2.3' } })};\n`);
+	await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({ version: '9.8.7' }));
 	const result = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--paths-config', 'simulator', '', 'fixture-run', '', 'Debug'], {
 		cwd: temp,
 		env: { ...process.env, HOME: path.join(temp, 'empty home'), COCREATE_APPS_CONFIG: configPath },
@@ -137,6 +138,24 @@ test('iOS config-based path metadata uses the selected external configuration', 
 	const paths = JSON.parse(result.stdout.trim());
 	assert.equal(paths.appId, 'com.example.iosfixture');
 	assert.equal(paths.version, '1.2.3');
+});
+
+test('iOS config-based build paths derive the version from the application package', async t => {
+	const temp = await fixture(t);
+	const app = path.join(temp, 'package version app');
+	await fs.mkdir(app);
+	const configPath = path.join(app, 'CoCreate.config.js');
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.derived', name: 'Derived app' } })};\n`);
+	await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({ version: '3.4.5' }));
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--paths-config', 'simulator', '', 'fixture-run', '', 'Debug'], {
+		cwd: temp,
+		env: { ...process.env, HOME: path.join(temp, 'empty home'), COCREATE_APPS_CONFIG: configPath },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const paths = JSON.parse(result.stdout.trim());
+	assert.equal(paths.version, '3.4.5');
+	assert.equal(paths.buildRoot, path.join(app, 'build', 'com.example.derived', 'ios', '3.4.5', 'build-1', 'Debug', 'simulator'));
 });
 
 test('Windows build passes the shared selected configuration to preparation', async () => {

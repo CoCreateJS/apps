@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import Config from '@cocreate/config';
-import { resolveAppPaths } from './config-path.mjs';
+import { resolveAppPaths, resolveAppVersion } from './config-path.mjs';
 import { createIOSBuildSettings } from './ios/build-metadata.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -176,7 +176,7 @@ export function collectWindowsDiagnostics({ packageRoot = root, appRoot = packag
 	return { host: { os: host, architecture }, package: { ...template, bridgeStatus: template.bridgeAvailable ? 'available' : preparedReady ? 'missing; supplied prepared assets remain usable' : 'missing', project: { path: project, status: projectAvailable ? 'available' : 'missing' } }, paths: { ...paths, packageWorkspace: statusPath(paths.buildWorkspace.path ? path.join(paths.buildWorkspace.path, 'x64/Release') : null) }, templateDirectory: template.templateDirectory, buildWorkspace: paths.buildWorkspace.path, distributionDirectory: paths.distribution.path, workspaceExists: paths.buildWorkspace.status === 'available', tools: { dotnet, dotnet10, winapp, winappReady }, signing: 'Unsigned packaging is supported; signing configuration is optional.', readiness: missing.length ? 'missing-prerequisites' : 'ready-for-unsigned-package', missing };
 }
 
-export function collectIOSDiagnostics({ repoRoot = root, packageRoot = repoRoot, appRoot = repoRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app, run = runCommand } = {}) {
+export function collectIOSDiagnostics({ repoRoot = root, packageRoot = repoRoot, appRoot = repoRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app, versionError, run = runCommand } = {}) {
 	const template = packageResources(packageRoot, 'ios');
 	const xcode = probe(run, 'xcodebuild', ['-version']);
 	const firstLaunch = xcode.available ? probe(run, 'xcodebuild', ['-checkFirstLaunchStatus']) : { available: false, output: '', error: xcode.error };
@@ -239,8 +239,8 @@ export function collectIOSDiagnostics({ repoRoot = root, packageRoot = repoRoot,
 		: buildLayout ? path.join(paths.buildWorkspace.path, buildLayout, 'archive', `${preparedAppId}-${preparedVersion}-${buildNumberSegment.slice(6)}.xcarchive`) : null;
 	const exportPath = env.COCREATE_IOS_EXPORT_PATH
 		? path.resolve(env.COCREATE_IOS_EXPORT_PATH)
-		: buildLayout ? path.join(paths.distribution.path, appId, app.version, buildNumberSegment) : null;
-	const validMetadata = prepared?.metadata === true && appId !== null;
+		: buildLayout ? path.join(paths.distribution.path, appId, preparedVersion, buildNumberSegment) : null;
+	const validMetadata = prepared?.metadata === true && appId !== null && !versionError;
 	const remoteReady = remote === 'configured-unverified' && template.templateStatus === 'available' && (template.bridgeAvailable || preparedReady) && validMetadata && preparedReady;
 	const localMissing = [host !== 'darwin' && 'local Xcode builds require macOS', !template.bridgeAvailable && !preparedReady && `compiled bridge is missing at ${template.bridgePath}; run npm run build:native from the Apps package before preparing`, template.templateStatus !== 'available' && `iOS template resources are missing: ${template.missingTemplateResources.join(', ')}`, !validMetadata && 'application metadata requires a valid appId, name, and stable semantic version', !preparedReady && `prepared application assets are not ready at ${paths.preparedAssets.path || path.join(appRoot, 'build/<appId>/web')} (run cocreate-apps prepare)`, !xcode.available && 'Xcode is missing', !firstLaunch.available && 'Xcode first-launch setup is incomplete', !developerDirectory.available && 'xcode-select has no selected developer directory', !swift.available && 'Swift is missing', !phoneSdk.available && 'the iPhoneOS SDK is missing', !simulatorSdk.available && 'the iPhoneSimulator SDK is missing', projectStatus !== 'available' && `iOS project is ${projectStatus}: ${configuredProjectPath}`, schemeStatus !== 'available' && `iOS scheme is ${schemeStatus}: ${scheme}`].filter(Boolean);
 	return {
@@ -292,14 +292,20 @@ async function main() {
 	if (!tools[platform]) { console.error('Usage: node scripts/doctor.mjs android|ios|windows'); process.exit(2); }
 	const appPaths = resolveAppPaths(undefined, { packageRoot: root });
 	const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
-	const app = apps && typeof apps === 'object' && !Array.isArray(apps) ? apps : null;
+	const configuredApp = apps && typeof apps === 'object' && !Array.isArray(apps) ? apps : null;
+	let app = configuredApp;
+	let versionError;
+	if (app) {
+		try { app = { ...app, version: resolveAppVersion(app, appPaths.configPath) }; }
+		catch (error) { versionError = error.message; }
+	}
 	const appIdStatus = !app || app.appId === undefined ? 'missing' : appIdPattern.test(app.appId) ? 'valid' : 'invalid';
-	const versionStatus = !app || app.version === undefined ? 'can-be-derived-from-package-json' : typeof app.version === 'string' && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][\w.-]+)?$/.test(app.version) ? 'valid' : 'invalid';
+	const versionStatus = !configuredApp ? 'missing' : versionError ? 'invalid' : configuredApp.version === undefined ? 'can-be-derived-from-package-json' : 'valid';
 	const entryStatus = !app || app.entry === undefined ? 'missing' : typeof app.entry === 'string' && Boolean(app.entry.trim()) ? 'valid' : 'invalid';
 	const nameStatus = !app || app.name === undefined ? 'can-be-derived-from-local-web-manifest' : typeof app.name === 'string' && Boolean(app.name.trim()) ? 'valid' : 'invalid';
 	const metadataInvalid = [appIdStatus, versionStatus, entryStatus, nameStatus].includes('invalid');
-	const common = { target: platform, configuration: { status: !app ? 'invalid' : metadataInvalid ? 'invalid-metadata' : 'available', path: appPaths.configPath, metadata: { appId: appIdStatus, name: nameStatus, version: versionStatus, entry: entryStatus } }, packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, readOnly: true };
-	const diagnosticOptions = { packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, configPath: appPaths.configPath, app };
+	const common = { target: platform, configuration: { status: !app ? 'invalid' : metadataInvalid ? 'invalid-metadata' : 'available', path: appPaths.configPath, metadata: { appId: appIdStatus, name: nameStatus, version: versionStatus, ...(versionError ? { versionError } : {}), entry: entryStatus } }, packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, readOnly: true };
+	const diagnosticOptions = { packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, configPath: appPaths.configPath, app, versionError };
 	const platformReport = platform === 'ios' ? collectIOSDiagnostics(diagnosticOptions) : platform === 'android' ? collectAndroidDiagnostics(diagnosticOptions) : collectWindowsDiagnostics(diagnosticOptions);
 	const templateDirectory = path.join(appPaths.packageRoot, 'src/native', platform);
 	const nativeBundle = fs.existsSync(path.join(appPaths.packageRoot, 'dist/native/CoCreate-apps.native.min.js'));

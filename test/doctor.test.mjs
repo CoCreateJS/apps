@@ -62,6 +62,66 @@ test('iOS doctor reports Linux without Xcode as unavailable and does not require
 	assert.equal(report.remote.status, 'not-configured');
 });
 
+test('iOS doctor resolves package-derived versions for export paths without writing application files', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-derived-version-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const appId = 'com.example.derived';
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId, name: 'Derived app', entry: 'index.html' } })};\n`);
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '3.4.5' }));
+	const webRoot = path.join(appRoot, 'build', appId, 'web');
+	await fs.mkdir(path.join(webRoot, '_cocreate'), { recursive: true });
+	await fs.writeFile(path.join(webRoot, 'app.json'), JSON.stringify({ appId, name: 'Derived app', version: '3.4.5', entry: 'index.html', icon: 'icon.png' }));
+	await fs.writeFile(path.join(webRoot, 'index.html'), '<html/>');
+	await fs.writeFile(path.join(webRoot, 'icon.png'), 'fixture icon');
+	await fs.writeFile(path.join(webRoot, '_cocreate/apps.js'), 'fixture bridge');
+	const listFiles = async directory => {
+		const files = [];
+		for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+			const file = path.join(directory, entry.name);
+			files.push(path.relative(appRoot, file));
+			if (entry.isDirectory()) files.push(...await listFiles(file));
+		}
+		return files.sort();
+	};
+	const before = await listFiles(appRoot);
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/doctor.mjs'), 'ios'], {
+		cwd: appRoot,
+		env: { ...process.env, HOME: path.join(appRoot, 'empty home'), COCREATE_APPS_CONFIG: configPath },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const report = JSON.parse(result.stdout);
+	assert.equal(report.configuration.metadata.version, 'can-be-derived-from-package-json');
+	assert.equal(report.ios.outputs.export.path, path.join(appRoot, 'dist/ios', appId, '3.4.5', 'build-<buildNumber>'));
+	assert.deepEqual(await listFiles(appRoot), before, 'doctor must not create or remove application files');
+});
+
+test('iOS doctor reports missing and invalid package-derived versions without throwing', async t => {
+	for (const [packageJSON, expectedError] of [
+		[null, /package\.json is missing or malformed/],
+		[JSON.stringify({ version: 'invalid' }), /package\.json must contain a semantic version/]
+	]) {
+		const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-invalid-version-'));
+		t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+		const configPath = path.join(appRoot, 'CoCreate.config.js');
+		await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.invalid', name: 'Invalid version', entry: 'index.html' } })};\n`);
+		if (packageJSON !== null) await fs.writeFile(path.join(appRoot, 'package.json'), packageJSON);
+		const result = spawnSync(process.execPath, [path.join(root, 'scripts/doctor.mjs'), 'ios'], {
+			cwd: appRoot,
+			env: { ...process.env, HOME: path.join(appRoot, 'empty home'), COCREATE_APPS_CONFIG: configPath },
+			encoding: 'utf8'
+		});
+		assert.equal(result.status, 0, result.stderr);
+		const report = JSON.parse(result.stdout);
+		assert.equal(report.configuration.status, 'invalid-metadata');
+		assert.equal(report.configuration.metadata.version, 'invalid');
+		assert.match(report.configuration.metadata.versionError, expectedError);
+		assert.equal(report.ios.outputs.export.status, 'unavailable');
+		assert.match(report.ios.missing.join(' '), /application metadata requires a valid appId, name, and stable semantic version/);
+	}
+});
+
 test('iOS doctor reports mocked macOS Xcode, SDK, simulator, scheme, and artwork availability', async t => {
 	const value = await fixture(); t.after(value.cleanup);
 	const report = collectIOSDiagnostics({ repoRoot: value.repoRoot, host: 'darwin', architecture: 'arm64', app, run: successfulTools() });

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
 import { discoverWebManifest, selectWebArtwork } from './web-manifest.mjs';
-import { resolveAppConfigPath, resolveAppPaths } from './config-path.mjs';
+import { resolveAppConfigPath, resolveAppPaths, resolveAppVersion } from './config-path.mjs';
 
 function optionalText(value, name) {
  if (value === undefined || value === '') return undefined;
@@ -98,17 +98,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  const webManifest = remote ? undefined : await discoverWebManifest(source, entry, html);
  const name = config.name === undefined ? webManifest?.manifest.name : config.name;
  if (typeof name !== 'string' || !name.trim()) throw new Error('App configuration requires a nonblank name in apps.name or the local web manifest name.');
- let version = config.version;
- if (version === undefined) {
-  let packageMetadata;
-  try { packageMetadata = JSON.parse(await fs.readFile(path.join(path.dirname(configPath), 'package.json'), 'utf8')); }
-  catch { throw new Error('App version is not configured and the application package.json is missing or malformed.'); }
-  version = packageMetadata?.version;
- }
- if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version))
-  throw new Error(config.version === undefined
-   ? 'App version is not configured and the application package.json must contain a semantic version.'
-   : 'App configuration requires a semantic version in apps.version.');
+ const version = resolveAppVersion(config, configPath);
  const description = optionalText(config.description, 'description')
   ?? optionalText(webManifest?.manifest.description, 'web manifest description')
   ?? name;

@@ -34,6 +34,21 @@ export function resolveAppPaths(configPath, options = {}) {
 	};
 }
 
+export function resolveAppVersion(config, configPath) {
+	let version = config.version;
+	if (version === undefined) {
+		let packageMetadata;
+		try { packageMetadata = JSON.parse(fs.readFileSync(path.join(path.dirname(configPath), 'package.json'), 'utf8')); }
+		catch { throw new Error('App version is not configured and the application package.json is missing or malformed.'); }
+		version = packageMetadata?.version;
+	}
+	if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version))
+		throw new Error(config.version === undefined
+			? 'App version is not configured and the application package.json must contain a semantic version.'
+			: 'App configuration requires a semantic version in apps.version.');
+	return version;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	try {
 		const args = process.argv.slice(2);
