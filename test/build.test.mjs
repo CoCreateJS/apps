@@ -63,6 +63,31 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  config.entry = '../outside.html'; await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /within webDir/);
 });
+test('native bridge compilation is explicit, while preparation consumes an existing bundle', async t => {
+ const packageJson = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
+ assert.match(packageJson.scripts['build:native'], /webpack .*--env native=true/);
+ assert.equal(packageJson.scripts.prepack, 'npm run build:native');
+
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-bridge-lifecycle-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const webDir = path.join(temp, 'web'); await fs.mkdir(webDir);
+ await fs.writeFile(path.join(webDir, 'index.html'), '<html><head></head></html>');
+ const configPath = path.join(temp, 'CoCreate.config.js');
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: {
+  appId: 'app.cocreate.bridge', name: 'Bridge', version: '1.0.0', webDir: './web', entry: 'index.html'
+ } }) + ';\n');
+ const missingBundle = path.join(temp, 'dist/native/CoCreate-apps.native.min.js');
+ await assert.rejects(prepareApp({ configPath, repoRoot: temp }), error => {
+  assert(error.message.includes(missingBundle));
+  assert.match(error.message, /npm run build:native/);
+  return true;
+ });
+
+ const explicitBundle = path.join(temp, 'explicit-native.js'); const bytes = Buffer.from('compiled native bridge fixture');
+ await fs.writeFile(explicitBundle, bytes);
+ const prepared = await prepareApp({ configPath, repoRoot: temp, bundlePath: explicitBundle });
+ assert.deepEqual(await fs.readFile(path.join(prepared.output, '_cocreate/apps.js')), bytes);
+ await assert.rejects(fs.access(missingBundle), { code: 'ENOENT' });
+});
 test('app preparation normalizes shared metadata and validates configured artwork paths', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-metadata-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  await fs.mkdir(path.join(temp, 'app', 'images'), { recursive: true });
@@ -138,6 +163,7 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  const argsLog = path.join(temp, 'gradle args.log'); const npmLog = path.join(temp, 'npm calls.log');
  const prepareLog = path.join(temp, 'prepare calls.log');
  const artworkLog = path.join(temp, 'artwork paths.log'); const artworkUsedLog = path.join(temp, 'gradle artwork paths.log');
+ await fs.writeFile(npmLog, '');
  const writeTool = async (name, body, destination = bin) => {
   const file = path.join(destination, name); await fs.writeFile(file, `#!/bin/sh\n${body}\n`); await fs.chmod(file, 0o755);
  };
@@ -172,7 +198,7 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  assert.match(path.basename(releaseArtwork), /^native-artwork\./);
  await assert.rejects(fs.stat(releaseArtwork), { code: 'ENOENT' });
  assert.deepEqual((await fs.readFile(artworkLog, 'utf8')).trim().split('\n'), (await fs.readFile(artworkUsedLog, 'utf8')).trim().split('\n'));
- assert.equal((await fs.readFile(npmLog, 'utf8')).trim().split('\n').length, 1);
+ assert.equal((await fs.readFile(npmLog, 'utf8')).trim(), '', 'ordinary Android packaging must not compile the native bridge');
  result = run('debug', { COCREATE_APPS_ASSETS: prepared, GRADLE_FAIL: '1' });
  assert.notEqual(result.status, 0);
  args = (await fs.readFile(argsLog)).toString().split('\0').filter(Boolean);
