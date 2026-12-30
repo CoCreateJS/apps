@@ -1,3 +1,10 @@
+# [3.2.0](https://github.com/CoCreateJS/apps/compare/v3.1.1...v3.2.0) (2026-12-30)
+
+
+### Features
+
+* simplify explicit native platform selection ([b4a40e6](https://github.com/CoCreateJS/apps/commit/b4a40e6b083be585ec5640ea53e4b3932798e487))
+
 ## [3.1.1](https://github.com/CoCreateJS/apps/compare/v3.1.0...v3.1.1) (2026-12-29)
 
 
