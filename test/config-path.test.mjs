@@ -101,16 +101,16 @@ test('preparation CLI rejects missing, malformed, and apps-less explicit configu
 	assert.match(result.stdout + result.stderr, /requires an apps object/);
 });
 
-test('platform dispatcher selects and propagates an explicit external configuration', async t => {
+test('platform dispatcher propagates an explicit external configuration without platform flags', async t => {
 	const temp = await fixture(t);
 	const app = path.join(temp, 'app with spaces');
 	await fs.mkdir(app);
 	const configPath = path.join(app, 'CoCreate.config.js');
 	const capture = path.join(temp, 'captured dispatch.json');
 	const fakeNpm = path.join(temp, 'mock npm.mjs');
-	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { platforms: { android: { enabled: true } } } })};\n`);
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.external' } })};\n`);
 	await fs.writeFile(fakeNpm, `import fs from 'node:fs'; fs.writeFileSync(process.env.DISPATCH_CAPTURE, JSON.stringify({ args: process.argv.slice(2), config: process.env.COCREATE_APPS_CONFIG, cwd: process.cwd() }));\n`);
-	const result = spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), 'build', '--config', configPath], {
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), 'build', 'android', '--config', configPath], {
 		cwd: temp,
 		env: { ...process.env, HOME: path.join(temp, 'empty home'), INIT_CWD: app, npm_execpath: fakeNpm, DISPATCH_CAPTURE: capture },
 		encoding: 'utf8'
@@ -120,6 +120,74 @@ test('platform dispatcher selects and propagates an explicit external configurat
 	assert.deepEqual(dispatched.args, ['run', 'apps:android:build']);
 	assert.equal(dispatched.config, configPath);
 	assert.equal(dispatched.cwd, root);
+});
+
+test('explicit platform builds ignore missing, empty, and legacy disabled platform settings', async t => {
+	const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-platform-selection-'));
+	try {
+		const configPath = path.join(temp, 'CoCreate.config.js');
+		const capture = path.join(temp, 'dispatch.json');
+		const fakeNpm = path.join(temp, 'mock npm.mjs');
+		await fs.writeFile(fakeNpm, `import fs from 'node:fs'; fs.writeFileSync(process.env.DISPATCH_CAPTURE, JSON.stringify(process.argv.slice(2)));\n`);
+		const cases = [
+			[{ appId: 'com.example.minimal' }, 'android'],
+			[{ appId: 'com.example.empty', platforms: {} }, 'windows'],
+			[{ appId: 'com.example.legacy', platforms: { ios: { enabled: false } } }, 'ios']
+		];
+		for (const [apps, target] of cases) {
+			await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps })};\n`);
+			const result = spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), 'build', target, '--config', configPath], {
+				cwd: temp,
+				env: { ...process.env, INIT_CWD: temp, npm_execpath: fakeNpm, DISPATCH_CAPTURE: capture },
+				encoding: 'utf8'
+			});
+			assert.equal(result.status, 0, result.stderr);
+			assert.deepEqual(JSON.parse(await fs.readFile(capture, 'utf8')), ['run', `apps:${target}:build`]);
+		}
+	} finally {
+		await fs.rm(temp, { recursive: true, force: true });
+	}
+});
+
+test('build rejects a missing, unknown, or multiple platform target', async t => {
+	const temp = await fixture(t);
+	const invocation = path.join(temp, 'app');
+	await fs.mkdir(invocation);
+	const run = args => spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), ...args], {
+		cwd: invocation,
+		env: { ...process.env, INIT_CWD: invocation, npm_execpath: path.join(temp, 'unused npm') },
+		encoding: 'utf8'
+	});
+	let result = run(['build']);
+	assert.equal(result.status, 2);
+	assert.match(result.stderr, /Build requires exactly one platform target/);
+	result = run(['build', 'linux']);
+	assert.equal(result.status, 2);
+	assert.match(result.stderr, /Unknown platform: linux/);
+	result = run(['build', 'android', 'windows']);
+	assert.equal(result.status, 2);
+	assert.match(result.stderr, /exactly one platform target/);
+});
+
+test('doctor without a target reports every platform and targeted doctor reports one', async t => {
+	const temp = await fixture(t);
+	const capture = path.join(temp, 'doctor dispatches.jsonl');
+	const fakeNpm = path.join(temp, 'mock npm.mjs');
+	await fs.writeFile(fakeNpm, `import fs from 'node:fs'; fs.appendFileSync(process.env.DISPATCH_CAPTURE, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
+	const run = args => spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), ...args], {
+		cwd: root,
+		env: { ...process.env, npm_execpath: fakeNpm, DISPATCH_CAPTURE: capture },
+		encoding: 'utf8'
+	});
+	const all = run(['doctor']);
+	assert.equal(all.status, 0, all.stderr);
+	assert.deepEqual((await fs.readFile(capture, 'utf8')).trim().split('\n').map(JSON.parse), [
+		['run', 'apps:android:doctor'], ['run', 'apps:ios:doctor'], ['run', 'apps:windows:doctor']
+	]);
+	await fs.writeFile(capture, '');
+	const selected = run(['doctor', 'windows']);
+	assert.equal(selected.status, 0, selected.stderr);
+	assert.deepEqual((await fs.readFile(capture, 'utf8')).trim().split('\n').map(JSON.parse), [['run', 'apps:windows:doctor']]);
 });
 
 test('iOS config-based path metadata uses the selected external configuration', async t => {

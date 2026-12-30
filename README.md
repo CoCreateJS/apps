@@ -65,17 +65,12 @@ module.exports = {
 			"java.lang.Math", "java.lang.Math.max",
 			"NSString", "NSString.stringWithString:",
 			"System.Math", "System.Math.Max"
-		],
-		platforms: {
-			android: { enabled: true },
-			ios: { enabled: false },
-			windows: { enabled: true }
-		}
+		]
 	}
 };
 ```
 
-Capabilities describe native execute routes; `platforms.*.enabled` selects platform build work. Native authorization is separate and defaults to an empty set. Wildcards are not supported. Preparation copies the web assets and writes the configured capabilities and authorization into prepared `app.json`; it does not enable an evaluator operation by itself.
+Capabilities describe native execute routes. Build commands select one platform explicitly; the optional `apps.platforms` object is reserved for platform-specific settings and does not select builds. Native authorization is separate and defaults to an empty set. Wildcards are not supported. Preparation copies the web assets and writes the configured capabilities and authorization into prepared `app.json`; it does not enable an evaluator operation by itself.
 
 ## Browser and native entries
 
@@ -102,7 +97,7 @@ npm test                      # Apps regression suite
 
 `apps:prepare` copies the configured web assets to `build/<appId>/web`, inserts the native bootstrap, preserves the web manifest and artwork files, and writes prepared `app.json` metadata and an asset digest. Artwork is supplied by the web application and consumed by platform packaging; Apps does not generate or resize it. See [asset-generation.md](asset-generation.md) for the cross-platform resource requirements, historical inventory, selection behavior, and store assets.
 
-Run `npm run apps:setup`, `npm run apps:doctor`, or `npm run apps:build` for enabled platforms. Platform-specific commands and environment requirements are in [scripts/README.md](scripts/README.md). Native hosts and build scripts exist, but portable checks are not a substitute for each platform's runtime validation.
+Run `npm run apps:setup -- android|windows|ios` to set up one platform, `npm run apps:doctor` to inspect all platforms, or `npm run apps:build -- android|windows|ios` to build one platform. Platform-specific commands and environment requirements are in [scripts/README.md](scripts/README.md). Native hosts and build scripts exist, but portable checks are not a substitute for each platform's runtime validation.
 
 ## Validation status and limitations
 

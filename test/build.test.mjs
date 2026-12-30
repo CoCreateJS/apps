@@ -672,7 +672,7 @@ else products="$derived/Build/Products/$configuration-$sdk/CoCreateApps.app"; mk
  assert.notEqual(missingIpa.status, 0); assert.match(missingIpa.stderr, /Expected one IPA from this export; found 0/);
 });
 
-test('native platform dispatcher forwards iOS destination and configuration while preserving the default command', { skip: process.platform === 'win32' }, async t => {
+test('native platform dispatcher forwards the explicit iOS target, destination, and configuration', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-dispatch-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  const capture = path.join(temp, 'npm-args'); const npm = path.join(temp, 'npm-mock.mjs');
  await fs.writeFile(npm, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2)));`);
@@ -812,7 +812,7 @@ test('Xcode target compiles configuration, packages assets, and wires configured
  assert.match(host, /NativeRequests\(capabilities: capabilities, executor: executor\)/);
  const demo = createRequire(import.meta.url)(path.join(root, 'CoCreate.config.js'));
  assert.deepEqual(demo.apps.capabilities, ['apps.android', 'apps.ios', 'apps.windows']);
- assert.equal(demo.apps.platforms.ios.enabled, false, 'runtime capability does not select iOS for default builds');
+ assert.equal(demo.apps.platforms, undefined, 'the demo configuration does not need platform build-selection flags');
  assert.deepEqual(demo.apps.nativeAuthorization.slice(-3), [
   'NSString', 'NSString.stringWithString:', 'NSString.length'
  ]);

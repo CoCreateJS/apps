@@ -33,7 +33,7 @@ Android uses a trusted MessagePort handshake. Windows WebView2 uses a per-docume
 
 ## Capabilities and native authorization
 
-`apps.capabilities` declares which platform execute routes are available to the application. `apps.platforms.<name>.enabled` selects build tasks; these settings are separate. The prepared `app.json` carries application identity, capabilities, allowed origins, native authorization, and web asset metadata to the platform host.
+`apps.capabilities` declares which platform execute routes are available to the application. Build commands explicitly select one platform; optional `apps.platforms` settings do not select builds. The prepared `app.json` carries application identity, capabilities, allowed origins, native authorization, and web asset metadata to the platform host.
 
 Native authorization is default-deny and contains exact class/type and member names. Each native evaluator checks authorization during native resolution and invocation, including chained values. A supported transport capability alone does not authorize a native member. The evaluator grammar is shared across platforms where supported, but reflection, type conversion, UI dispatch, and platform APIs remain implementation-specific.
 

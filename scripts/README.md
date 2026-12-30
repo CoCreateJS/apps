@@ -4,9 +4,9 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 
 | Command | Purpose |
 | --- | --- |
-| `apps:setup` | Set up enabled native platforms. |
-| `apps:doctor` | Diagnose enabled native platforms. |
-| `apps:build` | Build enabled native platforms. |
+| `apps:setup -- <platform>` | Set up one explicitly selected platform. |
+| `apps:doctor [-- <platform>]` | Diagnose all platforms, or one selected platform. |
+| `apps:build -- <platform>` | Build exactly one explicitly selected platform. |
 | `cocreate-apps` | Invoke `prepare`, `build`, or `doctor` from an application directory. |
 | `build:native` | Compile the Apps native bridge; npm runs it through `prepack` before packaging. |
 | `apps:prepare` | Stage the configured app assets using the compiled native bridge. |
@@ -24,7 +24,7 @@ Run package commands with `npm run <command>` or `yarn <command>` from the repos
 | `apps:windows:build:debug` | Build and launch the Windows app in Debug. |
 | `apps:windows:build` | Package the Windows app as an unsigned MSIX. |
 
-Application settings are resolved through `@cocreate/config` using the `apps` property in `CoCreate.config.js`, global configuration and environment values. Preparation and platform dispatch request required settings through Config's prompting interface. Configure `apps.platforms` with per-platform `enabled` flags. Pass an explicit target (for example, `npm run apps:setup -- android`) to override platform selection.
+Application settings are resolved through `@cocreate/config` using the `apps` property in `CoCreate.config.js`, global configuration and environment values. Preparation and platform dispatch request required settings through Config's prompting interface. `apps.platforms` is optional and may contain platform-specific settings; it does not control platform selection. `apps build` and `apps setup` require exactly one target (`android`, `windows`, or `ios`). `apps doctor` without a target reports all three platforms, while `apps doctor <platform>` reports one.
 
 In a consuming application, add `"apps": "cocreate-apps"` to its npm scripts, then run `npm run apps -- prepare`, `npm run apps -- build android`, or `npm run apps -- doctor`. The executable forwards preparation options and platform selection to the existing Apps scripts.
 

@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import Config from '@cocreate/config';
 import { resolveAppConfigPath } from './config-path.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const platforms = ['android', 'ios', 'windows'];
 const actions = ['setup', 'doctor', 'build'];
+const usage = 'Usage: platform.mjs setup <platform>|doctor [platform]|build <platform> [device|simulator [Debug|Release]] [--config <path>]';
 
 const args = process.argv.slice(2);
 let requestedConfig;
@@ -21,31 +21,25 @@ for (let index = 0; index < args.length; index++) {
 		invocationArgs.push(args[index]);
 	}
 }
-const configPath = resolveAppConfigPath(requestedConfig, { repoRoot: root });
 const [action, target, ...extra] = invocationArgs;
 const iosBuildArgs = action === 'build' && target === 'ios' &&
 	((extra.length === 0) || (['device', 'simulator'].includes(extra[0]) && (extra.length === 1 || (extra.length === 2 && ['Debug', 'Release'].includes(extra[1])))));
-if (!actions.includes(action) || (target && !platforms.includes(target)) || (extra.length && !iosBuildArgs)) {
-	console.error('Usage: node scripts/platform.mjs setup|doctor|build [android|ios|windows] [device|simulator [Debug|Release]] [--config <application-config-path>]');
+
+function fail(message) {
+	console.error(`${message}\n${usage}`);
 	process.exit(2);
 }
 
-let selected = [target];
-if (!target) {
-	const { apps } = await Config.prompt({
-		'apps.platforms': ''
-	}, true, true, configPath);
-	const configured = apps?.platforms;
-	if (!configured || typeof configured !== 'object' || Array.isArray(configured)) {
-		console.error('CoCreate configuration requires an apps.platforms object.');
-		process.exit(2);
-	}
-	selected = platforms.filter(platform => configured[platform]?.enabled === true);
-	if (!selected.length) {
-		console.error('No native platforms enabled in apps.platforms.');
-		process.exit(2);
-	}
-}
+if (!actions.includes(action)) fail('Choose setup, doctor, or build.');
+if (target && !platforms.includes(target)) fail(`Unknown platform: ${target}`);
+if (action === 'build' && !target) fail('Build requires exactly one platform target.');
+if (action === 'setup' && !target) fail('Setup requires exactly one platform target.');
+if (action === 'doctor' && extra.length) fail('Doctor accepts at most one platform target.');
+if (action === 'setup' && extra.length) fail('Setup accepts exactly one platform target.');
+if (action === 'build' && extra.length && !iosBuildArgs) fail('Build accepts exactly one platform target; only iOS also accepts a destination and configuration.');
+
+const configPath = resolveAppConfigPath(requestedConfig, { repoRoot: root });
+const selected = target ? [target] : platforms;
 const npm = process.env.npm_execpath;
 if (!npm) {
 	console.error('Run this dispatcher through npm or yarn.');
