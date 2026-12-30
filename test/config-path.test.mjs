@@ -66,6 +66,73 @@ test('distribution path CLI reads the selected external config and reports inval
 	assert.match(result.stderr, /apps\.output must be a nonempty filesystem path string/);
 });
 
+test('application-root CLI uses shared default, explicit, environment, and invocation configuration selection', async t => {
+	const temp = await fixture(t, 'application root cli');
+	const appRoot = path.join(temp, 'application with spaces');
+	const explicitRoot = path.join(appRoot, 'explicit config');
+	const environmentRoot = path.join(temp, 'environment config');
+	const packageConfig = path.join(root, 'CoCreate.config.js');
+	const cli = path.join(root, 'scripts/config-path.mjs');
+	const configAt = async directory => {
+		await fs.mkdir(directory, { recursive: true });
+		const configPath = path.join(directory, 'CoCreate.config.js');
+		await fs.writeFile(configPath, 'module.exports = {};\n');
+		return configPath;
+	};
+	const appConfig = await configAt(appRoot);
+	const explicitConfig = await configAt(explicitRoot);
+	const environmentConfig = await configAt(environmentRoot);
+	const cleanEnv = () => {
+		const env = { ...process.env };
+		delete env.INIT_CWD;
+		delete env.COCREATE_APPS_CONFIG;
+		return env;
+	};
+	const run = (args, cwd, env = {}) => spawnSync(process.execPath, [cli, ...args], {
+		cwd, env: { ...cleanEnv(), ...env }, encoding: 'utf8'
+	});
+
+	let result = run(['--app-root'], appRoot);
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), appRoot);
+
+	result = run(['--app-root'], root, { INIT_CWD: appRoot });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), appRoot, 'package-directory invocation uses INIT_CWD application config');
+
+	const relativeConfig = path.relative(appRoot, explicitConfig);
+	result = run(['--app-root', '--config', relativeConfig], appRoot);
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), explicitRoot);
+
+	result = run(['--app-root', '--config', explicitConfig], root);
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), explicitRoot, 'absolute explicit config path is resolved from the config file');
+
+	result = run(['--app-root'], root, { COCREATE_APPS_CONFIG: environmentConfig });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), environmentRoot);
+
+	result = run(['--app-root', '--config', explicitConfig], root, { COCREATE_APPS_CONFIG: environmentConfig });
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), explicitRoot, 'explicit config takes precedence over COCREATE_APPS_CONFIG');
+
+	result = run(['--app-root', '--config', path.join(temp, 'missing config.js')], root);
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /Selected application configuration does not exist/);
+
+	result = run(['--app-root', '--config', temp], root);
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /Selected application configuration is not a file/);
+
+	result = run(['--app-root', '--config', ''], root);
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /must be nonempty/);
+
+	assert.equal(await fs.stat(packageConfig).then(stat => stat.isFile()), true, 'Apps demo config remains available as fallback');
+	assert.equal(appConfig, path.join(appRoot, 'CoCreate.config.js'));
+});
+
 test('external preparation resolves app-relative paths from an unrelated invocation directory', async t => {
 	const temp = await fixture(t);
 	const app = path.join(temp, 'external app with spaces');

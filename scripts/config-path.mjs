@@ -72,7 +72,10 @@ export function resolveAppVersion(config, configPath) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	try {
 		const args = process.argv.slice(2);
-		if (args[0] === '--distribution') {
+		if (args[0] === '--app-root') {
+			if (args.length !== 1 && (args.length !== 3 || args[1] !== '--config')) throw new Error('Usage: config-path.mjs --app-root [--config <application-config-path>]');
+			console.log(resolveAppPaths(args[2], { packageRoot: defaultPackageRoot }).appRoot);
+		} else if (args[0] === '--distribution') {
 			if (args.length !== 2 || !Object.hasOwn(distributionOverrides, args[1])) throw new Error('Usage: config-path.mjs --distribution <android|windows|ios>');
 			const { default: Config } = await import('@cocreate/config');
 			const appPaths = resolveAppPaths(undefined, { packageRoot: defaultPackageRoot });
