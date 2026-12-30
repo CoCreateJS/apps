@@ -1,3 +1,10 @@
+## [3.3.1](https://github.com/CoCreateJS/apps/compare/v3.3.0...v3.3.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* normalize Windows application path resolution ([dc64f30](https://github.com/CoCreateJS/apps/commit/dc64f3040630f9284f40184db76e06b66b5c5640))
+
 # [3.3.0](https://github.com/CoCreateJS/apps/compare/v3.2.0...v3.3.0) (2026-12-30)
 
 
