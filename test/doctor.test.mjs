@@ -229,6 +229,40 @@ test('Windows doctor reports the package template and application-owned workspac
 	assert.equal(report.windows.workspaceExists, false);
 });
 
+test('all platform doctors report apps.output while preserving platform-specific distribution overrides', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-configured-dist-doctor-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const configured = { ...app, output: '../releases' };
+	const reports = [
+		collectAndroidDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
+		collectWindowsDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
+		collectIOSDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() })
+	];
+	for (const [index, platform] of ['android', 'windows', 'ios'].entries()) {
+		const expected = path.join(path.dirname(appRoot), 'releases', platform);
+		assert.equal(reports[index].paths.distribution.path, expected);
+		assert.equal(reports[index].distributionDirectory, expected);
+		assert.equal(fsSync.existsSync(expected), false, 'doctor must not create configured output paths');
+	}
+	const override = path.join(appRoot, 'release override');
+	const report = collectWindowsDiagnostics({ appRoot, app: configured, host: 'linux', env: { COCREATE_WINDOWS_DIST_DIR: override }, run: successfulTools() });
+	assert.equal(report.distributionDirectory, override);
+	assert.equal(fsSync.existsSync(override), false);
+});
+
+test('invalid apps.output produces a descriptive doctor diagnostic', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-invalid-dist-doctor-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.writeFile(configPath, 'module.exports = { apps: { appId: "com.example.invalidoutput", output: 42 } };\n');
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/doctor.mjs'), 'android'], {
+		cwd: appRoot, env: { ...process.env, COCREATE_APPS_CONFIG: configPath }, encoding: 'utf8'
+	});
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /Apps doctor failed: apps\.output must be a nonempty filesystem path string/);
+	assert.equal(fsSync.existsSync(path.join(appRoot, 'dist')), false);
+});
+
 test('platform diagnostics report package and external application ownership with overrides without creating paths', async t => {
 	const packageRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-package-'));
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-consumer-'));

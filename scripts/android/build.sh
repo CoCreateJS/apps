@@ -51,9 +51,8 @@ COCREATE_APPS_ASSETS="$(cd -- "$COCREATE_APPS_ASSETS" && pwd -P)"
 
 APP_ID="$(node -e 'const app = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (typeof app.appId !== "string" || !/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(app.appId)) throw new Error("Prepared app.json has an invalid appId."); process.stdout.write(app.appId)' "$COCREATE_APPS_ASSETS/app.json")"
 BUILD_WORKSPACE="${COCREATE_ANDROID_BUILD_DIR:-$APP_ROOT/build/$APP_ID/android}"
-DIST_DIRECTORY="${COCREATE_ANDROID_DIST_DIR:-$APP_ROOT/dist/android}"
+DIST_DIRECTORY="$(node "$REPO_ROOT/scripts/config-path.mjs" --distribution android)"
 if [[ "$BUILD_WORKSPACE" != /* ]]; then BUILD_WORKSPACE="$APP_ROOT/$BUILD_WORKSPACE"; fi
-if [[ "$DIST_DIRECTORY" != /* ]]; then DIST_DIRECTORY="$APP_ROOT/$DIST_DIRECTORY"; fi
 node "$REPO_ROOT/scripts/stage-template.mjs" "$ANDROID_PROJECT" "$BUILD_WORKSPACE"
 
 mkdir -p -- "$BUILD_WORKSPACE/app/build/generated"

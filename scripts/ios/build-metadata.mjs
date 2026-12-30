@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveAppPaths, resolveAppVersion } from '../config-path.mjs';
+import { resolveAppPaths, resolveAppVersion, resolveAppDistributionPath } from '../config-path.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -93,17 +93,18 @@ function createIOSBuildPaths(app, { action = 'simulator', buildNumber, configura
 	};
 }
 
-function configuredBuildPaths(app, action, buildNumber, configuration, runId = 'local', remoteRoot = root) {
+function configuredBuildPaths(app, action, buildNumber, configuration, runId = 'local', remoteRoot = root, configured = {}) {
 	const remoteBuild = process.env.COCREATE_IOS_REMOTE_BUILD === '1';
-	const appPaths = remoteBuild ? undefined : resolveAppPaths(process.env.COCREATE_APPS_CONFIG, { packageRoot: root });
+	const appPaths = remoteBuild ? undefined : (configured.appPaths || resolveAppPaths(process.env.COCREATE_APPS_CONFIG, { packageRoot: root }));
 	const appRoot = appPaths?.appRoot;
 	const resolveOverride = (value, fallback) => value ? path.resolve(appRoot || root, value) : fallback;
 	const workspaceRoot = process.env.COCREATE_IOS_BUILD_DIR
 		? resolveOverride(process.env.COCREATE_IOS_BUILD_DIR, undefined)
 		: (appRoot && path.join(appRoot, 'build', app.appId, 'ios'));
-	const distributionDirectory = remoteBuild
-		? resolveOverride(process.env.COCREATE_IOS_DIST_DIR, path.join(root, 'dist'))
-		: resolveOverride(process.env.COCREATE_IOS_DIST_DIR, path.join(appRoot || root, 'dist', ...(appRoot ? ['ios'] : [])));
+	const distributionDirectory = resolveAppDistributionPath(configured.apps || app, 'ios', {
+		appRoot: appRoot || root,
+		override: process.env.COCREATE_IOS_DIST_DIR
+	});
 	return createIOSBuildPaths(app, { action, buildNumber, configuration, runId, remoteRoot, appRoot, workspaceRoot, distributionDirectory });
 }
 
@@ -112,7 +113,8 @@ async function writeIOSBuildSettings(manifestPath, { action = 'simulator', build
 	const app = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
 	await resolveLocalEntry(assetsPath, app.entry);
 	const settings = createIOSBuildSettings(app, { action, buildNumber, configuration, signing });
-	const paths = configuredBuildPaths(app, action, buildNumber, configuration);
+	const configured = process.env.COCREATE_IOS_REMOTE_BUILD === '1' ? {} : await loadConfiguredApp(undefined, true);
+	const paths = configuredBuildPaths(app, action, buildNumber, configuration, 'local', root, configured);
 	settings.COCREATE_APPS_ASSETS = assetsPath;
 	settings.COCREATE_IOS_BUILD_ROOT = paths.buildRoot;
 	settings.COCREATE_IOS_ASSET_CATALOG = paths.assetCatalogPath;
@@ -127,11 +129,14 @@ async function writeIOSBuildSettings(manifestPath, { action = 'simulator', build
 	return output;
 }
 
-async function loadConfiguredApp(configPath) {
+async function loadConfiguredApp(configPath, allowMissingApps = false) {
 	const { default: Config } = await import('@cocreate/config');
 	const appPaths = resolveAppPaths(configPath, { packageRoot: root });
 	const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
-	if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('CoCreate configuration requires an apps object.');
+	if (!apps || typeof apps !== 'object' || Array.isArray(apps)) {
+		if (!allowMissingApps) throw new Error('CoCreate configuration requires an apps object.');
+		return { apps: {}, appPaths };
+	}
 	return { apps: { ...apps, version: resolveAppVersion(apps, appPaths.configPath) }, appPaths };
 }
 
@@ -166,13 +171,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 			for (const [key, value] of Object.entries(settings)) process.stdout.write(`${key}=${value}\0`);
 		} else if (process.argv[2] === '--paths-config') {
 			const [action, buildNumber, runId, remoteRoot, configuration] = process.argv.slice(3);
-			const { apps } = await loadConfiguredApp();
-			const paths = configuredBuildPaths(apps, action, buildNumber, configuration, runId, remoteRoot || root);
+			const configured = await loadConfiguredApp();
+			const paths = configuredBuildPaths(configured.apps, action, buildNumber, configuration, runId, remoteRoot || root, configured);
 			console.log(JSON.stringify(paths));
 		} else if (process.argv[2] === '--paths') {
 			const [manifestPath, action, buildNumber, runId, remoteRoot, configuration] = process.argv.slice(3);
 			const app = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-			const paths = configuredBuildPaths(app, action, buildNumber, configuration, runId, remoteRoot || root);
+			const configured = process.env.COCREATE_IOS_REMOTE_BUILD === '1' ? {} : await loadConfiguredApp(undefined, true);
+			const paths = configuredBuildPaths(app, action, buildNumber, configuration, runId, remoteRoot || root, configured);
 			console.log(JSON.stringify(paths));
 		} else {
 			const [manifestPath, action, buildNumber, configuration] = process.argv.slice(2);

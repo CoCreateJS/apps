@@ -3,6 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const defaultPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const distributionOverrides = {
+	android: 'COCREATE_ANDROID_DIST_DIR',
+	windows: 'COCREATE_WINDOWS_DIST_DIR',
+	ios: 'COCREATE_IOS_DIST_DIR'
+};
 
 export function resolveAppConfigPath(configPath, { packageRoot, repoRoot, cwd = process.env.INIT_CWD || process.cwd() } = {}) {
 	const appsPackageRoot = path.resolve(packageRoot ?? repoRoot ?? defaultPackageRoot);
@@ -34,6 +39,21 @@ export function resolveAppPaths(configPath, options = {}) {
 	};
 }
 
+export function resolveAppDistributionPath(app, platform, { appRoot = process.cwd(), override } = {}) {
+	if (!Object.hasOwn(distributionOverrides, platform)) throw new Error(`Unsupported distribution platform: ${platform}.`);
+	const root = path.resolve(appRoot);
+	const configuredOutput = app?.output;
+	if (configuredOutput !== undefined && (typeof configuredOutput !== 'string' || !configuredOutput.trim() || /[\u0000-\u001f\u007f]/.test(configuredOutput)))
+		throw new Error('apps.output must be a nonempty filesystem path string.');
+	const outputRoot = path.resolve(root, configuredOutput ?? './dist');
+	if (override !== undefined && override !== '') {
+		if (typeof override !== 'string' || !override.trim() || /[\u0000-\u001f\u007f]/.test(override))
+			throw new Error(`${distributionOverrides[platform]} must be a nonempty filesystem path string.`);
+		return path.resolve(root, override);
+	}
+	return path.join(outputRoot, platform);
+}
+
 export function resolveAppVersion(config, configPath) {
 	let version = config.version;
 	if (version === undefined) {
@@ -52,8 +72,17 @@ export function resolveAppVersion(config, configPath) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
 	try {
 		const args = process.argv.slice(2);
-		if (args.length && (args.length !== 2 || args[0] !== '--config')) throw new Error('Usage: config-path.mjs [--config <application-config-path>]');
-		console.log(resolveAppConfigPath(args[1]));
+		if (args[0] === '--distribution') {
+			if (args.length !== 2 || !Object.hasOwn(distributionOverrides, args[1])) throw new Error('Usage: config-path.mjs --distribution <android|windows|ios>');
+			const { default: Config } = await import('@cocreate/config');
+			const appPaths = resolveAppPaths(undefined, { packageRoot: defaultPackageRoot });
+			const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
+			if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('CoCreate configuration requires an apps object.');
+			console.log(resolveAppDistributionPath(apps, args[1], { appRoot: appPaths.appRoot, override: process.env[distributionOverrides[args[1]]] }));
+		} else {
+			if (args.length && (args.length !== 2 || args[0] !== '--config')) throw new Error('Usage: config-path.mjs [--config <application-config-path>]');
+			console.log(resolveAppConfigPath(args[1]));
+		}
 	} catch (error) {
 		console.error(`Apps configuration selection failed: ${error.message}`);
 		process.exitCode = 1;
