@@ -43,8 +43,12 @@ try {
     $metadataOutput = & node scripts/windows/package-metadata.mjs (Join-Path $env:CoCreateWebDir "app.json") $Architecture $Configuration
     if ($LASTEXITCODE -ne 0) { throw "Windows package identity or version validation failed." }
     $packageMetadata = $metadataOutput | ConvertFrom-Json
-    $appRoot = (& node --input-type=module -e 'import { pathToFileURL } from "node:url"; const { resolveAppPaths } = await import(pathToFileURL(process.argv[2])); console.log(resolveAppPaths(process.argv[3], { packageRoot: process.argv[4] }).appRoot)' _resolve_app_paths (Join-Path $repoRoot "scripts/config-path.mjs") $configPath $repoRoot).Trim()
+    $appRootOutput = & node (Join-Path $repoRoot "scripts/config-path.mjs") --app-root --config $configPath
     if ($LASTEXITCODE -ne 0) { throw "Application path resolution failed." }
+    if ($null -eq $appRootOutput) { throw "Application path resolution returned no path." }
+    $appRoot = [string]($appRootOutput | Select-Object -Last 1)
+    if ([string]::IsNullOrWhiteSpace($appRoot)) { throw "Application path resolution returned no path." }
+    $appRoot = $appRoot.Trim()
     $buildRoot = $env:COCREATE_WINDOWS_BUILD_DIR
     if (-not $buildRoot) { $buildRoot = Join-Path $appRoot "build/$($packageMetadata.appId)/windows" }
     elseif (-not [System.IO.Path]::IsPathRooted($buildRoot)) { $buildRoot = Join-Path $appRoot $buildRoot }

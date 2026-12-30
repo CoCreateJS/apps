@@ -138,10 +138,14 @@ test('Windows packaging consumes validated metadata, preserves identity and writ
  assert.match(build, /COCREATE_WINDOWS_BUILD_DIR/);
 	assert.match(build, /--distribution windows/);
  assert.match(build, /scripts\/stage-template\.mjs/);
- assert.match(build, /resolveAppPaths/);
  assert.match(build, /prepare-artwork\.mjs/);
  assert.match(build, /prepare-package\.ps1/);
 	assert.match(build, /scripts\/config-path\.mjs/);
+	assert.match(build, /--app-root --config \$configPath/);
+	assert.doesNotMatch(build, /node --input-type=module -e/);
+	const appRootResolution = build.slice(build.indexOf('$appRootOutput = & node'), build.indexOf('$buildRoot = $env:COCREATE_WINDOWS_BUILD_DIR'));
+	assert.ok(appRootResolution.indexOf('$LASTEXITCODE -ne 0') < appRootResolution.indexOf('$appRoot = $appRoot.Trim()'));
+	assert.match(appRootResolution, /Application path resolution returned no path/);
  assert.match(build, /packageMetadata\.fileName/);
  assert.match(build, /& winapp run \$project\.FullName -c \$Configuration --arch \$Architecture/);
  assert.match(build, /& winapp pack \$project\.FullName -c \$Configuration --arch \$Architecture --no-sign --output \$outputPath/);
