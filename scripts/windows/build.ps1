@@ -49,9 +49,8 @@ try {
     if (-not $buildRoot) { $buildRoot = Join-Path $appRoot "build/$($packageMetadata.appId)/windows" }
     elseif (-not [System.IO.Path]::IsPathRooted($buildRoot)) { $buildRoot = Join-Path $appRoot $buildRoot }
     $packageDir = Join-Path (Join-Path $buildRoot $Architecture) $Configuration
-    $distributionDirectory = $env:COCREATE_WINDOWS_DIST_DIR
-    if (-not $distributionDirectory) { $distributionDirectory = Join-Path $appRoot "dist/windows" }
-    elseif (-not [System.IO.Path]::IsPathRooted($distributionDirectory)) { $distributionDirectory = Join-Path $appRoot $distributionDirectory }
+    $distributionDirectory = (& node (Join-Path $repoRoot "scripts/config-path.mjs") --distribution windows).Trim()
+    if ($LASTEXITCODE -ne 0) { throw "Windows distribution path resolution failed." }
     $sourceDir = $project.DirectoryName
     & node (Join-Path $repoRoot "scripts/stage-template.mjs") $sourceDir $packageDir --exclude-dir .vs
     if ($LASTEXITCODE -ne 0) { throw "Windows project template staging failed." }

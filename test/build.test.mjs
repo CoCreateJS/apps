@@ -136,12 +136,12 @@ test('Windows packaging consumes validated metadata, preserves identity and writ
  const prepare = await fs.readFile(path.join(root, 'scripts/windows/prepare-package.ps1'), 'utf8');
  assert.match(build, /package-metadata\.mjs/);
  assert.match(build, /COCREATE_WINDOWS_BUILD_DIR/);
- assert.match(build, /COCREATE_WINDOWS_DIST_DIR/);
+	assert.match(build, /--distribution windows/);
  assert.match(build, /scripts\/stage-template\.mjs/);
  assert.match(build, /resolveAppPaths/);
  assert.match(build, /prepare-artwork\.mjs/);
  assert.match(build, /prepare-package\.ps1/);
- assert.match(build, /Join-Path \$appRoot "dist\/windows"/);
+	assert.match(build, /scripts\/config-path\.mjs/);
  assert.match(build, /packageMetadata\.fileName/);
  assert.match(build, /& winapp run \$project\.FullName -c \$Configuration --arch \$Architecture/);
  assert.match(build, /& winapp pack \$project\.FullName -c \$Configuration --arch \$Architecture --no-sign --output \$outputPath/);
@@ -194,10 +194,11 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  const scriptDir = path.join(repo, 'scripts/android');
  const configPath = path.join(application, 'CoCreate.config.js');
  await fs.mkdir(bin, { recursive: true }); await fs.mkdir(path.join(javaHome, 'bin'), { recursive: true });
- await fs.mkdir(path.dirname(configPath), { recursive: true }); await fs.writeFile(configPath, 'module.exports = { apps: { appId: "app.cocreate.test" } };\n');
+ await fs.mkdir(path.dirname(configPath), { recursive: true }); await fs.writeFile(configPath, 'module.exports = { apps: { appId: "app.cocreate.test", output: "./releases" } };\n');
  await fs.mkdir(prepared, { recursive: true }); await fs.writeFile(path.join(prepared, 'app.json'), JSON.stringify({ appId: 'app.cocreate.test', version: '1.0.0' }));
  await fs.mkdir(preparedRelative, { recursive: true }); await fs.writeFile(path.join(preparedRelative, 'app.json'), JSON.stringify({ appId: 'app.cocreate.test', version: '1.0.0' }));
  await fs.mkdir(android, { recursive: true }); await fs.mkdir(scriptDir, { recursive: true });
+ await fs.symlink(path.join(root, 'node_modules'), path.join(repo, 'node_modules'), 'dir');
  await fs.copyFile(path.join(root, 'scripts/android/build.sh'), path.join(scriptDir, 'build.sh'));
  await fs.copyFile(path.join(root, 'scripts/android/env.sh'), path.join(scriptDir, 'env.sh'));
  await fs.copyFile(path.join(root, 'scripts/config-path.mjs'), path.join(repo, 'scripts/config-path.mjs'));
@@ -246,7 +247,7 @@ test('Android build forwards prepared assets and isolated generated artwork to G
 	assert.equal(await fs.readFile(path.join(workspace, 'app/src/main/java/com/example/Main.java'), 'utf8'), 'class Main {}\n');
 	await assert.rejects(fs.access(path.join(workspace, '.gradle/cache/package-only')));
 	await assert.rejects(fs.access(path.join(workspace, 'app/build/package-only')));
-	assert.equal(await fs.readFile(path.join(application, 'dist/android/app-debug.apk'), 'utf8'), 'apk');
+	assert.equal(await fs.readFile(path.join(application, 'releases/android/app-debug.apk'), 'utf8'), 'apk');
 	await fs.mkdir(path.join(workspace, '.gradle/cache'), { recursive: true }); await fs.writeFile(path.join(workspace, '.gradle/cache/app-owned'), 'keep');
 	await fs.writeFile(path.join(workspace, 'app/src/main/java/com/example/Obsolete.java'), 'stale');
 	await fs.rm(path.join(android, 'app/src/main/java/com/example/Obsolete.java'));
@@ -265,7 +266,7 @@ test('Android build forwards prepared assets and isolated generated artwork to G
 	assert.equal(await fs.readFile(path.join(workspace, 'app/src/main/java/com/example/Main.java'), 'utf8'), 'class Main { /* current */ }\n');
 	await assert.rejects(fs.access(path.join(workspace, 'app/src/main/java/com/example/Obsolete.java')));
 	assert.equal(await fs.readFile(path.join(workspace, '.gradle/cache/app-owned'), 'utf8'), 'keep');
-	assert.equal(await fs.readFile(path.join(application, 'dist/android/app-release.aab'), 'utf8'), 'aab');
+	assert.equal(await fs.readFile(path.join(application, 'releases/android/app-release.aab'), 'utf8'), 'aab');
  assert.match(path.basename(releaseArtwork), /^native-artwork\./);
  await assert.rejects(fs.stat(releaseArtwork), { code: 'ENOENT' });
  assert.deepEqual((await fs.readFile(artworkLog, 'utf8')).trim().split('\n'), (await fs.readFile(artworkUsedLog, 'utf8')).trim().split('\n'));
@@ -692,8 +693,10 @@ test('installed-package remote iOS build stages only toolchain and prepared asse
  const packageRoot = path.join(temp, 'installed package'); const appRoot = path.join(temp, 'consumer app'); const remoteRoot = path.join(temp, 'remote Mac workspace');
  const assets = path.join(appRoot, 'build/assets fixture'); const configPath = path.join(appRoot, 'CoCreate.config.js'); const bin = path.join(temp, 'bin');
  await fs.mkdir(bin, { recursive: true }); await fs.mkdir(assets, { recursive: true });
+ await fs.mkdir(packageRoot, { recursive: true });
+ await fs.symlink(path.join(root, 'node_modules'), path.join(packageRoot, 'node_modules'), 'dir');
  const app = { appId: `com.example.remote-${randomUUID().replaceAll('-', '')}`, name: 'Remote', version: '1.0.0', entry: 'index.html', icon: 'icon.png' };
- await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: app }) + ';\n');
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: { ...app, output: './releases' } }) + ';\n');
  await fs.writeFile(path.join(assets, 'index.html'), '<html><head></head></html>');
  const png = Buffer.alloc(33); Buffer.from([137,80,78,71,13,10,26,10]).copy(png); png.writeUInt32BE(13, 8); png.write('IHDR', 12, 'ascii'); png.writeUInt32BE(1024, 16); png.writeUInt32BE(1024, 20); await fs.writeFile(path.join(assets, 'icon.png'), png);
  await fs.mkdir(path.join(assets, '_cocreate')); await fs.writeFile(path.join(assets, '_cocreate/apps.js'), 'native bridge fixture');
@@ -705,7 +708,7 @@ test('installed-package remote iOS build stages only toolchain and prepared asse
  await fs.mkdir(path.join(packageRoot, 'src/native'), { recursive: true }); await fs.cp(path.join(root, 'src/native/ios'), path.join(packageRoot, 'src/native/ios'), { recursive: true, preserveTimestamps: true });
  await fs.writeFile(path.join(packageRoot, 'package.json'), JSON.stringify({ version: '3.0.2' }));
  assert.equal(await fs.stat(path.join(packageRoot, '.git')).then(() => true, () => false), false);
- assert.equal(await fs.stat(path.join(packageRoot, 'node_modules')).then(() => true, () => false), false);
+ assert.equal(await fs.stat(path.join(packageRoot, 'node_modules')).then(() => true, () => false), true, 'installed package dependencies are available to local metadata resolution');
  const rsyncLog = path.join(temp, 'rsync log'); const sshLog = path.join(temp, 'ssh log'); const inventoryLog = path.join(temp, 'transfer inventory'); const gitLog = path.join(temp, 'git invocation');
  const writeCommand = async (name, body) => { const file = path.join(bin, name); await fs.writeFile(file, `#!/usr/bin/env bash\nset -e\n${body}\n`); await fs.chmod(file, 0o755); };
  await writeCommand('uname', '[[ "${IOS_REMOTE_PROCESS:-0}" == 1 ]] && echo Darwin || echo Linux');
@@ -777,7 +780,7 @@ if [[ "${'$'}export_mode" == 1 ]]; then mkdir -p "${'$'}export_path"; echo ipa >
  delete configOnlyEnv.COCREATE_APPS_ASSETS;
  const configOnlyExport = spawnSync('bash', [path.join(root, 'scripts/ios/build.sh'), 'export'], { cwd: appRoot, encoding: 'utf8', env: configOnlyEnv });
  assert.equal(configOnlyExport.status, 0, configOnlyExport.stderr || configOnlyExport.stdout);
- assert.equal(await fs.readFile(path.join(appRoot, 'dist/ios', app.appId, '1.0.0/build-91/Fixture.ipa'), 'utf8'), 'ipa\n');
+ assert.equal(await fs.readFile(path.join(appRoot, 'releases/ios', app.appId, '1.0.0/build-91/Fixture.ipa'), 'utf8'), 'ipa\n');
  assert.equal(await fs.stat(path.join(appRoot, 'build', app.appId, 'web')).then(() => true, () => false), false, 'export reuses its archive without preparing web assets');
 });
 

@@ -28,14 +28,14 @@ $manifest = Join-Path (Split-Path $project) "Package.appxmanifest"
 $certificate = Join-Path $env:LOCALAPPDATA "CoCreateApps/devcert.pfx"
 if (-not $env:COCREATE_WINDOWS_CERT_PASSWORD) { throw "Set COCREATE_WINDOWS_CERT_PASSWORD in the secure environment first." }
 winapp cert generate --manifest $manifest --output $certificate --password $env:COCREATE_WINDOWS_CERT_PASSWORD
-winapp pack $project -c Release --arch x64 --cert $certificate --cert-password $env:COCREATE_WINDOWS_CERT_PASSWORD --output "dist/windows/<appId>-<version>-x64-release.msix"
+winapp pack $project -c Release --arch x64 --cert $certificate --cert-password $env:COCREATE_WINDOWS_CERT_PASSWORD --output "<apps.output>/windows/<appId>-<version>-x64-release.msix"
 ```
 
 The development certificate must be explicitly trusted on machines that install the package; the build does not install it. For distribution outside the Store, use a trusted code-signing certificate or Azure Trusted Signing. Keep private keys and passwords outside the repository and pass secrets through the operator's secure environment. The build does not generate, install, or select a certificate automatically.
 
 ## Output and reproducibility
 
-Generated Windows project copies and intermediate build output remain under `build/<appId>/windows/<architecture>/<configuration>`. Final packages are written under the ignored `dist/windows/` directory with this deterministic name:
+Generated Windows project copies and intermediate build output remain under `build/<appId>/windows/<architecture>/<configuration>`. Final packages are written under `<apps.output>/windows/` with this deterministic name. `apps.output` defaults to `./dist` and relative paths resolve from the selected `CoCreate.config.js`; `COCREATE_WINDOWS_DIST_DIR` remains an explicit platform-directory override:
 
 ```text
 <appId>-<semantic-version>-<architecture>-<configuration>.msix

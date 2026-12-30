@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { resolveAppConfigPath } from '../scripts/config-path.mjs';
+import { resolveAppConfigPath, resolveAppDistributionPath } from '../scripts/config-path.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -31,6 +31,39 @@ test('application configuration selection honors explicit, invocation, and Apps 
 	assert.equal(resolveAppConfigPath(undefined, { cwd: temp, repoRoot: root }), path.join(root, 'CoCreate.config.js'));
 	assert.throws(() => resolveAppConfigPath('missing config.js', { cwd: invocation, repoRoot: root }), /Selected application configuration does not exist/);
 	assert.throws(() => resolveAppConfigPath('', { cwd: invocation, repoRoot: root }), /must be nonempty/);
+});
+
+test('native distribution paths share app.output defaults, relative and absolute roots, and platform overrides', async t => {
+	const appRoot = await fixture(t, 'distribution paths');
+	const absolute = path.join(appRoot, 'absolute output');
+	for (const platform of ['android', 'windows', 'ios']) {
+		assert.equal(resolveAppDistributionPath({}, platform, { appRoot }), path.join(appRoot, 'dist', platform));
+		assert.equal(resolveAppDistributionPath({ output: './releases' }, platform, { appRoot }), path.join(appRoot, 'releases', platform));
+		assert.equal(resolveAppDistributionPath({ output: '../releases' }, platform, { appRoot }), path.join(path.dirname(appRoot), 'releases', platform));
+		assert.equal(resolveAppDistributionPath({ output: absolute }, platform, { appRoot }), path.join(absolute, platform));
+		assert.equal(resolveAppDistributionPath({ output: './releases' }, platform, { appRoot, override: 'custom output' }), path.join(appRoot, 'custom output'));
+	}
+	for (const output of ['', '  ', null, 42, {}, './bad\npath']) {
+		assert.throws(() => resolveAppDistributionPath({ output }, 'android', { appRoot }), /apps\.output must be a nonempty filesystem path string/);
+	}
+	assert.throws(() => resolveAppDistributionPath({}, 'linux', { appRoot }), /Unsupported distribution platform: linux/);
+	assert.throws(() => resolveAppDistributionPath({}, 'toString', { appRoot }), /Unsupported distribution platform: toString/);
+});
+
+test('distribution path CLI reads the selected external config and reports invalid output clearly', async t => {
+	const appRoot = await fixture(t, 'distribution cli');
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	const run = () => spawnSync(process.execPath, [path.join(root, 'scripts/config-path.mjs'), '--distribution', 'ios'], {
+		cwd: appRoot, env: { ...process.env, INIT_CWD: appRoot, COCREATE_APPS_CONFIG: configPath }, encoding: 'utf8'
+	});
+	await fs.writeFile(configPath, `module.exports = { apps: { appId: 'com.example.output', output: '../releases' } };\n`);
+	let result = run();
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), path.join(path.dirname(appRoot), 'releases', 'ios'));
+	await fs.writeFile(configPath, `module.exports = { apps: { appId: 'com.example.output', output: 17 } };\n`);
+	result = run();
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /apps\.output must be a nonempty filesystem path string/);
 });
 
 test('external preparation resolves app-relative paths from an unrelated invocation directory', async t => {
@@ -190,12 +223,12 @@ test('doctor without a target reports every platform and targeted doctor reports
 	assert.deepEqual((await fs.readFile(capture, 'utf8')).trim().split('\n').map(JSON.parse), [['run', 'apps:windows:doctor']]);
 });
 
-test('iOS config-based path metadata uses the selected external configuration', async t => {
+test('iOS config-based path metadata uses the selected external configuration and apps.output', async t => {
 	const temp = await fixture(t);
 	const app = path.join(temp, 'selected app');
 	await fs.mkdir(app);
 	const configPath = path.join(app, 'CoCreate.config.js');
-	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.iosfixture', name: 'iOS fixture', version: '1.2.3' } })};\n`);
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.iosfixture', name: 'iOS fixture', version: '1.2.3', output: '../releases' } })};\n`);
 	await fs.writeFile(path.join(app, 'package.json'), JSON.stringify({ version: '9.8.7' }));
 	const result = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--paths-config', 'simulator', '', 'fixture-run', '', 'Debug'], {
 		cwd: temp,
@@ -206,6 +239,21 @@ test('iOS config-based path metadata uses the selected external configuration', 
 	const paths = JSON.parse(result.stdout.trim());
 	assert.equal(paths.appId, 'com.example.iosfixture');
 	assert.equal(paths.version, '1.2.3');
+	assert.equal(paths.exportPath, path.join(path.dirname(app), 'releases/ios', 'com.example.iosfixture', '1.2.3', 'build-1'));
+});
+
+test('iOS shared distribution override retains precedence over apps.output', async t => {
+	const temp = await fixture(t, 'ios output override');
+	const appRoot = path.join(temp, 'selected app');
+	await fs.mkdir(appRoot);
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.iosoverride', name: 'iOS fixture', version: '1.2.3', output: './releases' } })};\n`);
+	const override = path.join(appRoot, 'custom ios output');
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/ios/build-metadata.mjs'), '--paths-config', 'archive', '9', 'fixture-run', '', 'Release'], {
+		cwd: temp, env: { ...process.env, COCREATE_APPS_CONFIG: configPath, COCREATE_IOS_DIST_DIR: override }, encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(JSON.parse(result.stdout.trim()).exportPath, path.join(override, 'com.example.iosoverride', '1.2.3', 'build-9'));
 });
 
 test('iOS config-based build paths derive the version from the application package', async t => {
@@ -229,6 +277,7 @@ test('iOS config-based build paths derive the version from the application packa
 test('Windows build passes the shared selected configuration to preparation', async () => {
 	const source = await fs.readFile(path.join(root, 'scripts/windows/build.ps1'), 'utf8');
 	assert.match(source, /scripts\/config-path\.mjs/);
+	assert.match(source, /--distribution windows/);
 	assert.match(source, /\$env:COCREATE_APPS_CONFIG\s*=\s*\$configPath/);
 	assert.match(source, /scripts\/prepare\.mjs\s+--config\s+\$configPath/);
 });

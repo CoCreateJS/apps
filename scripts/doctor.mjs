@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import Config from '@cocreate/config';
-import { resolveAppPaths, resolveAppVersion } from './config-path.mjs';
+import { resolveAppPaths, resolveAppVersion, resolveAppDistributionPath } from './config-path.mjs';
 import { createIOSBuildSettings } from './ios/build-metadata.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -122,7 +122,7 @@ function appPathsReport(appPaths, app, env, platform) {
 	const [buildKey, distKey, name] = defaults[platform];
 	const buildWorkspace = app && appIdPattern.test(app.appId || '') ?
 		resolveFrom(appRoot, env[buildKey], path.join(appRoot, 'build', app.appId, name)) : null;
-	const distributionDirectory = resolveFrom(appRoot, env[distKey], path.join(appRoot, 'dist', name));
+	const distributionDirectory = resolveAppDistributionPath(app, platform, { appRoot, override: env[distKey] });
 	return {
 		packageRoot,
 		appRoot,

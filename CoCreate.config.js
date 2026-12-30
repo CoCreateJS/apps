@@ -10,6 +10,7 @@ module.exports = {
         "publisherDisplayName": "CoCreate",
         "webDir": "./demo",
         "entry": "index.html",
+        "output": "./dist",
         "capabilities": [
             "apps.android",
             "apps.ios",
