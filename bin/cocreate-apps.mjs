@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const usage = `Usage:
   cocreate-apps prepare [--config <path>] [--output <path>]
-  cocreate-apps build [android|windows|ios] [options]
+  cocreate-apps build <android|windows|ios> [options]
   cocreate-apps doctor [android|windows|ios] [--config <path>]
   cocreate-apps --help`;
 

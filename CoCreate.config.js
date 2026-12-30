@@ -33,12 +33,7 @@ module.exports = {
         ],
         "allowedOrigins": [
             "https://appassets.androidplatform.net"
-        ],
-        "platforms": {
-            "android": { "enabled": true },
-            "windows": { "enabled": true },
-            "ios": { "enabled": false }
-        }
+        ]
     },
     sources: [
         {
