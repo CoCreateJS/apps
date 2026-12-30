@@ -1,3 +1,10 @@
+# [3.3.0](https://github.com/CoCreateJS/apps/compare/v3.2.0...v3.3.0) (2026-12-30)
+
+
+### Features
+
+* support configurable native distribution output ([e34b6e1](https://github.com/CoCreateJS/apps/commit/e34b6e1cd3b4e58763e30dbe502ec0527115c935))
+
 # [3.2.0](https://github.com/CoCreateJS/apps/compare/v3.1.1...v3.2.0) (2026-12-30)
 
 
