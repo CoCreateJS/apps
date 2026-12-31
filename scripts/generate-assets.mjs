@@ -7,22 +7,40 @@ import { tmpdir } from 'node:os';
 
 const started = performance.now();
 const configArgument = process.argv[2];
-if (!configArgument) throw new Error('Usage: node scripts/generate-assets.mjs <config.json>');
+if (!configArgument) throw new Error('Usage: node scripts/generate-assets.mjs <icons.json>');
 const configPath = resolve(configArgument);
-const configDirectory = resolve(configPath, '..');
+const configDirectory = dirname(configPath);
 const config = JSON.parse(await readFile(configPath, 'utf8'));
-if (typeof config.output !== 'string' || !config.output.trim() || !Array.isArray(config.assets) || !config.assets.length) {
-    throw new Error('Configuration requires an output directory and a non-empty assets array');
-}
+if (typeof config.source !== 'string' || !config.source.trim()) throw new Error('Configuration requires a master artwork source path');
+if (typeof config.output !== 'string' || !config.output.trim()) throw new Error('Configuration requires an output directory');
+if (!Array.isArray(config.icons) || !config.icons.length) throw new Error('Configuration requires a non-empty icons array');
+const sourcePath = resolve(configDirectory, config.source);
+await readFile(sourcePath).catch(() => { throw new Error(`Master artwork not found: ${sourcePath}`); });
 const outputDirectory = resolve(configDirectory, config.output);
-const assets = config.assets.map((asset, index) => {
-    if (!asset || typeof asset.filename !== 'string' || !asset.filename.trim()) throw new Error(`Asset ${index + 1}: filename is required`);
-    if (!Number.isInteger(asset.width) || asset.width < 1 || asset.width > 16384 || !Number.isInteger(asset.height) || asset.height < 1 || asset.height > 16384) {
-        throw new Error(`Asset ${asset.filename}: width and height must be integers from 1 to 16384`);
+const outputPaths = new Set();
+const assets = config.icons.map((icon, index) => {
+    if (!icon || typeof icon.src !== 'string' || !icon.src.trim()) throw new Error(`Icon ${index + 1}: src destination is required`);
+    if (typeof icon.type !== 'string' || icon.type.toLowerCase() !== 'image/png') {
+        throw new Error(`Icon ${icon.src}: unsupported output type ${JSON.stringify(icon.type)}; only image/png is supported`);
     }
-    const filename = resolve(outputDirectory, asset.filename);
-    if (filename !== outputDirectory && !filename.startsWith(outputDirectory + sep)) throw new Error(`Asset ${asset.filename}: output escapes configured directory`);
-    return { ...asset, filename };
+    if (typeof icon.sizes !== 'string') throw new Error(`Icon ${icon.src}: sizes must declare one WIDTHxHEIGHT value`);
+    const match = /^(\d+)x(\d+)$/.exec(icon.sizes.trim());
+    if (!match) throw new Error(`Icon ${icon.src}: unsupported sizes ${JSON.stringify(icon.sizes)}; expected one WIDTHxHEIGHT value`);
+    const width = Number(match[1]);
+    const height = Number(match[2]);
+    if (!Number.isSafeInteger(width) || width < 1 || width > 16384 || !Number.isSafeInteger(height) || height < 1 || height > 16384) {
+        throw new Error(`Icon ${icon.src}: dimensions must be integers from 1 to 16384`);
+    }
+    const purpose = icon.purpose ?? 'any';
+    const validPurposes = new Set(['any', 'maskable', 'monochrome']);
+    if (typeof purpose !== 'string' || !purpose.trim() || purpose.trim().split(/\s+/).some(value => !validPurposes.has(value))) {
+        throw new Error(`Icon ${icon.src}: unsupported manifest purpose ${JSON.stringify(purpose)}`);
+    }
+    const filename = resolve(outputDirectory, icon.src);
+    if (filename !== outputDirectory && !filename.startsWith(outputDirectory + sep)) throw new Error(`Icon ${icon.src}: output escapes configured directory`);
+    if (outputPaths.has(filename)) throw new Error(`Icon ${icon.src}: duplicate output destination ${filename}`);
+    outputPaths.add(filename);
+    return { ...icon, filename, width, height, purpose: purpose.trim() };
 });
 
 const canvasPath = resolve(process.env.COCREATE_CANVAS_PATH || join(import.meta.dirname, '../../canvas/dist/CoCreate-canvas.min.js'));
@@ -39,8 +57,7 @@ if (!executable) {
 if (!executable) throw new Error('Chromium unavailable. Set CHROMIUM_PATH to an installed Chromium executable.');
 
 const profile = await mkdtemp(join(tmpdir(), 'cocreate-assets-'));
-const assetsByToken = new Map();
-const localResources = new Map();
+const assetsByToken = new Map([['0', sourcePath]]);
 let browser;
 let server;
 let socket;
@@ -51,6 +68,7 @@ const html = '<!doctype html><meta charset="utf-8"><script src="/canvas.js"></sc
 try {
     await mkdir(outputDirectory, { recursive: true });
     const realOutputDirectory = await realpath(outputDirectory);
+    const writtenDestinations = new Set();
     server = createServer(async (request, response) => {
         try {
             const url = new URL(request.url, 'http://127.0.0.1');
@@ -60,7 +78,8 @@ try {
                 const file = assetsByToken.get(url.searchParams.get('id'));
                 if (!file) { response.writeHead(404); response.end(); return; }
                 const contents = await readFile(file);
-                response.writeHead(200, { 'content-type': extname(file).toLowerCase() === '.svg' ? 'image/svg+xml' : 'application/octet-stream' });
+                const type = extname(file).toLowerCase() === '.svg' ? 'image/svg+xml' : 'application/octet-stream';
+                response.writeHead(200, { 'content-type': type });
                 response.end(contents); return;
             }
             response.writeHead(404); response.end();
@@ -71,6 +90,7 @@ try {
     });
     await new Promise((resolveListen, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolveListen); });
     const serverPort = server.address().port;
+    const masterUrl = `http://127.0.0.1:${serverPort}/asset?id=0`;
     const args = ['--headless=new', '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `http://127.0.0.1:${serverPort}/`];
     browser = spawn(executable, args, { stdio: 'ignore', detached: process.platform !== 'win32' });
     const activePortFile = join(profile, 'DevToolsActivePort');
@@ -109,38 +129,25 @@ try {
     await evaluate('window.__assetCanvas=CoCreate.canvas.initElement(document.querySelector("canvas"),{width:1,height:1,objects:[]})');
     for (const asset of assets) {
         const assetStarted = performance.now();
-        const { filename: outputFilename, ...composition } = asset;
-        const visit = value => {
-            if (!value || typeof value !== 'object') return;
-            if (Array.isArray(value)) { value.forEach(visit); return; }
-            for (const key of ['src']) {
-                if (typeof value[key] === 'string' && !/^(?:data:|blob:|https?:|file:|url:|#|\/\/)/i.test(value[key])) {
-                    const file = resolve(configDirectory, value[key]);
-                    let url = localResources.get(file);
-                    if (!url) {
-                        url = `http://127.0.0.1:${serverPort}/asset?id=${assetsByToken.size}`;
-                        assetsByToken.set(String(assetsByToken.size), file); localResources.set(file, url);
-                    }
-                    value[key] = url;
-                }
-            }
-            Object.values(value).forEach(visit);
-        };
-        visit(composition);
-        const encoded = await evaluate(`(async()=>{window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(composition)});await c.canvasDocument.ready;if(window.__imageFailures.length)throw new Error('Image resource failed: '+window.__imageFailures.join(', '));const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw new Error('Native toBlob returned no PNG');return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)})})()`);
+        const { filename: outputFilename, width, height, ...metadata } = asset;
+        const document = { ...metadata, width, height, objects: [{ type: 'image', src: masterUrl }] };
+        const encoded = await evaluate(`(async()=>{window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await c.canvasDocument.ready;if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children[0];const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const scale=Math.min(${width}/image.naturalWidth,${height}/image.naturalHeight);node.width=image.naturalWidth*scale;node.height=image.naturalHeight*scale;node.x=(${width}-node.width)/2;node.y=(${height}-node.height)/2;await c.canvasDocument.ready;const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw new Error('PNG encoding returned no data');return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)})})()`);
         await mkdir(dirname(outputFilename), { recursive: true });
         const realAssetDirectory = await realpath(dirname(outputFilename));
         if (realAssetDirectory !== realOutputDirectory && !realAssetDirectory.startsWith(realOutputDirectory + sep)) {
-            throw new Error(`Asset ${outputFilename}: output directory resolves outside configured directory`);
+            throw new Error(`Icon ${outputFilename}: output directory resolves outside configured directory`);
         }
+        const realFilename = resolve(realAssetDirectory, basename(outputFilename));
+        if (writtenDestinations.has(realFilename)) throw new Error(`Icon ${outputFilename}: duplicate output destination ${realFilename}`);
+        writtenDestinations.add(realFilename);
         try {
-            if ((await lstat(outputFilename)).isSymbolicLink()) throw new Error(`Asset ${outputFilename}: output file cannot be a symbolic link`);
+            if ((await lstat(outputFilename)).isSymbolicLink()) throw new Error(`Icon ${outputFilename}: output file cannot be a symbolic link`);
         } catch (error) { if (error.code !== 'ENOENT') throw error; }
         await writeFile(outputFilename, Buffer.from(encoded, 'base64'));
         timings.push({ filename: outputFilename, milliseconds: Math.round(performance.now() - assetStarted) });
-        process.stdout.write(`Generated ${outputFilename} (${asset.width}x${asset.height})\n`);
+        process.stdout.write(`Generated ${outputFilename} (${width}x${height}; ${asset.type}; purpose=${asset.purpose})\n`);
     }
-    process.stdout.write(`Chromium ${version.Browser}; total ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
+    process.stdout.write(`Chromium ${version.Browser}; generated ${timings.length} assets; total ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
     for (const timing of timings) process.stdout.write(`${basename(timing.filename)}: ${(timing.milliseconds / 1000).toFixed(2)}s\n`);
 } finally {
     try { socket?.close(); } catch {}
