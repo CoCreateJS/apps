@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 // Resolve packaged URL paths, never network resources or filesystem aliases.
-export async function resolveWebAsset(root, from, reference) {
+export async function resolveWebAsset(root, from, reference, { allowMissing = false } = {}) {
  if (typeof reference !== 'string' || !reference.trim() || /[\\\u0000-\u001f\u007f]/.test(reference))
   throw new Error('Invalid packaged asset URL.');
  const url = reference.trim();
@@ -22,13 +22,42 @@ export async function resolveWebAsset(root, from, reference) {
   } else parts.push(part);
  }
  let resolved = root;
+ let missing = false;
  for (const part of parts) {
   resolved = path.join(resolved, part);
-  if ((await fs.lstat(resolved)).isSymbolicLink())
+  if (missing) continue;
+  let stat;
+  try { stat = await fs.lstat(resolved); }
+  catch (error) {
+   if (allowMissing && error.code === 'ENOENT') { missing = true; continue; }
+   throw error;
+  }
+  if (stat.isSymbolicLink())
    throw new Error('Packaged asset must not use symlinks: ' + url);
  }
- if (!(await fs.stat(resolved)).isFile()) throw new Error('Packaged asset must be a file: ' + url);
+ if (missing) return parts.join('/');
+ let stat;
+ try { stat = await fs.stat(resolved); }
+ catch (error) {
+  if (allowMissing && error.code === 'ENOENT') return parts.join('/');
+  throw error;
+ }
+ if (!stat.isFile()) throw new Error('Packaged asset must be a file: ' + url);
  return parts.join('/');
+}
+
+export function selectPreparedArtwork(app, options = {}) {
+ if (app?.artwork === undefined) return [];
+ if (!app.artwork || typeof app.artwork !== 'object' || Array.isArray(app.artwork) || !Array.isArray(app.artwork.icons))
+  throw new Error('Prepared app.json artwork must contain an icons array.');
+ if (app.artwork.icons.some(icon => !icon || typeof icon !== 'object' || Array.isArray(icon) || typeof icon.path !== 'string' || !icon.path.trim()))
+  throw new Error('Prepared app.json artwork icons must contain relative resource paths.');
+ return selectManifestResources(app.artwork.icons, options);
+}
+
+export async function resolvePreparedArtwork(root, resource, options = {}) {
+ if (!resource || typeof resource.path !== 'string' || !resource.path.trim()) return undefined;
+ return resolveManifestResource(root, 'app.json', { ...resource, src: resource.path }, options);
 }
 
 // A limited HTML scanner for static manifest links; skip comments and raw text.
