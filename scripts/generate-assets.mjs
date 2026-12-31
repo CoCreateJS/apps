@@ -94,6 +94,7 @@ const CDP_REQUEST_TIMEOUT = 25000;
 const PAGE_LOAD_TIMEOUT = 15000;
 const CANVAS_READY_TIMEOUT = 20000;
 const PNG_EXPORT_TIMEOUT = 15000;
+const ASSET_EVALUATION_TIMEOUT = CANVAS_READY_TIMEOUT * 2 + PNG_EXPORT_TIMEOUT * 2 + 5000;
 const BROWSER_SHUTDOWN_TIMEOUT = 2500;
 const SERVER_SHUTDOWN_TIMEOUT = 3000;
 
@@ -287,13 +288,13 @@ try {
     });
     socket.addEventListener('error', () => failConnection(new Error('DevTools page WebSocket failed')));
     socket.addEventListener('close', () => failConnection(new Error('DevTools page WebSocket closed')));
-    const cdp = (method, params = {}) => new Promise((resolveMessage, rejectMessage) => {
+    const cdp = (method, params = {}, timeout = CDP_REQUEST_TIMEOUT) => new Promise((resolveMessage, rejectMessage) => {
         if (connectionFailure) { rejectMessage(connectionFailure); return; }
         const id = ++messageId;
         const timer = setTimeout(() => {
             pending.delete(id);
-            rejectMessage(new Error(`CDP ${method} timed out after ${CDP_REQUEST_TIMEOUT}ms`));
-        }, CDP_REQUEST_TIMEOUT);
+            rejectMessage(new Error(`CDP ${method} timed out after ${timeout}ms`));
+        }, timeout);
         pending.set(id, { resolve: resolveMessage, reject: rejectMessage, timer });
         try { socket.send(JSON.stringify({ id, method, params })); }
         catch (error) { clearTimeout(timer); pending.delete(id); rejectMessage(new Error(`CDP ${method} failed: ${error.message}`)); }
@@ -308,8 +309,8 @@ try {
     if (navigation.errorText) throw new Error(`Chromium could not navigate to the local generator page: ${navigation.errorText}`);
     if (!navigation.loaderId) throw new Error('Chromium did not report a page navigation loader');
     await waitForEvent('Page.lifecycleEvent', event => event.frameId === frameId && event.loaderId === navigation.loaderId && event.name === 'load', 'Generator page load', navigationSequence);
-    const evaluate = async expression => {
-        const result = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    const evaluate = async (expression, timeout) => {
+        const result = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, timeout);
         if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text || 'Browser evaluation failed');
         return result.result.value;
     };
@@ -327,7 +328,7 @@ try {
         if (background !== undefined) objects.push({ type: 'rectangle', width, height, fill: background });
         objects.push({ type: 'image', src: masterUrl });
         const document = { ...metadata, width, height, objects };
-        const encoded = await evaluate(`(async()=>{const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label)),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)})});window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas master resource readiness timed out');if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children.find(child=>child.type==='image');const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const fit=window.__fitImageWithinBounds(${width},${height},image.naturalWidth,image.naturalHeight,${safeCircleDiameter});node.width=fit.width;node.height=fit.height;node.x=fit.x;node.y=fit.y;await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas fitted redraw timed out');const blob=await bounded(new Promise(resolve=>c.toBlob(resolve,'image/png')),${PNG_EXPORT_TIMEOUT},'PNG export timed out');if(!blob)throw new Error('PNG encoding returned no data');return await bounded(new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)}),${PNG_EXPORT_TIMEOUT},'PNG transfer to Node timed out')})()`);
+        const encoded = await evaluate(`(async()=>{const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label)),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)})});window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas master resource readiness timed out');if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children.find(child=>child.type==='image');const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const fit=window.__fitImageWithinBounds(${width},${height},image.naturalWidth,image.naturalHeight,${safeCircleDiameter});node.width=fit.width;node.height=fit.height;node.x=fit.x;node.y=fit.y;await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas fitted redraw timed out');const blob=await bounded(new Promise(resolve=>c.toBlob(resolve,'image/png')),${PNG_EXPORT_TIMEOUT},'PNG export timed out');if(!blob)throw new Error('PNG encoding returned no data');return await bounded(new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)}),${PNG_EXPORT_TIMEOUT},'PNG transfer to Node timed out')})()`, ASSET_EVALUATION_TIMEOUT);
         await mkdir(dirname(outputFilename), { recursive: true });
         const realAssetDirectory = await realpath(dirname(outputFilename));
         if (realAssetDirectory !== realOutputDirectory && !realAssetDirectory.startsWith(realOutputDirectory + sep)) {
