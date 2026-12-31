@@ -1,6 +1,6 @@
-{
-    "source": "master.png",
-    "output": "demo/assets/images/icons",
+export default {
+    "source": "./master.png",
+    "output": "./assets/images/icons",
     "icons": [
         {
             "src": "192x192.png",
@@ -360,4 +360,4 @@
             "type": "image/png"
         }
     ]
-}
+};

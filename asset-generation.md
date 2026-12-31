@@ -2,66 +2,121 @@
 
 Scope: PWA, Android phone/tablet, iPhone/iPad and Windows desktop MSIX. This is an artwork readiness specification, not a guarantee of store approval. Package inputs, recommended appearance resources and store listing assets are distinct.
 
-## Master and ownership
+## Master artwork and ownership
 
-Supply one square (1:1), transparent, visually centered and balanced sRGB PNG, minimum **1024×1024**, or scalable SVG. Leave no intentional padding. Larger masters are welcome, not required. Preserve proportions and editable originals; avoid baked masks, rounded corners, shadows and platform backgrounds. Check optical legibility at 16px and contrast on light/dark surfaces; simplify small variants when needed. Legacy oversized artwork and promotional compositions may require additional source material. The generator assumes this contract. It does not detect alpha bounds, trim padding, optically center, optimize small artwork or apply artwork-specific scaling to correct a master.
+Artwork belongs to the consuming application. Supply a square (1:1), transparent, visually centered and balanced sRGB PNG, at least **1024×1024**, or a scalable SVG. Do not add intentional internal padding. Preserve proportions and editable originals; avoid baked masks, rounded corners, shadows and platform backgrounds. Check optical legibility at 16px and contrast on light and dark surfaces. Simplify small variants when needed.
 
-Artwork preparation remains a separate task. The standalone generator creates PNG resources from one supplied PNG or SVG master. It is not run by web preparation or native packaging. Those consumers select, validate and copy prepared artwork without resizing or transforming it. Screenshots must show the actual application.
+The generator assumes this contract. It does not inspect alpha bounds, trim padding, optically center, optimize small artwork or apply artwork-specific scaling to compensate for the source. It does not fetch a master or create placeholders. Keep the master in the application, outside the web directory when it should not ship with the app.
 
-## Standalone PNG generation
+The Apps demo web directory is `demo/`. Its configuration expects the consuming app to provide `demo/master.png`; that master is intentionally not stored in this package. The demo artwork configuration writes generated resources under `demo/assets/images/icons/`.
 
-Run `node scripts/generate-assets.mjs icons.json` from the Apps repository. The source file must already exist at the configured path; the generator does not create or fetch a master. The configuration has a `source` master path, an `output` directory and an `icons` array. Relative source and output paths resolve from the configuration file's directory. Use paths relative to the output directory for `icons[].src`; resolved destinations must remain inside it. Source may be PNG or SVG. Each declaration must provide one positive `WIDTHxHEIGHT` size (up to 16384 per side) and `type: "image/png"`; output is PNG only. The generator requires Node.js 22 or later, an installed Chromium/Chrome executable and the adjacent CoCreate Canvas browser bundle. It renders each resource directly from the master through CoCreate Canvas. It does not edit the master or use another generated asset as an input.
+Artwork generation is separate from application preparation and native packaging. Generation makes PNG files from the supplied master. Preparation and native tooling later select and copy available resources without resizing or transforming them. Screenshots must show the actual application.
 
-Every declaration uses the same master. The generator does not produce ICO files, application screenshots, promotional graphics, alternate master artwork or platform-specific redesigns; prepare those separately.
+## Artwork configuration
 
-Each resource can declare `background` as a Canvas-supported CSS color. Invalid colors are rejected before asset rendering.
+`CoCreate.icons.js` is the default artwork configuration filename. The CLI looks in the invoking application directory. Keep it beside the selected application's `CoCreate.config.js`, so both resolve against the same application root.
 
-The image is proportionally contained and centered in each output surface, preserving its aspect ratio. A declared `background` is composed across the entire surface beneath the image; transparent source pixels reveal it. With no background, output remains transparent. Composition is independent for every resource.
+```javascript
+export default {
+    source: "./artwork/master.png",
+    output: "./src/assets/images/icons",
+    icons: [
+        {
+            src: "192x192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any"
+        },
+        {
+            src: "512x512.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "any"
+        },
+        {
+            src: "512x512-maskable.png",
+            sizes: "512x512",
+            type: "image/png",
+            purpose: "maskable",
+            background: "#ffffff"
+        },
+        {
+            src: "432x432-foreground.png",
+            sizes: "432x432",
+            type: "image/png",
+            safeArea: "264px"
+        }
+    ]
+};
+```
 
-`purpose` accepts `any`, `maskable`, or `monochrome`; space-separated combinations are accepted, and an omitted purpose defaults to `any`. It is accepted as declaration metadata; `monochrome` does not recolor the artwork, and the generator does not create a manifest. Without an explicit `safeArea`, a resource whose purpose includes `maskable` fits the full master inside a centered safe circle with diameter 80% of the destination's shortest side. `safeArea` accepts a positive diameter in `px` or `%` of that shortest side. An explicit value takes precedence over the maskable default, but cannot exceed the shortest side or, for maskable resources, 80% of it. The fitted square has side `diameter / sqrt(2)`:
+`source` and `output` resolve relative to the configuration file. Every `icons[].src` is a destination relative to `output`; resolved destinations must stay inside it. Supported resource properties are `src`, `sizes`, `type`, `purpose`, `background`, and `safeArea`. Each declaration requires a relative `src`, one positive `WIDTHxHEIGHT` size (up to 16384 per side), and `type: "image/png"`. The output format is PNG. `purpose` accepts `any`, `maskable`, or `monochrome`, including space-separated combinations; omitted purpose defaults to `any`. Purpose is declaration metadata: `monochrome` does not recolor the image. `background` is a Canvas-supported CSS color. `safeArea` is a positive diameter in pixels or a percentage of the destination's shortest side.
+
+The loader accepts JavaScript modules with a default export, a named object export called `config`, or a CommonJS `module.exports` object. An explicit JSON configuration remains supported. JSON compatibility is useful for existing applications and does not change the default filename convention.
+
+The complete 70-resource demo inventory is in [`demo/CoCreate.icons.js`](demo/CoCreate.icons.js). Its paths resolve to `demo/master.png` and `demo/assets/images/icons/` from the package root. The demo has a colocated [`CoCreate.config.js`](demo/CoCreate.config.js), with `webDir: "./"` relative to that app root.
+
+## Generate artwork
+
+A consuming app can expose the installed Apps CLI through its npm scripts:
+
+```json
+{
+    "scripts": {
+        "apps": "cocreate-apps"
+    }
+}
+```
+
+Run generation from the app directory:
+
+```bash
+npm run apps -- generate icons
+```
+
+The CLI discovers `CoCreate.icons.js` there. Select another JavaScript configuration explicitly with:
+
+```bash
+npm run apps -- generate icons ./CoCreate.icons.js
+```
+
+Explicit JSON configuration remains available:
+
+```bash
+npm run apps -- generate icons --config ./icons.json
+```
+
+The CLI also accepts `--config <path>`. In this repository, the demo example can be generated with `node bin/cocreate-apps.mjs generate icons ./demo/CoCreate.icons.js` from the package root. The standalone generator remains available as `node scripts/generate-assets.mjs ./demo/CoCreate.icons.js`; it accepts an optional configuration path.
+
+The source master must already exist. Every resource renders directly from that master; the generator does not edit it or use a previously generated resource as input. It does not produce ICO files, app screenshots, promotional graphics, alternate masters or platform-specific redesigns.
+
+## Generator prerequisites
+
+Generation requires Node.js 22 or later, Chromium or Chrome, and the CoCreate Canvas browser bundle. Apps does not automatically install Chromium or Canvas. The generator checks `CHROMIUM_PATH`, then `CHROME_PATH`; without an override it searches for `chromium`, `chromium-browser`, `google-chrome`, and `google-chrome-stable`. Chromium Headless Shell is supported when its executable is supplied through `CHROMIUM_PATH` or `CHROME_PATH`.
+
+`COCREATE_CANVAS_PATH` selects the Canvas browser bundle. In a CoCreateJS checkout, the default is the adjacent `../../canvas/dist/CoCreate-canvas.min.js`. An independently installed Apps package might not have that adjacent Canvas checkout, so set `COCREATE_CANVAS_PATH` to an installed Canvas bundle when needed.
+
+On Linux, Chromium's normal sandbox is retained whenever available. If the generator runs as root, or unprivileged user namespaces are restricted and no usable root-owned setuid sandbox helper exists, the generator rejects execution unless `COCREATE_CHROMIUM_NO_SANDBOX=1` is set. Only authorize this fallback when required:
+
+```bash
+COCREATE_CHROMIUM_NO_SANDBOX=1 npm run apps -- generate icons
+```
+
+Disabling Chromium's sandbox reduces browser process isolation. The generator prints a warning when it uses the authorized fallback; it does not change host security settings or retry a failed browser launch unsandboxed.
+
+## Composition behavior
+
+For ordinary resources, the complete master is proportionally contained and centered on the entire destination surface. This also applies to rectangular destinations: the image keeps its aspect ratio and fits within both destination dimensions. With no `background`, transparent source pixels remain transparent. When declared, `background` fills the complete output surface beneath the master; transparent and partially transparent source pixels composite over it. Composition is independent for each resource.
+
+A maskable purpose without an explicit `safeArea` uses a centered safe circle with a diameter of 80% of the destination's shortest side. An explicit safe area takes precedence. It cannot exceed the shortest side, or 80% of that side for maskable resources. The full square master is contained inside that circle, so its side is `diameter / sqrt(2)`:
 
 ```javascript
 const size = diameter / Math.sqrt(2);
 ```
 
-The complete master square fits inside the safe circle. The generator does not draw or clip to the circle and does not infer artwork bounds. For example, `safeArea: "264px"` on a 432×432 Android foreground fits the artwork square inside the centered 264px safe circle; the foreground remains transparent unless a background is declared.
+This is fitting, not clipping or cropping: no circle is drawn and no artwork is cut off by the generator. A `safeArea: "264px"` declaration on a 432×432 Android foreground fits the master square inside the centered 264px safe circle. The foreground remains transparent unless it declares a background. The master artwork contract and this generated foreground fitting are separate concerns; safe-area fitting does not repair padding or composition in the master.
 
-The generator first checks `CHROMIUM_PATH`, then `CHROME_PATH`; without either override it searches for common Chromium/Chrome command names. `COCREATE_CANVAS_PATH` selects a Canvas browser bundle; by default the adjacent `../../canvas/dist/CoCreate-canvas.min.js` bundle is used. On Linux, Chromium's normal sandbox is retained whenever available. If the generator is running as root, or unprivileged user namespaces are restricted and no usable root-owned setuid sandbox helper is available, it rejects execution unless `COCREATE_CHROMIUM_NO_SANDBOX` is exactly `1`:
-
-```bash
-COCREATE_CHROMIUM_NO_SANDBOX=1 node scripts/generate-assets.mjs icons.json
-```
-
-This authorizes the fallback only when detection says it is needed; it does not force the sandbox off on a compatible environment. Authorized unsandboxed execution prints a warning because disabling the sandbox reduces browser process isolation. A failed browser launch is not retried without the sandbox, and the generator does not change host security settings.
-
-| Operation | Timeout |
-| --- | ---: |
-| Ordinary CDP request | 25 seconds |
-| Initial Canvas readiness | 20 seconds |
-| Fitted redraw readiness | 20 seconds |
-| PNG export | 15 seconds |
-| PNG transfer | 15 seconds |
-| Enclosing asset evaluation | 75 seconds |
-
-The enclosing evaluation timeout is calculated from both readiness budgets, both PNG budgets and a five-second margin. These are maximum waits; successful operations proceed without waiting for the timeout.
-
-The generator rejects duplicate destinations and lexical paths that escape the configured output directory. It resolves nested output directories against the configured root and checks the final output path for a symlink before writing. The configured output root itself may resolve through a symlink. Recursive directory creation happens before the nested-directory boundary check: a nested symlink to an outside directory can therefore cause requested subdirectories to be created outside the root before the generator rejects the output file. This is not transactional generation or comprehensive filesystem isolation.
-
-Resources are generated sequentially. If a later resource fails, earlier outputs remain; successful writes replace existing regular output files. During cleanup the generator attempts to close Chromium and the local HTTP server and remove its temporary browser profile, including after a reported generation failure. Cleanup errors are reported. Review the configured output directory before running it.
-
-Example:
-
-```json
-{
-  "source": "master.png",
-  "output": "demo/assets/images/icons",
-  "icons": [
-    { "src": "512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "512x512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable", "background": "#ffffff" },
-    { "src": "432x432-foreground.png", "sizes": "432x432", "type": "image/png", "safeArea": "264px" }
-  ]
-}
-```
+An invalid CSS background is rejected before output for that resource. Resources are generated sequentially; if a later resource fails, earlier output files remain. Successful writes replace existing regular files. The generator checks duplicate destinations and path escapes, but its filesystem boundary checks are not fully transactional: nested symlinks can cause directory creation outside the configured root before a later file-path rejection. Review the output directory before generation. Cleanup attempts to close Chromium and the local server and remove the temporary browser profile, including after failure.
 
 ## Release inventory
 
@@ -84,7 +139,7 @@ Paths below are relative to the application web root. Icon filenames are under `
 | `180x180.png` | 180×180 | Apple touch compatibility |
 | `favicon.ico` | 16/32/48 | Optional browser tab; SVG alternative |
 
-Declare the first three in manifest.icons with sizes, type image/png and purpose. Link touch icon and favicon separately in HTML. Maskable artwork needs an opaque full-bleed background; keep essential content inside a centered circle of radius 40% (204.8px at 512px). Touch icon: opaque background, no pre-rounded corners.
+When a linked manifest already exists, preparation can add the first three from the declared artwork inventory while preserving existing icon declarations. The manifest should identify each resource with its sizes, `image/png` type, and purpose. Link the 180px Apple touch icon and favicon separately in HTML. Maskable artwork needs an opaque full-bleed background; keep essential content inside a centered circle of radius 40% (204.8px at 512px). Touch icon: opaque background, no pre-rounded corners.
 
 Optional manifest previews: `assets/images/screenshots/screenshot-mobile-1.png` (1080×1920, narrow) and `screenshot-desktop-1.png` (1920×1080, wide). Icons alone do not establish installability.
 
@@ -100,7 +155,7 @@ Sources: [Chrome manifest](https://developer.chrome.com/docs/lighthouse/pwa/inst
 | `512x512.png` | 512×512 RGBA PNG, max 1 MB | Play listing required; reuse only if compliant |
 | `assets/images/store/1024x500-google-play-feature.png` | 1024×500 RGB PNG/JPEG, no alpha | Play listing required |
 
-Adaptive foreground: 108dp canvas at xxxhdpi, centered 66dp (264px) safe region; leave outer motion area transparent. Background is separate. Current minSdk/targetSdk/compileSdk 35; legacy pre-26 density and separate round icons are unnecessary. Play icon uses square composition without baked system rounding/shadow.
+Adaptive foreground: 108dp canvas at xxxhdpi, centered 66dp (264px) safe region; leave outer motion area transparent. The generator fits the complete square master inside that safe circle; it does not clip it. Background is separate and comes from valid manifest `background_color`, then a valid maskable artwork background. Current minSdk/targetSdk/compileSdk 35; legacy pre-26 density and separate round icons are unnecessary. Play icon uses square composition without baked system rounding/shadow.
 
 Screenshots: at least two for ordinary listing; prepare 2–8 phone screenshots, JPEG or 24-bit PNG without alpha, each side 320–3840px, max 8MB, longest side no more than twice shortest. Recommended 1080×1920 or reverse. For large-screen promotion, prepare four genuine tablet/Chromebook screenshots (1080–7680px, 16:9 or 9:16); confirm category-specific requirements. TV, Wear, Automotive, XR and foldables may require additional assets. Feature graphic needs its own composition and central focal point.
 
@@ -108,7 +163,7 @@ Sources: [adaptive icons](https://developer.android.com/develop/ui/compose/syste
 
 ## iOS / iPadOS
 
-Current iOS 16+ host supports iPhone and iPad. Supply `1024x1024.png` for the universal AppIcon catalog. Opaque RGB PNG is the conservative flat-icon convention, not a universal restriction on layered Apple formats. System applies rounding and derives smaller sizes. Dark/tinted/clear variants and Icon Composer are optional, not consumed by Apps.
+Current iOS 16+ host supports iPhone and iPad. Supply `1024x1024.png` for the universal AppIcon catalog. Native selection checks compatible manifest artwork, then `apps.icon`, then the shared artwork inventory and canonical path. Opaque RGB PNG is the conservative flat-icon convention, not a universal restriction on layered Apple formats. System applies rounding and derives smaller sizes. Dark/tinted/clear variants and Icon Composer are optional, not consumed by Apps.
 
 Store screenshots: 1–10 per required display category, JPEG/PNG without alpha; landscape reversals accepted.
 
@@ -125,7 +180,7 @@ Sources: [Xcode AppIcon](https://developer.apple.com/documentation/xcode/configu
 
 ## Windows desktop MSIX
 
-Current WinUI 3 host targets Windows 11 (10.0.26100). Required canonical inputs: `44x44.png` → Square44x44Logo, `150x150.png` → Square150x150Logo, `50x50.png` → StoreLogo. Optional StoreLogo scales: `63x63.png`, `75x75.png`, `100x100.png`, `200x200.png`. These are current staging requirements, not certification guarantees.
+Current WinUI 3 host targets Windows 11 (10.0.26100). Required canonical inputs: `44x44.png` → Square44x44Logo, `150x150.png` → Square150x150Logo, `50x50.png` → StoreLogo. Optional StoreLogo scales: `63x63.png`, `75x75.png`, `100x100.png`, `200x200.png`. Windows consumes these seven exact-size resources; it does not package all 53 Windows-specific declarations in the demo inventory. These are current staging requirements, not certification guarantees.
 
 ### Proposed modern release profile — 53 resources
 
@@ -141,9 +196,9 @@ Expand each brace into individual native PNG filenames. All dimensions are squar
 | `Square150x150Logo.scale-{100,200,400}.png` | 150,300,600 | 3 |
 | **Total** | | **53** |
 
-Microsoft appearance guidance calls for the 42 target-size entries; missing unplated variants can cause system backplates. Its publishing guidance identifies all five StoreLogo scales and the 100% medium tile; 100/200/400 square-logo scales are recommended. Actual certification enforcement remains unverified.
+Microsoft appearance guidance calls for the 42 target-size entries; missing unplated variants can cause system backplates. Its publishing guidance identifies all five StoreLogo scales and the 100% medium tile; 100/200/400 square-logo scales are recommended. The demo generates the 53 entries listed here, but current native preparation consumes only the 100% Square44x44Logo and Square150x150Logo resources plus the five StoreLogo scales (three required and four optional). Actual certification enforcement remains unverified.
 
-Use the actual manifest basename rather than illustrative AppList/MedTile names; validate PRI qualifier resolution before adopting the proposed mapping. Do not count unqualified base aliases twice. Current Apps does not stage the full profile. A separate native directory is a proposal, not an approved path.
+Use the actual manifest basename rather than illustrative AppList/MedTile names; validate PRI qualifier resolution before adopting the proposed mapping. Do not count unqualified base aliases twice. Current Apps does not stage the full 53-resource profile at native destinations. A separate native directory is a proposal, not an approved path.
 
 ### Optional and conditional resources
 
@@ -168,47 +223,48 @@ At least one genuine desktop PNG screenshot, ≥1366×768, max 50MB; up to ten d
 
 Sources: [icon construction](https://learn.microsoft.com/en-us/windows/apps/design/iconography/app-icon-construction), [listing artwork](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/screenshots-and-images), [listing workflow](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/add-and-edit-store-listing-info).
 
-## Asset handling
+## Application preparation and web manifest
 
-Keep native-only assets out of the web manifest. Reuse physical files only when size, role and composition are compatible.
+Preparation consumes the artwork inventory; it does not run the generator. Run it after the app's resources have been generated or otherwise supplied:
 
-| Consumer | Current discovery |
-| --- | --- |
-| Android | Canonical 432 foreground and opaque manifest background_color |
-| Windows/iOS | Exact compatible manifest PNG → compatible legacy app.json.icon → canonical size filename |
-| Web preparation | selectWebArtwork supplies largest valid standard/maskable compatibility fields |
+```bash
+npm run apps -- prepare
+```
 
-Apps resolves local paths within the prepared web root, rejects unsafe paths and symlinks, checks PNG signature/IHDR dimensions, then copies bytes unchanged. Native preparation does not run the standalone generator, scan directories, fetch remote artwork, fully decode pixels or transform images. Only assets needed by the selected target are required. See [scripts guide](scripts/README.md) for packaging implementation details; the separate generation command and composition contract are documented above.
+The selected `CoCreate.icons.js` is found beside the selected application `CoCreate.config.js`. The prepared `app.json.artwork.icons` array records the declarations plus each prepared resource path. This is internal preparation metadata; apps do not need another artwork configuration property.
 
-## Release validation
+For the repository demo, run `node bin/cocreate-apps.mjs prepare --config ./demo/CoCreate.config.js` from the package root. The demo config makes `demo/` its app root, so its colocated artwork config is discovered automatically.
 
-- Decode images; verify dimensions, alpha/background, color, safe zones, file size and small-size legibility.
-- Verify manifest references and native resource mapping; install on supported browsers/devices.
-- Run Android package/Play Console checks, Xcode archive/upload validation and Windows WACK/Partner Center checks.
+**Artwork inside `webDir`:** ordinary web preparation already copies the resource. Its prepared inventory points directly at that file, so no duplicate `_cocreate/artwork/` copy is made.
 
-These are artwork preparation and release checks, not new Apps runtime responsibilities. No actual certification results are recorded yet.
+**Artwork outside `webDir`:** preparation copies each present declared resource under `_cocreate/artwork/` and records a relative path. The prepared tree is self-contained for native preparation and remote iOS transfer. Once the prepared tree exists, native artwork preparation does not need the original master or generated-artwork directory.
 
-## Historical reference — 80 Windows declarations
+Preparation does not require Chromium or Canvas and does not generate, resize, or transform artwork. It records declarations even when their resource files are missing, but missing files are not copied or added to the prepared web manifest. Resource validation and selection happen when a platform consumes the prepared inventory.
 
-Recovered from `YellowOracle/src-old/assets/icons/icons.json` (also six Android and 26 iOS declarations). Preserve historical names and dimensions; this is not a current generation requirement.
+If the app already links a web manifest in its HTML entry, preparation augments a copy in the prepared web tree. It does not modify the app's original manifest and does not create a manifest or add HTML links. Existing explicit manifest icons are preserved; an equivalent local resource URL is not added again. Appropriate canonical standard and maskable resources, and eligible explicitly monochrome resources, can be appended. Windows/store artwork and native-only resources are excluded. Screenshots, shortcuts and unrelated manifest metadata remain unchanged.
 
-| Resource family | Dimensions and filenames | Count | Classification and purpose |
-| --- | --- | ---: | --- |
-| `SmallTile.scale-{100,125,150,200,400}.png` | 71, 89, 107, 142, 284 square | 5 | Conditional/legacy: Windows 10 small Start tile; Windows 11 does not use tile assets |
-| `Square150x150Logo.scale-{100,125,150,200,400}.png` | 150, 188, 225, 300, 600 square | 5 | Current package role; base/100% required by current host and Store guidance, high-scale variants recommended for sharper scaling |
-| `Wide310x150Logo.scale-{100,125,150,200,400}.png` | 310×150, 388×188, 465×225, 620×300, 1240×600 | 5 | Conditional/legacy: Windows 10 wide tile; not used by current Windows 11 host |
-| `LargeTile.scale-{100,125,150,200,400}.png` | 310, 388, 465, 620, 1240 square | 5 | Conditional/legacy: Windows 10 large tile; not used by current Windows 11 host |
-| `Square44x44Logo.scale-{100,125,150,200,400}.png` | 44, 55, 66, 88, 176 square | 5 | Current package role; base required, 100/200/400 scale variants recommended for sharpness |
-| `StoreLogo.scale-{100,125,150,200,400}.png` | 50, 63, 75, 100, 200 square | 5 | Current package role; Microsoft icon guide marks the full scale family required for Store publication; Apps stages all five when present |
-| `SplashScreen.scale-{100,125,150,200,400}.png` | 620×300, 775×375, 930×450, 1240×600, 2480×1200 | 5 | Conditional package splash-screen role; current WinUI host has no splash artwork declaration and does not consume it |
-| App-list target sizes, default | `Square44x44Logo.targetsize-{16,20,24,30,32,36,40,44,48,60,64,72,80,96,256}.png` | 15 | Historical exact-size app-list resources. Current Microsoft guidance lists 14 sizes and uses `AppList` names; the historical 44px entry/name is not in the current list |
-| App-list target sizes, dark unplated | Same 15 target sizes, `Square44x44Logo.altform-unplated_targetsize-{size}.png` | 15 | Historical dark/unplated appearance. Current guidance names `AppList.targetsize-{size}_altform-unplated.png`; this can avoid a system backplate |
-| App-list target sizes, light unplated | Same 15 target sizes, `Square44x44Logo.altform-lightunplated_targetsize-{size}.png` | 15 | Historical light/unplated appearance. Current guidance names `AppList.targetsize-{size}_altform-lightunplated.png`; this can avoid a system backplate |
+Automatic standard-icon classification is filename based: `192x192.png` and `512x512.png` are standard candidates, and `512x512-maskable.png` is the canonical maskable candidate. Compatible custom-named declarations explicitly marked maskable-only or monochrome-only can also be included when they are not Windows/store or safe-area resources. An arbitrary custom-named `purpose: "any"` resource is not automatically classified as a standard web icon. Manifest icons are separate from HTML favicon and Apple touch icon declarations; add those HTML links yourself when needed.
 
-Total: 35 scale + 45 target-size = 80. The original 63-entry subset is unrecovered; adding ten Windows 10 AppList scale resources to 53 would duplicate three default scale roles. Do not target an arbitrary count.
+Preparation derives `app.json.icon` and `app.json.maskableIcon` from the largest valid local square standard and maskable manifest icons. This metadata does not add browser links. A manifest need not contain any icon declarations for preparation to succeed.
 
-- Historical implementation: Apps commits `WIN01.5.1` (`b8a38e091b8ba1552160bf00a2896ed8cf1133d3`), `WIN08.2.4` (`374d29dce8b4f3ba82aa2088a0895a84ec2b3fa7`), `ART01.4.4` (`a91cefbbee691ec863da5ee809134b1534f8a4a8`), `IOS01.2.3` (`3c212fa1b0ecdc1ef4db85535970446f5ff132d4`), and `ART01.4.5` (`aa8afc3e946b5693e4aa3ac9c40168d585a41376`). These document the movement from generation to exact-size source consumption; historical code is not a current requirement authority.
+## Native artwork consumption
 
-## Maintenance
+Native tools consume the prepared tree only. They validate local PNG signatures and declared dimensions, then copy selected PNG bytes unchanged. They do not run the generator or resize artwork.
 
-Requirements recorded 2026-12-29; supplementary details merged without independent platform-source revalidation. Update requirements and source dates when policies change. Distinguish official guidance, proposed CoCreate profiles and observed certification.
+### Android
+
+The adaptive foreground selection prefers a prepared `432x432-foreground.png` declaration with a `safeArea`; it falls back to the canonical `assets/images/icons/432x432-foreground.png`. The expected declaration uses a 264px safe circle. The complete square master is fitted inside it and the outer foreground area remains transparent unless a background was composed during generation.
+
+Android background color precedence is the prepared web manifest's valid opaque `background_color`, then a valid background from a maskable artwork declaration. If neither exists, preparation fails. The selected foreground PNG is copied to `drawable-xxxhdpi/ic_launcher_foreground.png`; Apps writes the adaptive icon XML and native color resource alongside it. Native preparation does not compose another background into the foreground PNG.
+
+### iOS
+
+iOS selects a compatible 1024×1024 PNG from web manifest icons first, then `apps.icon`, then the prepared artwork inventory's canonical `1024x1024.png`, and finally the canonical web path. It copies the selected bytes to `AppIcon.appiconset/AppIcon.png` and writes the universal AppIcon catalog metadata.
+
+Remote iOS preparation transfers the prepared web tree and an allowlisted packaged utility/template set. It verifies app identity and prepared-asset digests on the build host. The original artwork directory and master do not need to be transferred.
+
+### Windows
+
+Windows selects each exact-size compatible manifest PNG first, then `apps.icon`, then the matching Windows-specific inventory declaration, and finally the canonical size path. Required inputs are 44×44 Square44x44Logo, 150×150 Square150x150Logo, and 50×50 StoreLogo. Optional StoreLogo scales are 63×63, 75×75, 100×100, and 200×200. Native destinations are `Square44x44Logo.png`, `Square150x150Logo.png`, and `StoreLogo.png`, plus the optional `StoreLogo.scale-125/150/200/400.png` names.
+
+The current demo configuration declares 53 Windows-specific artwork resources, but native preparation consumes at most seven resources: the three required base roles and four optional StoreLogo scales. It does not package all 53 generated variants at their native destinations. Missing optional scales are ignored; missing required resources produce a diagnostic.

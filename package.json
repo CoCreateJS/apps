@@ -61,7 +61,6 @@
     "demo/",
     "CoCreate.config.js",
     "asset-generation.md",
-    "icons.json",
     "webpack.config.js",
     "dist/native/CoCreate-apps.native.min.js",
     "README.md",

@@ -9,9 +9,11 @@ import { prepareApp } from '../scripts/prepare.mjs';
 import { prepareAndroidLauncherArtwork } from '../scripts/android/prepare-launcher-artwork.mjs';
 import { prepareIcon } from '../scripts/ios/prepare-icon.mjs';
 import { prepareWindowsArtwork } from '../scripts/windows/prepare-artwork.mjs';
+import { loadArtworkConfig } from '../scripts/artwork-config.mjs';
 
 const appsRoot = path.resolve(import.meta.dirname, '..');
-const configuredIcons = JSON.parse(await fs.readFile(path.join(appsRoot, 'icons.json'), 'utf8')).icons;
+const { config: demoArtworkConfig } = await loadArtworkConfig('./demo/CoCreate.icons.js', { cwd: appsRoot });
+const configuredIcons = demoArtworkConfig.icons;
 
 function crc32(bytes) {
 	let crc = 0xffffffff;

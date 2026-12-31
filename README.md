@@ -86,6 +86,16 @@ The native bootstrap adds a browser-compatible `navigator.contacts` adapter for 
 
 The native response must contain an array under `response.android`. That array is returned unchanged; malformed results reject with `DataError`, and native errors propagate without browser retry. The adapter sets timeout to zero because a user may leave the picker open. Installation is idempotent; teardown removes transport listeners and restores the original Contacts property descriptor. This adapter does not provide native Contacts integrations for Windows or iOS.
 
+## Artwork generation
+
+Artwork configuration and master files belong to each consuming app. Put `CoCreate.icons.js` beside that app's `CoCreate.config.js`; the Apps demo pair is [`demo/CoCreate.config.js`](demo/CoCreate.config.js) and [`demo/CoCreate.icons.js`](demo/CoCreate.icons.js), with its master supplied by the demo owner. Add the `"apps": "cocreate-apps"` npm script and run:
+
+```sh
+npm run apps -- generate icons
+```
+
+Generation creates the declared PNG resources. `apps prepare` consumes existing artwork; it does not generate it. See [asset-generation.md](asset-generation.md) for configuration, composition and platform behavior.
+
 ## Preparation and builds
 
 ```sh
@@ -95,12 +105,12 @@ npm run apps:prepare          # native bundle plus prepared web assets
 npm test                      # Apps regression suite
 ```
 
-`apps:prepare` copies the configured web assets to `build/<appId>/web`, inserts the native bootstrap, preserves the web manifest and artwork files, and writes prepared `app.json` metadata and an asset digest. Artwork is supplied by the web application and consumed by platform packaging; Apps does not generate or resize it. See [asset-generation.md](asset-generation.md) for the cross-platform resource requirements, historical inventory, selection behavior, and store assets.
+`apps:prepare` copies the configured web assets to `build/<appId>/web`, inserts the native bootstrap, preserves the web manifest and artwork files, and writes prepared `app.json` metadata and an asset digest. Artwork is supplied by the web application and consumed by platform packaging; Apps does not generate or resize it. See [asset-generation.md](asset-generation.md) for the full lifecycle and cross-platform resource details.
 
 Run `npm run apps:setup -- android|windows|ios` to set up one platform, `npm run apps:doctor` to inspect all platforms, or `npm run apps:build -- android|windows|ios` to build one platform. Platform-specific commands and environment requirements are in [scripts/README.md](scripts/README.md). Native hosts and build scripts exist, but portable checks are not a substitute for each platform's runtime validation.
 
 ## Validation status and limitations
 
-The Apps Node suite has 109 passing tests at the PAR05.1.2 checkpoint. Portable Windows evaluator validation does not certify the WinUI host. Portable Swift/Foundation checks do not certify Apple-native runtime behavior. Android runtime validation remains outstanding for the latest accepted revision. The current demo keeps iOS platform builds disabled. iOS `$main`, native constructors, and native completion callbacks remain deferred. Real-browser validation remains outstanding; no full cross-platform production certification is claimed.
+The Apps Node suite has 177 passing tests at the AG01.10.6 checkpoint. Portable Windows evaluator validation does not certify the WinUI host. Portable Swift/Foundation checks do not certify Apple-native runtime behavior. Android runtime validation remains outstanding for the latest accepted revision. iOS `$main`, native constructors, and native completion callbacks remain deferred. No full cross-platform production certification is claimed.
 
 See [source layout](src/README.md), [runtime architecture](docs/architecture.md), and [the implementation roadmap](docs/roadmap.md).
