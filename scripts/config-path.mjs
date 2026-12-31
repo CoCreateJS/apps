@@ -9,25 +9,42 @@ const distributionOverrides = {
 	ios: 'COCREATE_IOS_DIST_DIR'
 };
 
-export function resolveAppConfigPath(configPath, { packageRoot, repoRoot, cwd = process.env.INIT_CWD || process.cwd() } = {}) {
-	const appsPackageRoot = path.resolve(packageRoot ?? repoRoot ?? defaultPackageRoot);
-	const selected = configPath ?? process.env.COCREATE_APPS_CONFIG;
+export function resolveConfigPath(configPath, {
+    cwd = process.env.INIT_CWD || process.cwd(),
+    configName = 'CoCreate.config.js',
+    environmentVariable,
+    fallbackPath,
+    label = 'Configuration'
+} = {}) {
+	const selected = configPath ?? (environmentVariable ? process.env[environmentVariable] : undefined);
 	if (selected !== undefined) {
-		if (typeof selected !== 'string' || !selected.trim()) throw new Error('Selected application configuration path must be nonempty.');
+		if (typeof selected !== 'string' || !selected.trim()) throw new Error(`Selected ${label.toLowerCase()} path must be nonempty.`);
 		const resolved = path.resolve(cwd, selected);
 		let stat;
 		try { stat = fs.statSync(resolved); }
-		catch { throw new Error(`Selected application configuration does not exist: ${resolved}`); }
-		if (!stat.isFile()) throw new Error(`Selected application configuration is not a file: ${resolved}`);
+		catch { throw new Error(`Selected ${label.toLowerCase()} does not exist: ${resolved}`); }
+		if (!stat.isFile()) throw new Error(`Selected ${label.toLowerCase()} is not a file: ${resolved}`);
 		return resolved;
 	}
 
-	const invocationConfig = path.resolve(cwd, 'CoCreate.config.js');
+ const invocationConfig = path.resolve(cwd, configName);
 	if (fs.existsSync(invocationConfig)) {
-		if (!fs.statSync(invocationConfig).isFile()) throw new Error(`Application configuration is not a file: ${invocationConfig}`);
+		if (!fs.statSync(invocationConfig).isFile()) throw new Error(`${label} is not a file: ${invocationConfig}`);
 		return invocationConfig;
 	}
-	return path.join(appsPackageRoot, 'CoCreate.config.js');
+	if (fallbackPath !== undefined && fallbackPath !== null) return path.resolve(fallbackPath);
+	throw new Error(`${label} was not found in the invoking application directory: ${invocationConfig}`);
+}
+
+export function resolveAppConfigPath(configPath, { packageRoot, repoRoot, cwd = process.env.INIT_CWD || process.cwd() } = {}) {
+	const appsPackageRoot = path.resolve(packageRoot ?? repoRoot ?? defaultPackageRoot);
+ return resolveConfigPath(configPath, {
+  cwd,
+  configName: 'CoCreate.config.js',
+  environmentVariable: 'COCREATE_APPS_CONFIG',
+  fallbackPath: path.join(appsPackageRoot, 'CoCreate.config.js'),
+  label: 'Application configuration'
+ });
 }
 
 export function resolveAppPaths(configPath, options = {}) {

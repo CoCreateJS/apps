@@ -4,19 +4,15 @@ import { lstat, mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from '
 import { createServer } from 'node:http';
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
+import { loadArtworkConfig } from './artwork-config.mjs';
 
 const started = performance.now();
 const configArgument = process.argv[2];
-if (!configArgument) throw new Error('Usage: node scripts/generate-assets.mjs <icons.json>');
-const configPath = resolve(configArgument);
-const configDirectory = dirname(configPath);
-const config = JSON.parse(await readFile(configPath, 'utf8'));
+const { config, sourcePath, outputDirectory } = await loadArtworkConfig(configArgument);
 if (typeof config.source !== 'string' || !config.source.trim()) throw new Error('Configuration requires a master artwork source path');
 if (typeof config.output !== 'string' || !config.output.trim()) throw new Error('Configuration requires an output directory');
 if (!Array.isArray(config.icons) || !config.icons.length) throw new Error('Configuration requires a non-empty icons array');
-const sourcePath = resolve(configDirectory, config.source);
 await readFile(sourcePath).catch(() => { throw new Error(`Master artwork not found: ${sourcePath}`); });
-const outputDirectory = resolve(configDirectory, config.output);
 const outputPaths = new Set();
 const assets = config.icons.map((icon, index) => {
     if (!icon || typeof icon.src !== 'string' || !icon.src.trim()) throw new Error(`Icon ${index + 1}: src destination is required`);
