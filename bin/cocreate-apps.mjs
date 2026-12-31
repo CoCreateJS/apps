@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const usage = `Usage:
   cocreate-apps prepare [--config <path>] [--output <path>]
+  cocreate-apps generate icons [<config-path> | --config <path>]
   cocreate-apps build <android|windows|ios> [options]
   cocreate-apps doctor [android|windows|ios] [--config <path>]
   cocreate-apps --help`;
@@ -51,6 +52,31 @@ if (!command || command === '--help' || command === '-h') {
 	console.log(usage);
 } else if (command === 'prepare') {
 	run('prepare.mjs', args);
+} else if (command === 'generate') {
+	if (!args.length) {
+		console.error(`Missing generation target. Expected "icons".\n${usage}`);
+		process.exitCode = 2;
+	} else if (args[0] !== 'icons') {
+		console.error(`Unsupported generation target: ${args[0]}. Expected "icons".\n${usage}`);
+		process.exitCode = 2;
+	} else {
+		const configArgs = args.slice(1);
+		let configPath;
+		if (configArgs.length === 1 && configArgs[0] === '--config') {
+			console.error('Missing configuration path after --config.');
+			process.exitCode = 2;
+		} else if (configArgs[0] === '--config' && configArgs.length === 2 && configArgs[1]) {
+			configPath = configArgs[1];
+		} else if (configArgs.length === 0) {
+			configPath = undefined;
+		} else if (configArgs.length === 1 && !configArgs[0].startsWith('-')) {
+			configPath = configArgs[0];
+		} else {
+			console.error(`Invalid generate icons arguments. Use an optional config path or --config <path>.\n${usage}`);
+			process.exitCode = 2;
+		}
+		if (process.exitCode === undefined) run('generate-assets.mjs', configPath === undefined ? [] : [configPath]);
+	}
 } else if (command === 'build' || command === 'doctor') {
 	try {
 		const npmExecPath = findNpmCli();
