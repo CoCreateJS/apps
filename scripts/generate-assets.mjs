@@ -36,6 +36,9 @@ const assets = config.icons.map((icon, index) => {
     if (typeof purpose !== 'string' || !purpose.trim() || purpose.trim().split(/\s+/).some(value => !validPurposes.has(value))) {
         throw new Error(`Icon ${icon.src}: unsupported manifest purpose ${JSON.stringify(purpose)}`);
     }
+    if (Object.hasOwn(icon, 'background') && (typeof icon.background !== 'string' || !icon.background.trim())) {
+        throw new Error(`Icon ${icon.src}: invalid background ${JSON.stringify(icon.background)}; expected a valid CSS color`);
+    }
     const filename = resolve(outputDirectory, icon.src);
     if (filename !== outputDirectory && !filename.startsWith(outputDirectory + sep)) throw new Error(`Icon ${icon.src}: output escapes configured directory`);
     if (outputPaths.has(filename)) throw new Error(`Icon ${icon.src}: duplicate output destination ${filename}`);
@@ -286,10 +289,18 @@ try {
     if (!await evaluate('Boolean(window.CoCreate?.canvas)')) throw new Error(`Canvas browser build did not initialize: ${canvasPath}`);
     await evaluate('window.__assetCanvas=CoCreate.canvas.initElement(document.querySelector("canvas"),{width:1,height:1,objects:[]})');
     for (const asset of assets) {
+        if (asset.background === undefined) continue;
+        const valid = await evaluate(`(()=>{const context=document.createElement('canvas').getContext('2d');context.fillStyle='#010203';const first=context.fillStyle;context.fillStyle=${JSON.stringify(asset.background)};const firstResult=context.fillStyle;context.fillStyle='#040506';const second=context.fillStyle;context.fillStyle=${JSON.stringify(asset.background)};return firstResult!==first||context.fillStyle!==second})()`);
+        if (!valid) throw new Error(`Icon ${asset.src}: invalid background ${JSON.stringify(asset.background)}; expected a valid CSS color supported by Canvas`);
+    }
+    for (const asset of assets) {
         const assetStarted = performance.now();
-        const { filename: outputFilename, width, height, ...metadata } = asset;
-        const document = { ...metadata, width, height, objects: [{ type: 'image', src: masterUrl }] };
-        const encoded = await evaluate(`(async()=>{const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label)),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)})});window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas master resource readiness timed out');if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children[0];const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const scale=Math.min(${width}/image.naturalWidth,${height}/image.naturalHeight);node.width=image.naturalWidth*scale;node.height=image.naturalHeight*scale;node.x=(${width}-node.width)/2;node.y=(${height}-node.height)/2;await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas fitted redraw timed out');const blob=await bounded(new Promise(resolve=>c.toBlob(resolve,'image/png')),${PNG_EXPORT_TIMEOUT},'PNG export timed out');if(!blob)throw new Error('PNG encoding returned no data');return await bounded(new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)}),${PNG_EXPORT_TIMEOUT},'PNG transfer to Node timed out')})()`);
+        const { filename: outputFilename, width, height, background, ...metadata } = asset;
+        const objects = [];
+        if (background !== undefined) objects.push({ type: 'rectangle', width, height, fill: background });
+        objects.push({ type: 'image', src: masterUrl });
+        const document = { ...metadata, width, height, objects };
+        const encoded = await evaluate(`(async()=>{const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label)),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)})});window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas master resource readiness timed out');if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children.find(child=>child.type==='image');const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const scale=Math.min(${width}/image.naturalWidth,${height}/image.naturalHeight);node.width=image.naturalWidth*scale;node.height=image.naturalHeight*scale;node.x=(${width}-node.width)/2;node.y=(${height}-node.height)/2;await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas fitted redraw timed out');const blob=await bounded(new Promise(resolve=>c.toBlob(resolve,'image/png')),${PNG_EXPORT_TIMEOUT},'PNG export timed out');if(!blob)throw new Error('PNG encoding returned no data');return await bounded(new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)}),${PNG_EXPORT_TIMEOUT},'PNG transfer to Node timed out')})()`);
         await mkdir(dirname(outputFilename), { recursive: true });
         const realAssetDirectory = await realpath(dirname(outputFilename));
         if (realAssetDirectory !== realOutputDirectory && !realAssetDirectory.startsWith(realOutputDirectory + sep)) {
