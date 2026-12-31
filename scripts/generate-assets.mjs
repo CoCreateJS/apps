@@ -80,9 +80,17 @@ if (process.platform === 'linux') {
             if (info.uid === 0 && info.mode & 0o4000) { usableSetuidSandbox = true; break; }
         } catch {}
     }
-    if (process.getuid?.() === 0 || (appArmorUserNamespaces.trim() === '1' && !usableSetuidSandbox)) {
+    const runningAsRoot = process.getuid?.() === 0;
+    const restrictedUserNamespaces = appArmorUserNamespaces.trim() === '1' && !usableSetuidSandbox;
+    if (runningAsRoot || restrictedUserNamespaces) {
+        const reason = runningAsRoot
+            ? 'the generator is running as root'
+            : 'unprivileged user namespaces are restricted and no usable setuid sandbox helper is available';
+        if (process.env.COCREATE_CHROMIUM_NO_SANDBOX !== '1') {
+            throw new Error(`Chromium sandboxing is unavailable because ${reason}. Unsandboxed execution requires explicit authorization. Set COCREATE_CHROMIUM_NO_SANDBOX=1 to authorize this fallback; disabling the sandbox reduces browser process isolation.`);
+        }
         sandboxArguments = ['--no-sandbox'];
-        process.stderr.write('Chromium sandbox is unavailable under the current Linux user-namespace policy; launching with --no-sandbox.\n');
+        process.stderr.write(`WARNING: Chromium sandboxing is unavailable because ${reason}; explicit authorization was provided. Launching with --no-sandbox reduces browser process isolation.\n`);
     }
 }
 
