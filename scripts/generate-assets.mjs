@@ -11,7 +11,7 @@ if (!configArgument) throw new Error('Usage: node scripts/generate-assets.mjs <c
 const configPath = resolve(configArgument);
 const configDirectory = resolve(configPath, '..');
 const config = JSON.parse(await readFile(configPath, 'utf8'));
-if (typeof config.output !== 'string' || !Array.isArray(config.assets) || !config.assets.length) {
+if (typeof config.output !== 'string' || !config.output.trim() || !Array.isArray(config.assets) || !config.assets.length) {
     throw new Error('Configuration requires an output directory and a non-empty assets array');
 }
 const outputDirectory = resolve(configDirectory, config.output);
@@ -22,7 +22,6 @@ const assets = config.assets.map((asset, index) => {
     }
     const filename = resolve(outputDirectory, asset.filename);
     if (filename !== outputDirectory && !filename.startsWith(outputDirectory + sep)) throw new Error(`Asset ${asset.filename}: output escapes configured directory`);
-    if (!asset.document || typeof asset.document !== 'object') throw new Error(`Asset ${asset.filename}: document is required`);
     return { ...asset, filename };
 });
 
@@ -41,6 +40,7 @@ if (!executable) throw new Error('Chromium unavailable. Set CHROMIUM_PATH to an 
 
 const profile = await mkdtemp(join(tmpdir(), 'cocreate-assets-'));
 const assetsByToken = new Map();
+const localResources = new Map();
 let browser;
 let server;
 let socket;
@@ -109,37 +109,36 @@ try {
     await evaluate('window.__assetCanvas=CoCreate.canvas.initElement(document.querySelector("canvas"),{width:1,height:1,objects:[]})');
     for (const asset of assets) {
         const assetStarted = performance.now();
-        const composition = structuredClone(asset.document);
+        const { filename: outputFilename, ...composition } = asset;
         const visit = value => {
             if (!value || typeof value !== 'object') return;
             if (Array.isArray(value)) { value.forEach(visit); return; }
             for (const key of ['src']) {
-                if (typeof value[key] === 'string' && !/^(data:|blob:|https?:|#)/i.test(value[key])) {
+                if (typeof value[key] === 'string' && !/^(?:data:|blob:|https?:|file:|url:|#|\/\/)/i.test(value[key])) {
                     const file = resolve(configDirectory, value[key]);
-                    const token = String(assetsByToken.size);
-                    assetsByToken.set(token, file);
-                    const url = `http://127.0.0.1:${serverPort}/asset?id=${token}`;
+                    let url = localResources.get(file);
+                    if (!url) {
+                        url = `http://127.0.0.1:${serverPort}/asset?id=${assetsByToken.size}`;
+                        assetsByToken.set(String(assetsByToken.size), file); localResources.set(file, url);
+                    }
                     value[key] = url;
                 }
             }
             Object.values(value).forEach(visit);
         };
         visit(composition);
-        composition.width = asset.width;
-        composition.height = asset.height;
-        if (!Array.isArray(composition.objects) && !Array.isArray(composition.children)) throw new Error(`Asset ${asset.filename}: document needs an objects or children array`);
-        const encoded = await evaluate(`(async()=>{window.__imageFailures=[];const c=window.__assetCanvas;c.width=${asset.width};c.height=${asset.height};c.render(${JSON.stringify(composition)});await c.canvasDocument.ready;if(window.__imageFailures.length)throw new Error('Image resource failed: '+window.__imageFailures.join(', '));const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw new Error('Native toBlob returned no PNG');return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)})})()`);
-        await mkdir(dirname(asset.filename), { recursive: true });
-        const realAssetDirectory = await realpath(dirname(asset.filename));
+        const encoded = await evaluate(`(async()=>{window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(composition)});await c.canvasDocument.ready;if(window.__imageFailures.length)throw new Error('Image resource failed: '+window.__imageFailures.join(', '));const blob=await new Promise(resolve=>c.toBlob(resolve,'image/png'));if(!blob)throw new Error('Native toBlob returned no PNG');return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)})})()`);
+        await mkdir(dirname(outputFilename), { recursive: true });
+        const realAssetDirectory = await realpath(dirname(outputFilename));
         if (realAssetDirectory !== realOutputDirectory && !realAssetDirectory.startsWith(realOutputDirectory + sep)) {
-            throw new Error(`Asset ${asset.filename}: output directory resolves outside configured directory`);
+            throw new Error(`Asset ${outputFilename}: output directory resolves outside configured directory`);
         }
         try {
-            if ((await lstat(asset.filename)).isSymbolicLink()) throw new Error(`Asset ${asset.filename}: output file cannot be a symbolic link`);
+            if ((await lstat(outputFilename)).isSymbolicLink()) throw new Error(`Asset ${outputFilename}: output file cannot be a symbolic link`);
         } catch (error) { if (error.code !== 'ENOENT') throw error; }
-        await writeFile(asset.filename, Buffer.from(encoded, 'base64'));
-        timings.push({ filename: asset.filename, milliseconds: Math.round(performance.now() - assetStarted) });
-        process.stdout.write(`Generated ${asset.filename} (${asset.width}x${asset.height})\n`);
+        await writeFile(outputFilename, Buffer.from(encoded, 'base64'));
+        timings.push({ filename: outputFilename, milliseconds: Math.round(performance.now() - assetStarted) });
+        process.stdout.write(`Generated ${outputFilename} (${asset.width}x${asset.height})\n`);
     }
     process.stdout.write(`Chromium ${version.Browser}; total ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
     for (const timing of timings) process.stdout.write(`${basename(timing.filename)}: ${(timing.milliseconds / 1000).toFixed(2)}s\n`);
