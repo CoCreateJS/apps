@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveManifestResource, resolveWebAsset, selectManifestResources } from '../web-manifest.mjs';
+import { resolveManifestResource, resolvePreparedArtwork, resolveWebAsset, selectManifestResources, selectPreparedArtwork } from '../web-manifest.mjs';
 
 const resources = [
 	{ width: 44, height: 44, destination: 'Square44x44Logo.png', required: true },
@@ -12,6 +12,28 @@ const resources = [
 	{ width: 100, height: 100, destination: 'StoreLogo.scale-200.png' },
 	{ width: 200, height: 200, destination: 'StoreLogo.scale-400.png' }
 ];
+
+function windowsInventoryNames(destination) {
+	if (destination === 'Square44x44Logo.png') return ['windows/Square44x44Logo.scale-100.png', 'windows/Square44x44Logo.png'];
+	if (destination === 'Square150x150Logo.png') return ['windows/Square150x150Logo.scale-100.png', 'windows/Square150x150Logo.png'];
+	if (destination === 'StoreLogo.png') return ['windows/StoreLogo.scale-100.png', 'windows/StoreLogo.png'];
+	return [`windows/${destination}`];
+}
+
+function windowsInventoryArtwork(app, resource) {
+	const candidates = selectPreparedArtwork(app, {
+		sizes: `${resource.width}x${resource.height}`, purpose: 'any', type: 'image/png', icon: true
+	}).filter(icon => windowsInventoryNames(resource.destination).some(name =>
+		icon.src === name || icon.src.endsWith('/' + name)));
+	for (const name of windowsInventoryNames(resource.destination)) {
+		const exact = candidates.filter(icon => icon.src === name || icon.src.endsWith('/' + name));
+		if (exact.length) {
+			if (exact.length > 1) throw new Error(`Ambiguous CoCreate.icons.js Windows artwork declarations for ${resource.destination}: ${exact.map(icon => icon.src).join(', ')}`);
+			return exact[0];
+		}
+	}
+	return undefined;
+}
 
 async function resolveArtwork(webRoot, app, webManifestPath, manifest, resource) {
 	const dimensions = { width: resource.width, height: resource.height };
@@ -26,6 +48,15 @@ async function resolveArtwork(webRoot, app, webManifestPath, manifest, resource)
 	];
 	for (const [from, candidate] of candidates) {
 		const resolved = await resolveManifestResource(webRoot, from, candidate, { type: 'image/png', dimensions });
+		if (resolved) return resolved;
+	}
+	const inventory = windowsInventoryArtwork(app, resource);
+	if (inventory) {
+		const resolved = await resolvePreparedArtwork(webRoot, inventory, {
+			required: resource.required === true,
+			type: 'image/png',
+			dimensions
+		});
 		if (resolved) return resolved;
 	}
 	const canonical = {

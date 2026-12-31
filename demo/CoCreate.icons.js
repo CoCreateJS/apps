@@ -1,6 +1,6 @@
-{
-    "source": "master.png",
-    "output": "demo/assets/images/icons",
+export default {
+    "source": "./master.png",
+    "output": "./assets/images/icons",
     "icons": [
         {
             "src": "192x192.png",
@@ -19,11 +19,7 @@
             "sizes": "512x512",
             "type": "image/png",
             "purpose": "maskable",
-            "background": "#ffffff",
-            "safeArea": {
-                "shape": "circle",
-                "size": "80%"
-            }
+            "background": "#ffffff"
         },
         {
             "src": "180x180.png",
@@ -35,10 +31,7 @@
             "src": "432x432-foreground.png",
             "sizes": "432x432",
             "type": "image/png",
-            "safeArea": {
-                "shape": "rectangle",
-                "size": "264x264"
-            }
+            "safeArea": "264px"
         },
         {
             "src": "1024x1024.png",
@@ -47,9 +40,19 @@
             "background": "#ffffff"
         },
         {
-            "src": "favicon.ico",
-            "sizes": "16x16 32x32 48x48",
-            "type": "image/x-icon"
+            "src": "16x16.png",
+            "sizes": "16x16",
+            "type": "image/png"
+        },
+        {
+            "src": "32x32.png",
+            "sizes": "32x32",
+            "type": "image/png"
+        },
+        {
+            "src": "48x48.png",
+            "sizes": "48x48",
+            "type": "image/png"
         },
         {
             "src": "44x44.png",
@@ -357,4 +360,4 @@
             "type": "image/png"
         }
     ]
-}
+};

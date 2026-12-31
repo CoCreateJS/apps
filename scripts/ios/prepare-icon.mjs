@@ -1,7 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveManifestResource, resolveWebAsset, selectManifestResources } from '../web-manifest.mjs';
+import { resolveManifestResource, resolvePreparedArtwork, resolveWebAsset, selectManifestResources, selectPreparedArtwork } from '../web-manifest.mjs';
+
+function iosArtwork(app) {
+	const candidates = selectPreparedArtwork(app, {
+		sizes: '1024x1024', purpose: 'any', type: 'image/png', icon: true
+	}).filter(icon => icon.safeArea === undefined && !/(?:^|\/)windows(?:\/|$)/i.test(icon.src));
+	const preferred = candidates.filter(icon => path.posix.basename(icon.src) === '1024x1024.png');
+	const selected = preferred.length ? preferred : candidates;
+	if (selected.length > 1) throw new Error(`Ambiguous CoCreate.icons.js iOS artwork declarations: ${selected.map(icon => icon.src).join(', ')}`);
+	return selected[0];
+}
 
 export async function createAssetCatalog(catalogPath) {
 	const iconSet = path.join(catalogPath, 'AppIcon.appiconset');
@@ -37,6 +47,10 @@ async function prepareIcon(settingsPath) {
 	for (const [from, resource] of candidates) {
 		icon = await resolveManifestResource(webRoot, from, resource, { type: 'image/png', dimensions });
 		if (icon) break;
+	}
+	if (!icon) {
+		const declared = iosArtwork(app);
+		if (declared) icon = await resolvePreparedArtwork(webRoot, declared, { required: true, type: 'image/png', dimensions });
 	}
 	icon ||= await resolveManifestResource(webRoot, 'app.json', {
 		src: '/assets/images/icons/1024x1024.png', sizes: '1024x1024', type: 'image/png'

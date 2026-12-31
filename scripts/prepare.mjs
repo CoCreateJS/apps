@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
-import { discoverWebManifest, selectWebArtwork } from './web-manifest.mjs';
+import { discoverWebManifest, mergeArtworkManifestIcons, resolveWebAsset, selectWebArtwork } from './web-manifest.mjs';
+import { loadArtworkConfig } from './artwork-config.mjs';
 import { resolveAppConfigPath, resolveAppPaths, resolveAppVersion } from './config-path.mjs';
 
 function optionalText(value, name) {
@@ -34,6 +35,85 @@ async function normalizeIcon(value, source) {
  if (!file.isFile() || file.isSymbolicLink())
   throw new Error(`Configured app icon must be a regular file: ${iconPath}`);
  return relative.split(path.sep).join('/');
+}
+
+async function prepareArtworkInventory(appRoot, staging, webRoot) {
+ const configFile = path.join(appRoot, 'CoCreate.icons.js');
+ try { await fs.lstat(configFile); }
+ catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
+
+ const { config, outputDirectory } = await loadArtworkConfig(undefined, { cwd: appRoot });
+ if (!outputDirectory) throw new Error(`Artwork configuration requires an output directory: ${configFile}`);
+ if (!Array.isArray(config.icons) || !config.icons.length)
+  throw new Error(`Artwork configuration requires a non-empty icons array: ${configFile}`);
+
+ try {
+  const outputStat = await fs.lstat(outputDirectory);
+  if (outputStat.isSymbolicLink()) throw new Error(`Artwork output directory must not be a symlink: ${outputDirectory}`);
+  if (!outputStat.isDirectory()) throw new Error(`Artwork output path is not a directory: ${outputDirectory}`);
+ } catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+ }
+
+ let webOutputDirectory;
+ if (webRoot) {
+  try {
+   const resolvedOutputDirectory = await fs.realpath(outputDirectory);
+   const relativeOutputDirectory = path.relative(webRoot, resolvedOutputDirectory);
+   if (relativeOutputDirectory !== '..' && !relativeOutputDirectory.startsWith('..' + path.sep) &&
+       !path.isAbsolute(relativeOutputDirectory))
+    webOutputDirectory = relativeOutputDirectory.split(path.sep).join('/');
+  } catch (error) {
+   if (error.code !== 'ENOENT') throw error;
+  }
+ }
+
+ const icons = [];
+ const copiedPaths = new Set();
+ const declaredPaths = new Set();
+ for (const [index, declaration] of config.icons.entries()) {
+  if (!declaration || typeof declaration !== 'object' || Array.isArray(declaration) ||
+      typeof declaration.src !== 'string' || !declaration.src.trim())
+   throw new Error(`Artwork configuration icon ${index + 1} requires a relative src path: ${configFile}`);
+  if (path.isAbsolute(declaration.src) || path.win32.isAbsolute(declaration.src) || declaration.src.trim().startsWith('/'))
+   throw new Error(`Artwork configuration icon ${declaration.src}: src must be relative to the output directory.`);
+  if (declaration.type !== 'image/png')
+   throw new Error(`Artwork configuration icon ${declaration.src}: type must be image/png.`);
+  const size = typeof declaration.sizes === 'string' && /^(\d+)x(\d+)$/.exec(declaration.sizes.trim());
+  if (!size || Number(size[1]) < 1 || Number(size[2]) < 1 || Number(size[1]) > 16384 || Number(size[2]) > 16384)
+   throw new Error(`Artwork configuration icon ${declaration.src}: sizes must be one WIDTHxHEIGHT value from 1 to 16384.`);
+  if (declaration.purpose !== undefined && (typeof declaration.purpose !== 'string' || !declaration.purpose.trim() ||
+      declaration.purpose.trim().split(/\s+/).some(purpose => !['any', 'maskable', 'monochrome'].includes(purpose))))
+   throw new Error(`Artwork configuration icon ${declaration.src}: purpose is invalid.`);
+  if (declaration.safeArea !== undefined && (typeof declaration.safeArea !== 'string' || !/^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+))(?:px|%)$/.test(declaration.safeArea.trim())))
+   throw new Error(`Artwork configuration icon ${declaration.src}: safeArea must be a pixel or percentage value.`);
+  if (declaration.background !== undefined && (typeof declaration.background !== 'string' || !declaration.background.trim()))
+   throw new Error(`Artwork configuration icon ${declaration.src}: background must be a nonempty color string.`);
+
+  const outputPath = await resolveWebAsset(outputDirectory, 'icons.json', declaration.src, { allowMissing: true });
+  if (declaredPaths.has(outputPath)) throw new Error(`Artwork configuration contains a duplicate resource destination: ${declaration.src}`);
+  declaredPaths.add(outputPath);
+  const source = path.join(outputDirectory, ...outputPath.split('/'));
+  let sourceStat;
+  try { sourceStat = await fs.lstat(source); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (sourceStat && (!sourceStat.isFile() || sourceStat.isSymbolicLink()))
+   throw new Error(`Artwork resource must be a regular file: ${declaration.src}`);
+  const webPath = sourceStat && webOutputDirectory !== undefined
+   ? path.posix.join(webOutputDirectory, outputPath)
+   : undefined;
+  const packagedPath = webPath ?? path.posix.join('_cocreate', 'artwork', outputPath);
+  const destination = path.join(staging, ...packagedPath.split('/'));
+  if (sourceStat && webPath !== undefined) {
+   await resolveWebAsset(staging, 'app.json', webPath);
+  } else if (sourceStat && !copiedPaths.has(packagedPath)) {
+   await fs.mkdir(path.dirname(destination), { recursive: true });
+   await fs.copyFile(source, destination);
+   copiedPaths.add(packagedPath);
+  }
+  icons.push({ ...declaration, path: packagedPath });
+ }
+ return { icons, paths: [...copiedPaths] };
 }
 
 export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir } = {}) {
@@ -102,12 +182,22 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  const description = optionalText(config.description, 'description')
   ?? optionalText(webManifest?.manifest.description, 'web manifest description')
   ?? name;
- const artwork = webManifest ? await selectWebArtwork(source, webManifest.path, webManifest.manifest) : {};
- const icon = configuredIcon ?? artwork.icon;
  const staging = path.join(path.dirname(output), '.web-' + randomUUID());
  await fs.mkdir(staging, { recursive: true });
  try {
   if (source) await fs.cp(source, staging, { recursive: true });
+  const artworkInventory = await prepareArtworkInventory(appPaths.appRoot, staging, source);
+  if (artworkInventory) paths.push(...artworkInventory.paths);
+  let selectedArtwork = {};
+  if (webManifest) {
+   const mergedManifest = await mergeArtworkManifestIcons(staging, webManifest.path,
+    webManifest.manifest, artworkInventory?.icons);
+   const preparedManifest = mergedManifest ?? webManifest.manifest;
+   if (mergedManifest)
+    await fs.writeFile(path.join(staging, ...webManifest.path.split('/')), JSON.stringify(mergedManifest, null, 2) + '\n');
+   selectedArtwork = await selectWebArtwork(staging, webManifest.path, preparedManifest);
+  }
+  const icon = configuredIcon ?? selectedArtwork.icon;
   await fs.mkdir(path.join(staging, '_cocreate'), { recursive: true });
   await fs.writeFile(path.join(staging, '_cocreate/apps.js'), bootstrap);
   if (!remote) {
@@ -119,7 +209,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
   for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-  const manifest = { appId: config.appId, name, version, description, publisher, publisherDisplayName, icon, maskableIcon: artwork.maskableIcon, ...(webManifest ? { webManifest: webManifest.path } : {}), entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
+  const manifest = { appId: config.appId, name, version, description, publisher, publisherDisplayName, icon, maskableIcon: selectedArtwork.maskableIcon, ...(webManifest ? { webManifest: webManifest.path } : {}), ...(artworkInventory ? { artwork: { icons: artworkInventory.icons } } : {}), entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
   await fs.writeFile(path.join(staging, 'app.json'), JSON.stringify(manifest, null, 2) + '\n');
   await fs.rm(output, { recursive: true, force: true });
   await fs.rename(staging, output);
