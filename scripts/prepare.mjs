@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
-import { discoverWebManifest, resolveWebAsset, selectWebArtwork } from './web-manifest.mjs';
+import { discoverWebManifest, mergeArtworkManifestIcons, resolveWebAsset, selectWebArtwork } from './web-manifest.mjs';
 import { loadArtworkConfig } from './artwork-config.mjs';
 import { resolveAppConfigPath, resolveAppPaths, resolveAppVersion } from './config-path.mjs';
 
@@ -182,14 +182,22 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  const description = optionalText(config.description, 'description')
   ?? optionalText(webManifest?.manifest.description, 'web manifest description')
   ?? name;
- const selectedArtwork = webManifest ? await selectWebArtwork(source, webManifest.path, webManifest.manifest) : {};
- const icon = configuredIcon ?? selectedArtwork.icon;
  const staging = path.join(path.dirname(output), '.web-' + randomUUID());
  await fs.mkdir(staging, { recursive: true });
  try {
   if (source) await fs.cp(source, staging, { recursive: true });
   const artworkInventory = await prepareArtworkInventory(appPaths.appRoot, staging, source);
   if (artworkInventory) paths.push(...artworkInventory.paths);
+  let selectedArtwork = {};
+  if (webManifest) {
+   const mergedManifest = await mergeArtworkManifestIcons(staging, webManifest.path,
+    webManifest.manifest, artworkInventory?.icons);
+   const preparedManifest = mergedManifest ?? webManifest.manifest;
+   if (mergedManifest)
+    await fs.writeFile(path.join(staging, ...webManifest.path.split('/')), JSON.stringify(mergedManifest, null, 2) + '\n');
+   selectedArtwork = await selectWebArtwork(staging, webManifest.path, preparedManifest);
+  }
+  const icon = configuredIcon ?? selectedArtwork.icon;
   await fs.mkdir(path.join(staging, '_cocreate'), { recursive: true });
   await fs.writeFile(path.join(staging, '_cocreate/apps.js'), bootstrap);
   if (!remote) {

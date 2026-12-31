@@ -55,6 +55,61 @@ export function selectPreparedArtwork(app, options = {}) {
  return selectManifestResources(app.artwork.icons, options);
 }
 
+// These canonical names have Windows package roles.
+const windowsArtworkNames = new Set([
+	'44x44.png', '150x150.png', '50x50.png', '63x63.png', '75x75.png', '100x100.png', '200x200.png'
+]);
+// Touch, iOS, Android foreground, and favicon roles are separate from manifest.icons.
+const nativeOrLinkArtworkNames = new Set(['180x180.png', '432x432-foreground.png', '1024x1024.png', '16x16.png', '32x32.png', '48x48.png']);
+
+function isWebArtwork(resource) {
+	if (!resource || typeof resource.src !== 'string' || resource.safeArea !== undefined) return false;
+	const source = resource.src.replaceAll('\\', '/');
+	const segments = source.split('/').map(segment => segment.toLowerCase());
+	if (segments.includes('windows') || segments.includes('store')) return false;
+	const name = path.posix.basename(source).toLowerCase();
+	const purposes = typeof resource.purpose === 'string'
+		? resource.purpose.trim().split(/\s+/)
+		: ['any'];
+	const hasAny = purposes.includes('any');
+	const explicitPurpose = resource.purpose !== undefined;
+	const explicitMaskable = explicitPurpose && purposes.includes('maskable') && !hasAny;
+	const explicitMonochrome = explicitPurpose && purposes.includes('monochrome') && !hasAny;
+	if (explicitMaskable || explicitMonochrome) return true;
+	if (windowsArtworkNames.has(name) || nativeOrLinkArtworkNames.has(name)) return false;
+	const canonicalAny = ['192x192.png', '512x512.png'].includes(name) && hasAny;
+	const canonicalMaskable = name === '512x512-maskable.png' && purposes.includes('maskable');
+	return canonicalAny || canonicalMaskable;
+}
+
+// Add only declared web artwork that has a safe, existing prepared resource path.
+export async function mergeArtworkManifestIcons(root, manifestPath, manifest, inventory = []) {
+	if (!Array.isArray(inventory) || !inventory.length ||
+		(manifest.icons !== undefined && !Array.isArray(manifest.icons))) return undefined;
+	const icons = Array.isArray(manifest.icons) ? manifest.icons : [];
+	const existingPaths = new Set();
+	for (const icon of icons) {
+		if (!icon || typeof icon.src !== 'string' || !icon.src.trim() ||
+			/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(icon.src.trim())) continue;
+		try { existingPaths.add(await resolveWebAsset(root, manifestPath, icon.src, { allowMissing: true })); }
+		catch {}
+	}
+	const additions = [];
+	for (const resource of inventory) {
+		if (!isWebArtwork(resource)) continue;
+		let resourcePath;
+		try { resourcePath = await resolveWebAsset(root, 'app.json', resource.path); }
+		catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+		if (existingPaths.has(resourcePath)) continue;
+		const relativePath = path.posix.relative(path.posix.dirname(manifestPath), resourcePath);
+		const src = relativePath.split('/').map(segment => encodeURIComponent(segment)).join('/');
+		const purpose = resource.purpose ?? 'any';
+		additions.push({ src, sizes: resource.sizes, type: resource.type, purpose });
+		existingPaths.add(resourcePath);
+	}
+	return additions.length ? { ...manifest, icons: [...icons, ...additions] } : undefined;
+}
+
 export async function resolvePreparedArtwork(root, resource, options = {}) {
  if (!resource || typeof resource.path !== 'string' || !resource.path.trim()) return undefined;
  return resolveManifestResource(root, 'app.json', { ...resource, src: resource.path }, options);
