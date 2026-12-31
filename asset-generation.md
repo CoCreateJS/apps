@@ -4,9 +4,64 @@ Scope: PWA, Android phone/tablet, iPhone/iPad and Windows desktop MSIX. This is 
 
 ## Master and ownership
 
-Supply one square transparent sRGB PNG, minimum **1024×1024**, or scalable SVG. Larger masters are welcome, not required. Preserve proportions and editable originals; avoid baked masks, rounded corners, shadows and platform backgrounds. Check optical legibility at 16px and contrast on light/dark surfaces; simplify small variants when needed. Legacy oversized artwork and promotional compositions may require additional source material.
+Supply one square (1:1), transparent, visually centered and balanced sRGB PNG, minimum **1024×1024**, or scalable SVG. Leave no intentional padding. Larger masters are welcome, not required. Preserve proportions and editable originals; avoid baked masks, rounded corners, shadows and platform backgrounds. Check optical legibility at 16px and contrast on light/dark surfaces; simplify small variants when needed. Legacy oversized artwork and promotional compositions may require additional source material. The generator assumes this contract. It does not detect alpha bounds, trim padding, optically center, optimize small artwork or apply artwork-specific scaling to correct a master.
 
-Artwork preparation is external to Apps. Apps selects, validates and copies prepared files unchanged, generating only native resource metadata. Screenshots must show the actual application.
+Artwork preparation remains a separate task. The standalone generator creates PNG resources from one supplied PNG or SVG master. It is not run by web preparation or native packaging. Those consumers select, validate and copy prepared artwork without resizing or transforming it. Screenshots must show the actual application.
+
+## Standalone PNG generation
+
+Run `node scripts/generate-assets.mjs icons.json` from the Apps repository. The source file must already exist at the configured path; the generator does not create or fetch a master. The configuration has a `source` master path, an `output` directory and an `icons` array. Relative source and output paths resolve from the configuration file's directory. Use paths relative to the output directory for `icons[].src`; resolved destinations must remain inside it. Source may be PNG or SVG. Each declaration must provide one positive `WIDTHxHEIGHT` size (up to 16384 per side) and `type: "image/png"`; output is PNG only. The generator requires Node.js 22 or later, an installed Chromium/Chrome executable and the adjacent CoCreate Canvas browser bundle. It renders each resource directly from the master through CoCreate Canvas. It does not edit the master or use another generated asset as an input.
+
+Every declaration uses the same master. The generator does not produce ICO files, application screenshots, promotional graphics, alternate master artwork or platform-specific redesigns; prepare those separately.
+
+Each resource can declare `background` as a Canvas-supported CSS color. Invalid colors are rejected before asset rendering.
+
+The image is proportionally contained and centered in each output surface, preserving its aspect ratio. A declared `background` is composed across the entire surface beneath the image; transparent source pixels reveal it. With no background, output remains transparent. Composition is independent for every resource.
+
+`purpose` accepts `any`, `maskable`, or `monochrome`; space-separated combinations are accepted, and an omitted purpose defaults to `any`. It is accepted as declaration metadata; `monochrome` does not recolor the artwork, and the generator does not create a manifest. Without an explicit `safeArea`, a resource whose purpose includes `maskable` fits the full master inside a centered safe circle with diameter 80% of the destination's shortest side. `safeArea` accepts a positive diameter in `px` or `%` of that shortest side. An explicit value takes precedence over the maskable default, but cannot exceed the shortest side or, for maskable resources, 80% of it. The fitted square has side `diameter / sqrt(2)`:
+
+```javascript
+const size = diameter / Math.sqrt(2);
+```
+
+The complete master square fits inside the safe circle. The generator does not draw or clip to the circle and does not infer artwork bounds. For example, `safeArea: "264px"` on a 432×432 Android foreground fits the artwork square inside the centered 264px safe circle; the foreground remains transparent unless a background is declared.
+
+The generator first checks `CHROMIUM_PATH`, then `CHROME_PATH`; without either override it searches for common Chromium/Chrome command names. `COCREATE_CANVAS_PATH` selects a Canvas browser bundle; by default the adjacent `../../canvas/dist/CoCreate-canvas.min.js` bundle is used. On Linux, Chromium's normal sandbox is retained whenever available. If the generator is running as root, or unprivileged user namespaces are restricted and no usable root-owned setuid sandbox helper is available, it rejects execution unless `COCREATE_CHROMIUM_NO_SANDBOX` is exactly `1`:
+
+```bash
+COCREATE_CHROMIUM_NO_SANDBOX=1 node scripts/generate-assets.mjs icons.json
+```
+
+This authorizes the fallback only when detection says it is needed; it does not force the sandbox off on a compatible environment. Authorized unsandboxed execution prints a warning because disabling the sandbox reduces browser process isolation. A failed browser launch is not retried without the sandbox, and the generator does not change host security settings.
+
+| Operation | Timeout |
+| --- | ---: |
+| Ordinary CDP request | 25 seconds |
+| Initial Canvas readiness | 20 seconds |
+| Fitted redraw readiness | 20 seconds |
+| PNG export | 15 seconds |
+| PNG transfer | 15 seconds |
+| Enclosing asset evaluation | 75 seconds |
+
+The enclosing evaluation timeout is calculated from both readiness budgets, both PNG budgets and a five-second margin. These are maximum waits; successful operations proceed without waiting for the timeout.
+
+The generator rejects duplicate destinations and lexical paths that escape the configured output directory. It resolves nested output directories against the configured root and checks the final output path for a symlink before writing. The configured output root itself may resolve through a symlink. Recursive directory creation happens before the nested-directory boundary check: a nested symlink to an outside directory can therefore cause requested subdirectories to be created outside the root before the generator rejects the output file. This is not transactional generation or comprehensive filesystem isolation.
+
+Resources are generated sequentially. If a later resource fails, earlier outputs remain; successful writes replace existing regular output files. During cleanup the generator attempts to close Chromium and the local HTTP server and remove its temporary browser profile, including after a reported generation failure. Cleanup errors are reported. Review the configured output directory before running it.
+
+Example:
+
+```json
+{
+  "source": "master.png",
+  "output": "demo/assets/images/icons",
+  "icons": [
+    { "src": "512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "512x512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable", "background": "#ffffff" },
+    { "src": "432x432-foreground.png", "sizes": "432x432", "type": "image/png", "safeArea": "264px" }
+  ]
+}
+```
 
 ## Release inventory
 
@@ -123,7 +178,7 @@ Keep native-only assets out of the web manifest. Reuse physical files only when 
 | Windows/iOS | Exact compatible manifest PNG → compatible legacy app.json.icon → canonical size filename |
 | Web preparation | selectWebArtwork supplies largest valid standard/maskable compatibility fields |
 
-Apps resolves local safe paths within the prepared web root, rejects symlinks, checks PNG signature/IHDR dimensions and copies bytes unchanged. No directory scan, remote fetch, pixel decoding or image transformation. Only assets needed by the selected target are required. See [scripts guide](scripts/README.md) for implementation details.
+Apps resolves local paths within the prepared web root, rejects unsafe paths and symlinks, checks PNG signature/IHDR dimensions, then copies bytes unchanged. Native preparation does not run the standalone generator, scan directories, fetch remote artwork, fully decode pixels or transform images. Only assets needed by the selected target are required. See [scripts guide](scripts/README.md) for packaging implementation details; the separate generation command and composition contract are documented above.
 
 ## Release validation
 
