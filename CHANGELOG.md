@@ -1,3 +1,10 @@
+# [3.4.0](https://github.com/CoCreateJS/apps/compare/v3.3.1...v3.4.0) (2026-12-31)
+
+
+### Features
+
+* add application artwork generation and platform artwork integration ([c1102d0](https://github.com/CoCreateJS/apps/commit/c1102d01ae5266ddd9e10c255e43d30bb55b4183))
+
 ## [3.3.1](https://github.com/CoCreateJS/apps/compare/v3.3.0...v3.3.1) (2026-12-30)
 
 
