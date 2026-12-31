@@ -30,7 +30,8 @@
         {
             "src": "432x432-foreground.png",
             "sizes": "432x432",
-            "type": "image/png"
+            "type": "image/png",
+            "safeArea": "264px"
         },
         {
             "src": "1024x1024.png",

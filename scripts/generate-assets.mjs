@@ -36,6 +36,7 @@ const assets = config.icons.map((icon, index) => {
     if (typeof purpose !== 'string' || !purpose.trim() || purpose.trim().split(/\s+/).some(value => !validPurposes.has(value))) {
         throw new Error(`Icon ${icon.src}: unsupported manifest purpose ${JSON.stringify(purpose)}`);
     }
+    const safeCircleDiameter = resolveSafeArea(icon, width, height, purpose.trim());
     if (Object.hasOwn(icon, 'background') && (typeof icon.background !== 'string' || !icon.background.trim())) {
         throw new Error(`Icon ${icon.src}: invalid background ${JSON.stringify(icon.background)}; expected a valid CSS color`);
     }
@@ -43,7 +44,7 @@ const assets = config.icons.map((icon, index) => {
     if (filename !== outputDirectory && !filename.startsWith(outputDirectory + sep)) throw new Error(`Icon ${icon.src}: output escapes configured directory`);
     if (outputPaths.has(filename)) throw new Error(`Icon ${icon.src}: duplicate output destination ${filename}`);
     outputPaths.add(filename);
-    return { ...icon, filename, width, height, purpose: purpose.trim() };
+    return { ...icon, filename, width, height, purpose: purpose.trim(), safeCircleDiameter };
 });
 
 const canvasPath = resolve(process.env.COCREATE_CANVAS_PATH || join(import.meta.dirname, '../../canvas/dist/CoCreate-canvas.min.js'));
@@ -110,6 +111,24 @@ function fitImageWithinBounds(width, height, imageWidth, imageHeight, safeCircle
     const fittedWidth = imageWidth * scale;
     const fittedHeight = imageHeight * scale;
     return { width: fittedWidth, height: fittedHeight, x: (width - fittedWidth) / 2, y: (height - fittedHeight) / 2 };
+}
+function resolveSafeArea(icon, width, height, purpose) {
+    const shortestSide = Math.min(width, height);
+    const maskable = purpose.split(/\s+/).includes('maskable');
+    if (!Object.hasOwn(icon, 'safeArea')) return maskable ? shortestSide * 0.8 : undefined;
+    const invalid = detail => { throw new Error(`Icon ${icon.src}: invalid safeArea ${JSON.stringify(icon.safeArea)}; ${detail}`); };
+    if (typeof icon.safeArea !== 'string' || !icon.safeArea.trim()) invalid('expected a positive diameter such as "264px" or "80%"');
+    const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))(px|%)$/.exec(icon.safeArea.trim());
+    if (!match) invalid('expected a positive diameter with px or % units');
+    const value = Number(match[1]);
+    if (!Number.isFinite(value)) invalid('diameter must be finite');
+    if (value <= 0) invalid('diameter must be greater than zero');
+    if (match[2] === '%' && value > 100) invalid('percentage diameter cannot exceed 100%');
+    const diameter = match[2] === '%' ? shortestSide * value / 100 : value;
+    if (!Number.isFinite(diameter) || diameter > shortestSide) invalid(`diameter cannot exceed the destination's shortest side (${shortestSide}px)`);
+    const maximumMaskableDiameter = shortestSide * 0.8;
+    if (maskable && diameter > maximumMaskableDiameter) invalid(`maskable diameter cannot exceed ${maximumMaskableDiameter}px (80% of the shortest side)`);
+    return diameter;
 }
 
 const profile = await mkdtemp(join(tmpdir(), 'cocreate-assets-'));
@@ -303,12 +322,11 @@ try {
     }
     for (const asset of assets) {
         const assetStarted = performance.now();
-        const { filename: outputFilename, width, height, background, ...metadata } = asset;
+        const { filename: outputFilename, width, height, background, safeArea, safeCircleDiameter, ...metadata } = asset;
         const objects = [];
         if (background !== undefined) objects.push({ type: 'rectangle', width, height, fill: background });
         objects.push({ type: 'image', src: masterUrl });
         const document = { ...metadata, width, height, objects };
-        const safeCircleDiameter = metadata.purpose.split(/\s+/).includes('maskable') ? Math.min(width, height) * 0.8 : undefined;
         const encoded = await evaluate(`(async()=>{const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label)),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)})});window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas master resource readiness timed out');if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children.find(child=>child.type==='image');const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const fit=window.__fitImageWithinBounds(${width},${height},image.naturalWidth,image.naturalHeight,${safeCircleDiameter});node.width=fit.width;node.height=fit.height;node.x=fit.x;node.y=fit.y;await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas fitted redraw timed out');const blob=await bounded(new Promise(resolve=>c.toBlob(resolve,'image/png')),${PNG_EXPORT_TIMEOUT},'PNG export timed out');if(!blob)throw new Error('PNG encoding returned no data');return await bounded(new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)}),${PNG_EXPORT_TIMEOUT},'PNG transfer to Node timed out')})()`);
         await mkdir(dirname(outputFilename), { recursive: true });
         const realAssetDirectory = await realpath(dirname(outputFilename));
