@@ -103,6 +103,14 @@ function withTimeout(promise, milliseconds, message) {
     });
 }
 const pause = milliseconds => new Promise(resolvePause => setTimeout(resolvePause, milliseconds));
+function fitImageWithinBounds(width, height, imageWidth, imageHeight, safeCircleDiameter) {
+    const boundWidth = safeCircleDiameter === undefined ? width : safeCircleDiameter / Math.sqrt(2);
+    const boundHeight = safeCircleDiameter === undefined ? height : safeCircleDiameter / Math.sqrt(2);
+    const scale = Math.min(boundWidth / imageWidth, boundHeight / imageHeight);
+    const fittedWidth = imageWidth * scale;
+    const fittedHeight = imageHeight * scale;
+    return { width: fittedWidth, height: fittedHeight, x: (width - fittedWidth) / 2, y: (height - fittedHeight) / 2 };
+}
 
 const profile = await mkdtemp(join(tmpdir(), 'cocreate-assets-'));
 const assetsByToken = new Map([['0', sourcePath]]);
@@ -119,7 +127,7 @@ const pending = new Map();
 const eventHistory = [];
 const eventWaiters = new Set();
 const timings = [];
-const html = '<!doctype html><meta charset="utf-8"><script src="/canvas.js"></script><canvas></canvas><script>window.__imageFailures=[];const NativeImage=window.Image;window.Image=function(...args){const image=new NativeImage(...args);image.addEventListener("error",()=>window.__imageFailures.push(image.currentSrc||image.src));return image};window.Image.prototype=NativeImage.prototype;</script>';
+const html = `<!doctype html><meta charset="utf-8"><script src="/canvas.js"></script><script>window.__fitImageWithinBounds=(${fitImageWithinBounds.toString()})</script><canvas></canvas><script>window.__imageFailures=[];const NativeImage=window.Image;window.Image=function(...args){const image=new NativeImage(...args);image.addEventListener("error",()=>window.__imageFailures.push(image.currentSrc||image.src));return image};window.Image.prototype=NativeImage.prototype;</script>`;
 
 function failConnection(error) {
     if (connectionFailure) return;
@@ -300,7 +308,8 @@ try {
         if (background !== undefined) objects.push({ type: 'rectangle', width, height, fill: background });
         objects.push({ type: 'image', src: masterUrl });
         const document = { ...metadata, width, height, objects };
-        const encoded = await evaluate(`(async()=>{const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label)),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)})});window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas master resource readiness timed out');if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children.find(child=>child.type==='image');const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const scale=Math.min(${width}/image.naturalWidth,${height}/image.naturalHeight);node.width=image.naturalWidth*scale;node.height=image.naturalHeight*scale;node.x=(${width}-node.width)/2;node.y=(${height}-node.height)/2;await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas fitted redraw timed out');const blob=await bounded(new Promise(resolve=>c.toBlob(resolve,'image/png')),${PNG_EXPORT_TIMEOUT},'PNG export timed out');if(!blob)throw new Error('PNG encoding returned no data');return await bounded(new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)}),${PNG_EXPORT_TIMEOUT},'PNG transfer to Node timed out')})()`);
+        const safeCircleDiameter = metadata.purpose.split(/\s+/).includes('maskable') ? Math.min(width, height) * 0.8 : undefined;
+        const encoded = await evaluate(`(async()=>{const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label)),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)})});window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas master resource readiness timed out');if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children.find(child=>child.type==='image');const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const fit=window.__fitImageWithinBounds(${width},${height},image.naturalWidth,image.naturalHeight,${safeCircleDiameter});node.width=fit.width;node.height=fit.height;node.x=fit.x;node.y=fit.y;await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas fitted redraw timed out');const blob=await bounded(new Promise(resolve=>c.toBlob(resolve,'image/png')),${PNG_EXPORT_TIMEOUT},'PNG export timed out');if(!blob)throw new Error('PNG encoding returned no data');return await bounded(new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)}),${PNG_EXPORT_TIMEOUT},'PNG transfer to Node timed out')})()`);
         await mkdir(dirname(outputFilename), { recursive: true });
         const realAssetDirectory = await realpath(dirname(outputFilename));
         if (realAssetDirectory !== realOutputDirectory && !realAssetDirectory.startsWith(realOutputDirectory + sep)) {
