@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { lstat, mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { loadArtworkConfig } from './artwork-config.mjs';
 
@@ -37,7 +37,7 @@ const assets = config.icons.map((icon, index) => {
         throw new Error(`Icon ${icon.src}: invalid background ${JSON.stringify(icon.background)}; expected a valid CSS color`);
     }
     const filename = resolve(outputDirectory, icon.src);
-    if (filename !== outputDirectory && !filename.startsWith(outputDirectory + sep)) throw new Error(`Icon ${icon.src}: output escapes configured directory`);
+    if (!isWithinDirectory(outputDirectory, filename)) throw new Error(`Icon ${icon.src}: output escapes configured directory`);
     if (outputPaths.has(filename)) throw new Error(`Icon ${icon.src}: duplicate output destination ${filename}`);
     outputPaths.add(filename);
     return { ...icon, filename, width, height, purpose: purpose.trim(), safeCircleDiameter };
@@ -116,6 +116,42 @@ function fitImageWithinBounds(width, height, imageWidth, imageHeight, safeCircle
     const fittedWidth = imageWidth * scale;
     const fittedHeight = imageHeight * scale;
     return { width: fittedWidth, height: fittedHeight, x: (width - fittedWidth) / 2, y: (height - fittedHeight) / 2 };
+}
+function isWithinDirectory(directory, candidate) {
+    const pathFromDirectory = relative(directory, candidate);
+    return pathFromDirectory === '' || (pathFromDirectory !== '..' && !pathFromDirectory.startsWith('..' + sep) && !isAbsolute(pathFromDirectory));
+}
+async function ensureDestinationDirectory(outputDirectory, realOutputDirectory, destinationDirectory, iconSrc) {
+    const relativeDirectory = relative(outputDirectory, destinationDirectory);
+    let currentDirectory = outputDirectory;
+    for (const component of relativeDirectory.split(sep).filter(Boolean)) {
+        currentDirectory = join(currentDirectory, component);
+        let info;
+        try {
+            info = await lstat(currentDirectory);
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw new Error(`Icon ${iconSrc}: cannot inspect output directory ${currentDirectory}: ${error.message}`, { cause: error });
+            try { await mkdir(currentDirectory); }
+            catch (mkdirError) {
+                if (mkdirError.code !== 'EEXIST') throw new Error(`Icon ${iconSrc}: cannot create output directory ${currentDirectory}: ${mkdirError.message}`, { cause: mkdirError });
+            }
+            try { info = await lstat(currentDirectory); }
+            catch (inspectError) { throw new Error(`Icon ${iconSrc}: cannot inspect output directory ${currentDirectory}: ${inspectError.message}`, { cause: inspectError }); }
+        }
+        if (!info.isDirectory() && !info.isSymbolicLink()) {
+            throw new Error(`Icon ${iconSrc}: output path component is not a directory: ${currentDirectory}`);
+        }
+        let realDirectory;
+        try { realDirectory = await realpath(currentDirectory); }
+        catch (error) { throw new Error(`Icon ${iconSrc}: cannot resolve output directory ${currentDirectory}: ${error.message}`, { cause: error }); }
+        if (!isWithinDirectory(realOutputDirectory, realDirectory)) {
+            throw new Error(`Icon ${iconSrc}: output directory resolves outside configured directory: ${currentDirectory}`);
+        }
+        const resolvedInfo = await stat(currentDirectory).catch(error => {
+            throw new Error(`Icon ${iconSrc}: output path component is not an accessible directory: ${currentDirectory}: ${error.message}`, { cause: error });
+        });
+        if (!resolvedInfo.isDirectory()) throw new Error(`Icon ${iconSrc}: output path component is not a directory: ${currentDirectory}`);
+    }
 }
 function resolveSafeArea(icon, width, height, purpose) {
     const shortestSide = Math.min(width, height);
@@ -333,9 +369,9 @@ try {
         objects.push({ type: 'image', src: masterUrl });
         const document = { ...metadata, width, height, objects };
         const encoded = await evaluate(`(async()=>{const bounded=(promise,ms,label)=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error(label)),ms);Promise.resolve(promise).then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)})});window.__imageFailures=[];const c=window.__assetCanvas;c.render(${JSON.stringify(document)});await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas master resource readiness timed out');if(window.__imageFailures.length)throw new Error('Master artwork failed to load: '+window.__imageFailures.join(', '));const node=c.canvasDocument.children.find(child=>child.type==='image');const image=node?.source;if(!image?.naturalWidth||!image?.naturalHeight)throw new Error('Master artwork has no decoded image dimensions');const fit=window.__fitImageWithinBounds(${width},${height},image.naturalWidth,image.naturalHeight,${safeCircleDiameter});node.width=fit.width;node.height=fit.height;node.x=fit.x;node.y=fit.y;await bounded(c.canvasDocument.ready,${CANVAS_READY_TIMEOUT},'Canvas fitted redraw timed out');const blob=await bounded(new Promise(resolve=>c.toBlob(resolve,'image/png')),${PNG_EXPORT_TIMEOUT},'PNG export timed out');if(!blob)throw new Error('PNG encoding returned no data');return await bounded(new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)}),${PNG_EXPORT_TIMEOUT},'PNG transfer to Node timed out')})()`, ASSET_EVALUATION_TIMEOUT);
-        await mkdir(dirname(outputFilename), { recursive: true });
+        await ensureDestinationDirectory(outputDirectory, realOutputDirectory, dirname(outputFilename), asset.src);
         const realAssetDirectory = await realpath(dirname(outputFilename));
-        if (realAssetDirectory !== realOutputDirectory && !realAssetDirectory.startsWith(realOutputDirectory + sep)) {
+        if (!isWithinDirectory(realOutputDirectory, realAssetDirectory)) {
             throw new Error(`Icon ${outputFilename}: output directory resolves outside configured directory`);
         }
         const realFilename = resolve(realAssetDirectory, basename(outputFilename));
