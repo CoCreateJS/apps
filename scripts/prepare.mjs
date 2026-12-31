@@ -37,7 +37,7 @@ async function normalizeIcon(value, source) {
  return relative.split(path.sep).join('/');
 }
 
-async function prepareArtworkInventory(appRoot, staging) {
+async function prepareArtworkInventory(appRoot, staging, webRoot) {
  const configFile = path.join(appRoot, 'CoCreate.icons.js');
  try { await fs.lstat(configFile); }
  catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
@@ -53,6 +53,19 @@ async function prepareArtworkInventory(appRoot, staging) {
   if (!outputStat.isDirectory()) throw new Error(`Artwork output path is not a directory: ${outputDirectory}`);
  } catch (error) {
   if (error.code !== 'ENOENT') throw error;
+ }
+
+ let webOutputDirectory;
+ if (webRoot) {
+  try {
+   const resolvedOutputDirectory = await fs.realpath(outputDirectory);
+   const relativeOutputDirectory = path.relative(webRoot, resolvedOutputDirectory);
+   if (relativeOutputDirectory !== '..' && !relativeOutputDirectory.startsWith('..' + path.sep) &&
+       !path.isAbsolute(relativeOutputDirectory))
+    webOutputDirectory = relativeOutputDirectory.split(path.sep).join('/');
+  } catch (error) {
+   if (error.code !== 'ENOENT') throw error;
+  }
  }
 
  const icons = [];
@@ -80,15 +93,20 @@ async function prepareArtworkInventory(appRoot, staging) {
   const outputPath = await resolveWebAsset(outputDirectory, 'icons.json', declaration.src, { allowMissing: true });
   if (declaredPaths.has(outputPath)) throw new Error(`Artwork configuration contains a duplicate resource destination: ${declaration.src}`);
   declaredPaths.add(outputPath);
-  const packagedPath = path.posix.join('_cocreate', 'artwork', outputPath);
   const source = path.join(outputDirectory, ...outputPath.split('/'));
-  const destination = path.join(staging, ...packagedPath.split('/'));
   let sourceStat;
   try { sourceStat = await fs.lstat(source); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (sourceStat && (!sourceStat.isFile() || sourceStat.isSymbolicLink()))
    throw new Error(`Artwork resource must be a regular file: ${declaration.src}`);
-  if (sourceStat && !copiedPaths.has(packagedPath)) {
+  const webPath = sourceStat && webOutputDirectory !== undefined
+   ? path.posix.join(webOutputDirectory, outputPath)
+   : undefined;
+  const packagedPath = webPath ?? path.posix.join('_cocreate', 'artwork', outputPath);
+  const destination = path.join(staging, ...packagedPath.split('/'));
+  if (sourceStat && webPath !== undefined) {
+   await resolveWebAsset(staging, 'app.json', webPath);
+  } else if (sourceStat && !copiedPaths.has(packagedPath)) {
    await fs.mkdir(path.dirname(destination), { recursive: true });
    await fs.copyFile(source, destination);
    copiedPaths.add(packagedPath);
@@ -170,7 +188,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  await fs.mkdir(staging, { recursive: true });
  try {
   if (source) await fs.cp(source, staging, { recursive: true });
-  const artworkInventory = await prepareArtworkInventory(appPaths.appRoot, staging);
+  const artworkInventory = await prepareArtworkInventory(appPaths.appRoot, staging, source);
   if (artworkInventory) paths.push(...artworkInventory.paths);
   await fs.mkdir(path.join(staging, '_cocreate'), { recursive: true });
   await fs.writeFile(path.join(staging, '_cocreate/apps.js'), bootstrap);

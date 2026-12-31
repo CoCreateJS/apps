@@ -11,6 +11,7 @@ import { prepareIcon } from '../scripts/ios/prepare-icon.mjs';
 import { prepareWindowsArtwork } from '../scripts/windows/prepare-artwork.mjs';
 
 const appsRoot = path.resolve(import.meta.dirname, '..');
+const configuredIcons = JSON.parse(await fs.readFile(path.join(appsRoot, 'icons.json'), 'utf8')).icons;
 
 function crc32(bytes) {
 	let crc = 0xffffffff;
@@ -60,7 +61,7 @@ async function fixture(t, { icons, output = './generated artwork', appName = 'In
 	const bundlePath = path.join(appRoot, 'native.js');
 	await fs.writeFile(bundlePath, 'native bridge fixture');
 	if (icons !== undefined) {
-		await fs.writeFile(path.join(appRoot, 'CoCreate.icons.js'), `export default ${JSON.stringify({
+		await fs.writeFile(path.join(appRoot, 'CoCreate.icons.js'), `module.exports = ${JSON.stringify({
 			source: './missing-master.png', output, icons
 		})};\n`);
 	}
@@ -175,6 +176,72 @@ test('absolute artwork output paths are staged as relative prepared resources', 
 	assert.deepEqual(await fs.readFile(path.join(prepared.output, prepared.manifest.artwork.icons[0].path)), bytes);
 });
 
+test('prepared artwork inside webDir is reused and external artwork remains self-contained', async t => {
+	const resources = new Map();
+	for (const [index, declaration] of configuredIcons.entries()) {
+		const [width, height] = declaration.sizes.split('x').map(Number);
+		resources.set(declaration.src, png(width, height, index + 1));
+	}
+	const scenarios = [
+		{ name: 'nested relative', output: './web/assets/images/icons', internal: true, native: true },
+		{ name: 'equal to webDir', output: './web', internal: true, native: true },
+		{ name: 'nested absolute', output: './web/assets/absolute artwork', absolute: true, internal: true },
+		{ name: 'external absolute', output: './generated artwork', absolute: true, native: true },
+		{ name: 'similar directory prefix', output: './web-artwork' }
+	];
+	const nativeOutputs = [];
+	for (const scenario of scenarios) {
+		const value = await fixture(t, { icons: configuredIcons, output: scenario.output });
+		const configuredOutput = scenario.absolute ? value.outputDirectory : scenario.output;
+		await fs.writeFile(path.join(value.appRoot, 'CoCreate.icons.js'), `module.exports = ${JSON.stringify({
+			source: './missing-master.png', output: configuredOutput, icons: configuredIcons
+		})};\n`);
+		for (const [src, bytes] of resources) await saveResource(value.outputDirectory, src, bytes);
+		const prepared = await prepare(value);
+		assert.equal(prepared.manifest.artwork.icons.length, 70, scenario.name);
+		for (const declaration of configuredIcons) {
+			const outputRelative = scenario.internal
+				? path.relative(value.webRoot, value.outputDirectory).split(path.sep).join('/')
+				: undefined;
+			const expectedPath = scenario.internal
+				? path.posix.join(outputRelative, declaration.src)
+				: path.posix.join('_cocreate/artwork', declaration.src);
+			const item = prepared.manifest.artwork.icons.find(icon => icon.src === declaration.src);
+			assert.equal(item.path, expectedPath, `${scenario.name}: ${declaration.src}`);
+			assert.deepEqual(await fs.readFile(path.join(prepared.output, item.path)), resources.get(declaration.src));
+		}
+		const artworkStage = path.join(prepared.output, '_cocreate/artwork');
+		if (scenario.internal) {
+			assert.equal(await fs.stat(artworkStage).then(() => true, () => false), false, scenario.name);
+		} else {
+			assert.equal(await fs.stat(path.join(artworkStage, '432x432-foreground.png')).then(() => true, () => false), true, scenario.name);
+		}
+		if (scenario.native) {
+			const nativeRoot = path.join(value.appRoot, 'native outputs');
+			const android = await prepareAndroidLauncherArtwork(prepared.output, path.join(nativeRoot, 'android'));
+			const iosSettings = path.join(value.appRoot, 'ios-settings.json');
+			const iosCatalog = path.join(nativeRoot, 'ios catalog');
+			await fs.writeFile(iosSettings, JSON.stringify({
+				COCREATE_APPS_ASSETS: prepared.output, COCREATE_IOS_ASSET_CATALOG: iosCatalog
+			}));
+			await prepareIcon(iosSettings);
+			const windows = await prepareWindowsArtwork(prepared.output, path.join(nativeRoot, 'windows'));
+			const outputs = [
+				[android.foregroundPath, '432x432-foreground.png'],
+				[path.join(iosCatalog, 'AppIcon.appiconset/AppIcon.png'), '1024x1024.png'],
+				...windows.map(item => [
+					path.join(nativeRoot, 'windows/Assets', item.destination),
+					configuredIcons.find(declaration => item.source.endsWith(declaration.src)).src
+				])
+			];
+			for (const [file, src] of outputs) assert.deepEqual(await fs.readFile(file), resources.get(src), `${scenario.name}: ${src}`);
+			nativeOutputs.push(outputs.map(([file]) => path.basename(file)));
+		}
+	}
+	assert.deepEqual(nativeOutputs[0], nativeOutputs[1]);
+	assert.deepEqual(nativeOutputs[0], nativeOutputs[2]);
+});
+
 test('Android uses a declared maskable background when the web manifest has none', async t => {
 	const value = await fixture(t, { manifestBackground: null, icons: [
 		{ src: '432x432-foreground.png', sizes: '432x432', type: 'image/png', safeArea: '264px' },
@@ -193,6 +260,14 @@ test('missing optional inventory files do not prevent preparation and invalid pr
 	const prepared = await prepare(value);
 	assert.equal(prepared.manifest.artwork.icons[0].path, '_cocreate/artwork/unrelated/missing.png');
 	assert.equal(await fs.stat(path.join(prepared.output, prepared.manifest.artwork.icons[0].path)).then(() => true, () => false), false);
+
+	const missingInternal = await fixture(t, { output: './web/assets/images/icons', icons: [
+		{ src: 'unrelated/missing.png', sizes: '16x16', type: 'image/png' }
+	] });
+	await fs.mkdir(missingInternal.outputDirectory, { recursive: true });
+	const missingPrepared = await prepare(missingInternal);
+	assert.equal(missingPrepared.manifest.artwork.icons[0].path, '_cocreate/artwork/unrelated/missing.png');
+	assert.equal(await fs.stat(path.join(missingPrepared.output, '_cocreate/artwork/unrelated/missing.png')).then(() => true, () => false), false);
 
 	const invalid = await fixture(t);
 	await fs.writeFile(path.join(invalid.appRoot, 'CoCreate.icons.js'), 'export default { icons: ;');
