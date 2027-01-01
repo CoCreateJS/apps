@@ -1,3 +1,10 @@
+## [3.5.1](https://github.com/CoCreateJS/apps/compare/v3.5.0...v3.5.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* correct Windows native delegate types ([e5cbe77](https://github.com/CoCreateJS/apps/commit/e5cbe77c491665db4d0c81244adf7917cf33c790))
+
 # [3.5.0](https://github.com/CoCreateJS/apps/compare/v3.4.0...v3.5.0) (2027-01-01)
 
 
