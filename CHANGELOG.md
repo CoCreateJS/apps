@@ -1,3 +1,10 @@
+# [3.5.0](https://github.com/CoCreateJS/apps/compare/v3.4.0...v3.5.0) (2027-01-01)
+
+
+### Features
+
+* normalize application configuration and manifest metadata ([b014b81](https://github.com/CoCreateJS/apps/commit/b014b813b08e6fc7655b938709764ba474df6008))
+
 # [3.4.0](https://github.com/CoCreateJS/apps/compare/v3.3.1...v3.4.0) (2026-12-31)
 
 
