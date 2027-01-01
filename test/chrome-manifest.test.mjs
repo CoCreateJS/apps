@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import Config from '@cocreate/config';
-import { createBackgroundServiceWorker, generateChromeManifest, resolveChromeManifest } from '../scripts/chrome/manifest.mjs';
+import { generateChromeManifest, resolveChromeManifest } from '../scripts/chrome/manifest.mjs';
 
 test.beforeEach(() => Config.clear());
 
@@ -18,13 +18,15 @@ function pngHeader(width, height) {
 	return header;
 }
 
-async function fixture(t, { apps = {}, host, packageMetadata = {}, webManifest = {}, artwork = true } = {}) {
+async function fixture(t, { apps = {}, host, packageMetadata = {}, webManifest = {}, artwork = true, serviceWorker = true } = {}) {
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-manifest-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const webRoot = path.join(appRoot, 'src');
 	await fs.mkdir(path.join(webRoot, 'admin'), { recursive: true });
 	await fs.writeFile(path.join(webRoot, 'index.html'), '<html><head><link rel="manifest" href="/manifest.webmanifest"></head><body></body></html>');
 	await fs.writeFile(path.join(webRoot, 'admin/index.html'), '<html><head></head><body></body></html>');
+	const serviceWorkerBytes = Buffer.from('// application PWA service worker\n');
+	if (serviceWorker) await fs.writeFile(path.join(webRoot, 'service-worker.js'), serviceWorkerBytes);
 	await fs.writeFile(path.join(webRoot, 'manifest.webmanifest'), JSON.stringify({
 		name: 'Manifest Application',
 		description: 'Manifest description',
@@ -44,7 +46,7 @@ async function fixture(t, { apps = {}, host, packageMetadata = {}, webManifest =
 		for (const size of [16, 32, 48, 192, 512]) await fs.writeFile(path.join(output, `${size}x${size}.png`), pngHeader(size, size));
 		await fs.writeFile(path.join(appRoot, 'CoCreate.icons.js'), `module.exports = { output: './src/assets/icons', icons: ${JSON.stringify([16, 32, 48].map(size => ({ src: `${size}x${size}.png`, sizes: `${size}x${size}`, type: 'image/png' }))) } };\n`);
 	}
-	return { appRoot, configPath: path.join(appRoot, 'CoCreate.config.js') };
+	return { appRoot, configPath: path.join(appRoot, 'CoCreate.config.js'), serviceWorkerBytes };
 }
 
 test('generates a default MV3 manifest from resolved app metadata, entry, and compatible artwork', async t => {
@@ -60,20 +62,20 @@ test('generates a default MV3 manifest from resolved app metadata, entry, and co
 	assert.deepEqual(result.manifest.action, { default_title: 'Manifest Application' });
 	assert.deepEqual(result.manifest.permissions, ['sidePanel', 'storage']);
 	assert.deepEqual(result.manifest.side_panel, { default_path: 'admin/index.html' });
-	assert.deepEqual(result.manifest.background, { service_worker: 'chrome/service-worker.js' });
+	assert.deepEqual(result.manifest.background, { service_worker: 'service-worker.js' });
 	assert.deepEqual(result.manifest.icons, {
-		'16': 'chrome/icons/16.png',
-		'32': 'chrome/icons/32.png',
-		'48': 'chrome/icons/48.png',
-		'192': 'chrome/icons/192.png',
-		'512': 'chrome/icons/512.png'
+		'16': 'dist/icons/16.png',
+		'32': 'dist/icons/32.png',
+		'48': 'dist/icons/48.png',
+		'192': 'dist/icons/192.png',
+		'512': 'dist/icons/512.png'
 	});
 	assert.deepEqual(result.chromeIcons, {
-		'16': { source: 'assets/icons/16x16.png', path: 'chrome/icons/16.png' },
-		'32': { source: 'assets/icons/32x32.png', path: 'chrome/icons/32.png' },
-		'48': { source: 'assets/icons/48x48.png', path: 'chrome/icons/48.png' },
-		'192': { source: 'assets/icons/192x192.png', path: 'chrome/icons/192.png' },
-		'512': { source: 'assets/icons/512x512.png', path: 'chrome/icons/512.png' }
+		'16': { source: 'assets/icons/16x16.png', path: 'dist/icons/16.png' },
+		'32': { source: 'assets/icons/32x32.png', path: 'dist/icons/32.png' },
+		'48': { source: 'assets/icons/48x48.png', path: 'dist/icons/48.png' },
+		'192': { source: 'assets/icons/192x192.png', path: 'dist/icons/192.png' },
+		'512': { source: 'assets/icons/512x512.png', path: 'dist/icons/512.png' }
 	});
 	assert.deepEqual(result.chromeConfig.sidePanel, { openPanelOnActionClick: true });
 	if (result.chromeConfig.origin) {
@@ -83,13 +85,7 @@ test('generates a default MV3 manifest from resolved app metadata, entry, and co
 	const generated = await generateChromeManifest({ configPath });
 	assert.equal(generated.output, path.join(appRoot, 'build/com.example.chrome/chrome/manifest.json'));
 	assert.deepEqual(JSON.parse(await fs.readFile(generated.output, 'utf8')), generated.manifest);
-	const workerPath = path.join(path.dirname(generated.output), generated.manifest.background.service_worker);
-	const worker = await fs.readFile(workerPath, 'utf8');
-	assert.match(worker, /"openPanelOnActionClick":true/);
-	assert.match(worker, /chrome\.runtime\.onInstalled\.addListener\(applySidePanelBehavior\)/);
-	assert.match(worker, /chrome\.runtime\.onStartup\.addListener\(applySidePanelBehavior\)/);
-	assert.match(worker, /chrome\.sidePanel\.setPanelBehavior\(sidePanelBehavior\)/);
-	assert.doesNotMatch(worker, /addEventListener|chrome\.tabs|postMessage/);
+	await assert.rejects(fs.access(path.join(path.dirname(generated.output), 'service-worker.js')), { code: 'ENOENT' });
 });
 
 test('resolves explicit Chrome API configuration separately and recursively merges manifest overrides', async t => {
@@ -185,40 +181,17 @@ test('keeps Chrome generation optional when an application has no artwork declar
 	assert.equal(result.manifest.icons, undefined);
 });
 
-test('preserves an explicit false side panel setting in generated initialization', async t => {
-	const { configPath } = await fixture(t, { apps: { chrome: { sidePanel: { openPanelOnActionClick: false } } } });
-	const generated = await generateChromeManifest({ configPath });
-	const workerPath = path.join(path.dirname(generated.output), generated.manifest.background.service_worker);
-	assert.match(await fs.readFile(workerPath, 'utf8'), /"openPanelOnActionClick":false/);
-	assert.deepEqual(generated.chromeConfig.sidePanel, { openPanelOnActionClick: false });
-});
-
 test('does not replace an application-defined background service worker', async t => {
 	const { configPath } = await fixture(t, {
 		apps: { chrome: { manifest: { background: { service_worker: 'application/worker.js', type: 'module' } } } }
 	});
 	const generated = await generateChromeManifest({ configPath });
 	assert.deepEqual(generated.manifest.background, { service_worker: 'application/worker.js', type: 'module' });
-	await assert.rejects(fs.access(path.join(path.dirname(generated.output), 'chrome/service-worker.js')), { code: 'ENOENT' });
+	await assert.rejects(fs.access(path.join(path.dirname(generated.output), 'service-worker.js')), { code: 'ENOENT' });
 	await assert.rejects(fs.access(path.join(path.dirname(generated.output), 'application/worker.js')), { code: 'ENOENT' });
 });
 
-test('generates deterministic worker output and refuses to overwrite an unrelated worker at the default path', async t => {
-	const { configPath } = await fixture(t);
-	const generated = await generateChromeManifest({ configPath });
-	const workerPath = path.join(path.dirname(generated.output), generated.manifest.background.service_worker);
-	const firstWorker = await fs.readFile(workerPath, 'utf8');
-	const firstManifest = await fs.readFile(generated.output, 'utf8');
-	await generateChromeManifest({ configPath });
-	assert.equal(await fs.readFile(workerPath, 'utf8'), firstWorker);
-	assert.equal(await fs.readFile(generated.output, 'utf8'), firstManifest);
-	assert.equal(firstWorker, createBackgroundServiceWorker({ openPanelOnActionClick: true }));
-	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({
-		apps: { appId: 'com.example.chrome', webDir: './src', chrome: { sidePanel: { openPanelOnActionClick: false } } }
-	})};\n`);
-	await generateChromeManifest({ configPath });
-	assert.match(await fs.readFile(workerPath, 'utf8'), /"openPanelOnActionClick":false/);
-	await fs.writeFile(workerPath, '// application worker\n');
-	await assert.rejects(generateChromeManifest({ configPath }), /Refusing to overwrite an existing Chrome background service worker/);
-	assert.equal(await fs.readFile(workerPath, 'utf8'), '// application worker\n');
+test('requires the consuming application root service worker for the generated background path', async t => {
+	const { configPath } = await fixture(t, { serviceWorker: false });
+	await assert.rejects(generateChromeManifest({ configPath }), /requires the application root service worker: service-worker\.js/);
 });

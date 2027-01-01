@@ -16,7 +16,7 @@ function pngHeader(width, height) {
 	return header;
 }
 
-async function fixture(t, { chrome = {}, host = 'app.example.test', includeDist = true } = {}) {
+async function fixture(t, { chrome = {}, host = 'app.example.test', includeDist = true, conflictingDistIcon = false } = {}) {
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-prepare-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const webRoot = path.join(appRoot, 'src');
@@ -25,6 +25,8 @@ async function fixture(t, { chrome = {}, host = 'app.example.test', includeDist 
 	const entry = Buffer.from('<html><head><link rel="manifest" href="/manifest.webmanifest"></head><body><script src="/dist/main.js"></script></body></html>\n');
 	await fs.writeFile(path.join(webRoot, 'admin/index.html'), entry);
 	await fs.writeFile(path.join(webRoot, 'index.html'), '<html><head><link rel="manifest" href="/manifest.webmanifest"></head><body>wrong entry</body></html>');
+	const serviceWorkerBytes = Buffer.from('// application PWA service worker\n');
+	await fs.writeFile(path.join(webRoot, 'service-worker.js'), serviceWorkerBytes);
 	await fs.writeFile(path.join(webRoot, 'manifest.webmanifest'), JSON.stringify({
 		name: 'Chrome Staging Fixture', description: 'Selective staging test', start_url: '/admin/index.html',
 		icons: [{ src: '/assets/icons/16x16.png', sizes: '16x16', type: 'image/png', purpose: 'any' }]
@@ -36,6 +38,7 @@ async function fixture(t, { chrome = {}, host = 'app.example.test', includeDist 
 		['chunks/lazy.js', Buffer.from('window.lazy = true;\n')],
 		['assets/fonts.woff2', Buffer.from([0, 1, 2, 255])]
 	]);
+	if (conflictingDistIcon) distribution.set('icons/16.png', Buffer.from('existing distribution icon'));
 	if (includeDist) for (const [relative, bytes] of distribution) {
 		const target = path.join(webRoot, 'dist', relative);
 		await fs.mkdir(path.dirname(target), { recursive: true });
@@ -69,7 +72,7 @@ async function fixture(t, { chrome = {}, host = 'app.example.test', includeDist 
 		apps: { appId: 'com.example.staging', webDir: './src', chrome: { manifest: extraResources, ...chrome } }
 	})};\n`);
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'chrome-staging-fixture', version: '1.2.3' }));
-	return { appRoot, webRoot, configPath, entry, distribution };
+	return { appRoot, webRoot, configPath, entry, distribution, serviceWorkerBytes };
 }
 
 test('resolves config from invoking CWD and selectively stages nested entry, full dist, artwork, and local manifest resources', async t => {
@@ -84,9 +87,10 @@ test('resolves config from invoking CWD and selectively stages nested entry, ful
 	assert.equal(await fs.readFile(path.join(result.output, '_cocreate/host.js'), 'utf8'), createHostBootstrapScript('app.example.test'));
 	for (const [relative, bytes] of value.distribution)
 		assert.deepEqual(await fs.readFile(path.join(result.output, 'dist', relative)), bytes, relative);
-	for (const relative of ['chrome/icons/16.png', 'extension/worker.js', 'panels/side.html', 'popup/index.html',
+	for (const relative of ['dist/icons/16.png', 'extension/worker.js', 'panels/side.html', 'popup/index.html',
 		'settings/index.html', 'content/start.js', 'content/style.css', 'exposed/asset-a.svg', 'exposed/nested/asset-b.json'])
 		assert.equal((await fs.stat(path.join(result.output, relative))).isFile(), true, relative);
+	await assert.rejects(fs.access(path.join(result.output, 'chrome')), { code: 'ENOENT' });
 	await assert.rejects(fs.access(path.join(result.output, 'assets/icons/16x16.png')), { code: 'ENOENT' });
 	assert.equal(await fs.readFile(path.join(result.output, 'extension/worker.js'), 'utf8'), 'self.workerOwned = true;\n');
 	assert.match(await fs.readFile(path.join(result.output, 'manifest.json'), 'utf8'), /"service_worker": "extension\/worker.js"/);
@@ -96,19 +100,16 @@ test('resolves config from invoking CWD and selectively stages nested entry, ful
 	assert.equal(result.files, 16);
 });
 
-test('stages the generated default background wrapper and resolved panel entry', async t => {
+test('stages the application PWA service worker and selected icons at the extension root and dist path', async t => {
 	const value = await fixture(t, { chrome: { manifest: {} } });
 	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
 	assert.equal(result.manifest.side_panel.default_path, 'admin/index.html');
-	assert.equal(result.manifest.background.service_worker, 'chrome/service-worker.js');
-	const worker = await fs.readFile(path.join(result.output, result.manifest.background.service_worker), 'utf8');
-	assert.match(worker, /"openPanelOnActionClick":true/);
-	assert.match(worker, /chrome\.runtime\.onInstalled/);
-	assert.match(worker, /chrome\.runtime\.onStartup/);
+	assert.equal(result.manifest.background.service_worker, 'service-worker.js');
+	assert.deepEqual(await fs.readFile(path.join(result.output, 'service-worker.js')), value.serviceWorkerBytes);
 	for (const iconPath of Object.values(result.manifest.icons))
 		assert.equal((await fs.stat(path.join(result.output, iconPath))).isFile(), true, iconPath);
-	assert.equal((await fs.readdir(path.join(result.output, 'chrome/icons'))).length, Object.keys(result.manifest.icons).length);
-	await assert.rejects(fs.access(path.join(result.output, '_cocreate/chrome/service-worker.js')), { code: 'ENOENT' });
+	assert.equal((await fs.readdir(path.join(result.output, 'dist/icons'))).length, Object.keys(result.manifest.icons).length);
+	await assert.rejects(fs.access(path.join(result.output, 'chrome')), { code: 'ENOENT' });
 	assert.equal((await fs.stat(path.join(result.output, 'admin/index.html'))).isFile(), true);
 });
 
@@ -125,7 +126,15 @@ test('keeps explicitly configured custom icons and worker resources at their dec
 	assert.equal(result.manifest.background.service_worker, 'custom/worker.js');
 	assert.equal(await fs.readFile(path.join(result.output, 'custom/worker.js'), 'utf8'), 'self.customWorker = true;\n');
 	assert.equal((await fs.stat(path.join(result.output, 'custom/chrome-icon.png'))).isFile(), true);
-	await assert.rejects(fs.access(path.join(result.output, 'chrome/icons/16.png')), { code: 'ENOENT' });
+	await assert.rejects(fs.access(path.join(result.output, 'dist/icons/16.png')), { code: 'ENOENT' });
+	await assert.rejects(fs.access(path.join(result.output, 'service-worker.js')), { code: 'ENOENT' });
+});
+
+test('rejects generated icons that conflict with existing compiled distribution files', async t => {
+	const value = await fixture(t, { conflictingDistIcon: true });
+	await assert.rejects(prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() }),
+		/Chrome artwork conflicts with an existing packaged distribution file: dist\/icons\/16\.png/);
+	await assert.rejects(fs.access(path.join(value.appRoot, 'build/com.example.staging/chrome')), { code: 'ENOENT' });
 });
 
 test('rewrites only staged HTML resource references against configured origin and preserves source bytes', async t => {

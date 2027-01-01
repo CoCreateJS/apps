@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolveWebAsset } from '../web-manifest.mjs';
-import { defaultServiceWorkerPath, generateChromeManifest, resolveChromeManifest } from './manifest.mjs';
+import { generateChromeManifest, resolveChromeManifest } from './manifest.mjs';
 import { transformHTMLResources } from './transform-html.mjs';
 import { stageHostBootstrap } from '../host-bootstrap.mjs';
 
@@ -39,7 +39,7 @@ function manifestResourcePaths(manifest) {
 	return [...resources];
 }
 
-async function copyWebResourcePath(webRoot, outputRoot, relative, copied, reference = relative, destinationRelative = relative) {
+async function copyWebResourcePath(webRoot, outputRoot, relative, copied, reference = relative, destinationRelative = relative, rejectConflict = false) {
 	const source = path.join(webRoot, ...relative.split('/'));
 	const destination = path.join(outputRoot, ...destinationRelative.split('/'));
 	if (!within(webRoot, source) || !within(outputRoot, destination))
@@ -47,11 +47,17 @@ async function copyWebResourcePath(webRoot, outputRoot, relative, copied, refere
 	const stat = await fs.lstat(source);
 	if (!stat.isFile() || stat.isSymbolicLink())
 		throw new Error(`Chrome manifest resource must be a regular local file: ${reference}`);
-	if (!copied.has(destinationRelative)) {
-		await fs.mkdir(path.dirname(destination), { recursive: true });
-		await fs.copyFile(source, destination);
-		copied.add(destinationRelative);
+	if (copied.has(destinationRelative)) {
+		if (rejectConflict) {
+			const [sourceBytes, existingBytes] = await Promise.all([fs.readFile(source), fs.readFile(destination)]);
+			if (!sourceBytes.equals(existingBytes))
+				throw new Error(`Chrome artwork conflicts with an existing packaged distribution file: ${destinationRelative}`);
+		}
+		return destinationRelative;
 	}
+	await fs.mkdir(path.dirname(destination), { recursive: true });
+	await fs.copyFile(source, destination);
+	copied.add(destinationRelative);
 	return destinationRelative;
 }
 
@@ -185,10 +191,9 @@ export async function prepareChromeAssets({ configPath, cwd, packageRoot: select
 		const generatedChromeIconPaths = new Set();
 		for (const icon of Object.values(generated.chromeIcons || {})) {
 			generatedChromeIconPaths.add(icon.path);
-			await copyWebResourcePath(resolved.source.webRoot, staging, icon.source, copied, icon.source, icon.path);
+			await copyWebResourcePath(resolved.source.webRoot, staging, icon.source, copied, icon.source, icon.path, true);
 		}
 		for (const resource of manifestResourcePaths(generated.manifest)) {
-			if (resource === defaultServiceWorkerPath && resolved.manifestOverrides?.background?.service_worker === undefined) continue;
 			if (generatedChromeIconPaths.has(resource)) continue;
 			await copyWebResource(resolved.source.webRoot, staging, resource, copied);
 		}

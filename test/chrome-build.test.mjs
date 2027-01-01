@@ -10,6 +10,16 @@ import { collectChromeDiagnostics } from '../scripts/doctor.mjs';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
 
+function pngHeader(width, height) {
+	const header = Buffer.alloc(33);
+	Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(header);
+	header.writeUInt32BE(13, 8);
+	header.write('IHDR', 12, 'ascii');
+	header.writeUInt32BE(width, 16);
+	header.writeUInt32BE(height, 20);
+	return header;
+}
+
 async function appFixture(t, { output = undefined, includeDist = true, version = '2.4.1' } = {}) {
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-build-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
@@ -17,7 +27,14 @@ async function appFixture(t, { output = undefined, includeDist = true, version =
 	await fs.mkdir(path.join(webRoot, 'admin'), { recursive: true });
 	await fs.writeFile(path.join(webRoot, 'index.html'), '<html><head><link rel="manifest" href="/manifest.webmanifest"></head></html>');
 	await fs.writeFile(path.join(webRoot, 'admin/index.html'), '<html><head></head><body><script src="/dist/main.js"></script></body></html>');
-	await fs.writeFile(path.join(webRoot, 'manifest.webmanifest'), JSON.stringify({ name: 'ZIP Fixture', description: 'Chrome archive test', start_url: '/admin/index.html' }));
+	const serviceWorker = Buffer.from('// application PWA worker fixture\n');
+	await fs.writeFile(path.join(webRoot, 'service-worker.js'), serviceWorker);
+	await fs.writeFile(path.join(webRoot, 'manifest.webmanifest'), JSON.stringify({
+		name: 'ZIP Fixture', description: 'Chrome archive test', start_url: '/admin/index.html',
+		icons: [{ src: '/assets/icons/16x16.png', sizes: '16x16', type: 'image/png', purpose: 'any' }]
+	}));
+	await fs.mkdir(path.join(webRoot, 'assets/icons'), { recursive: true });
+	await fs.writeFile(path.join(webRoot, 'assets/icons/16x16.png'), pngHeader(16, 16));
 	const js = Buffer.from('globalThis.chromeBuildFixture = true;\n');
 	if (includeDist) {
 		await fs.mkdir(path.join(webRoot, 'dist/chunks'), { recursive: true });
@@ -30,7 +47,7 @@ async function appFixture(t, { output = undefined, includeDist = true, version =
 		apps: { appId: 'com.example.zip', webDir: './src', ...(output === undefined ? {} : { output }) }
 	})};\n`);
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'zip-fixture', version }));
-	return { appRoot, configPath, webRoot, js };
+	return { appRoot, configPath, webRoot, js, serviceWorker };
 }
 
 function inspectArchive(archivePath, sourceDirectory) {
@@ -56,10 +73,13 @@ test('builds ZIP at the default distribution path with root manifest and byte-id
 	assert.equal(await fs.readFile(path.join(result.output, 'dist/main.js')).then(bytes => bytes.equals(value.js)), true);
 	const inspected = inspectArchive(result.archivePath, result.output);
 	assert.ok(inspected.names.includes('manifest.json'));
-	assert.ok(inspected.names.includes('chrome/service-worker.js'));
-	assert.equal(inspected.names.some(name => name.startsWith('_cocreate/chrome/')), false);
+	assert.ok(inspected.names.includes('service-worker.js'));
+	assert.ok(inspected.names.includes('dist/icons/16.png'));
+	assert.equal(inspected.names.some(name => name.startsWith('chrome/')), false);
 	assert.ok(inspected.names.includes('dist/chunks/lazy.js'));
-	assert.equal(result.manifest.background.service_worker, 'chrome/service-worker.js');
+	assert.equal(result.manifest.background.service_worker, 'service-worker.js');
+	assert.equal(result.manifest.icons['16'], 'dist/icons/16.png');
+	assert.deepEqual(await fs.readFile(path.join(result.output, 'service-worker.js')), value.serviceWorker);
 	assert.deepEqual(inspected.names, inspected.expected);
 	assert.equal(inspected.bad, null);
 	assert.equal(inspected.equal, true);
