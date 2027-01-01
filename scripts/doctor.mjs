@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const platform = process.argv[2];
-const tools = { android: [['java', '-version'], ['javac', '-version'], ['adb', '--version']], ios: [['xcodebuild', '-version']], windows: [['dotnet', '--version'], ['winapp', '--version']] };
+const tools = { android: [['java', '-version'], ['javac', '-version'], ['adb', '--version']], ios: [['xcodebuild', '-version']], windows: [['dotnet', '--version'], ['winapp', '--version']], chrome: [] };
 const appIdPattern = /^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/;
 
 function runCommand(command, args) {
@@ -33,7 +33,7 @@ function statusPath(directory) {
 function inspectDistribution(directory, platform) {
 	if (!directory) return { path: directory, status: 'unavailable', count: 0, artifacts: [] };
 	if (!fs.existsSync(directory)) return { path: directory, status: 'not-created', count: 0, artifacts: [] };
-	const extensions = { android: ['.apk', '.aab'], windows: ['.msix', '.msixbundle', '.msixupload'], ios: ['.ipa'] }[platform];
+	const extensions = { android: ['.apk', '.aab'], windows: ['.msix', '.msixbundle', '.msixupload'], ios: ['.ipa'], chrome: ['.zip'] }[platform];
 	const artifacts = [];
 	function walk(current, prefix = '') {
 		for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
@@ -118,7 +118,8 @@ function appPathsReport(appPaths, app, env, platform) {
 	const defaults = {
 		android: ['COCREATE_ANDROID_BUILD_DIR', 'COCREATE_ANDROID_DIST_DIR', 'android'],
 		windows: ['COCREATE_WINDOWS_BUILD_DIR', 'COCREATE_WINDOWS_DIST_DIR', 'windows'],
-		ios: ['COCREATE_IOS_BUILD_DIR', 'COCREATE_IOS_DIST_DIR', 'ios']
+		ios: ['COCREATE_IOS_BUILD_DIR', 'COCREATE_IOS_DIST_DIR', 'ios'],
+		chrome: ['COCREATE_CHROME_BUILD_DIR', 'COCREATE_CHROME_DIST_DIR', 'chrome']
 	};
 	const [buildKey, distKey, name] = defaults[platform];
 	const buildWorkspace = app && appIdPattern.test(app.appId || '') ?
@@ -128,7 +129,7 @@ function appPathsReport(appPaths, app, env, platform) {
 		packageRoot,
 		appRoot,
 		configPath: appPaths.configPath,
-		templateDirectory: path.join(packageRoot, 'src/native', platform),
+		templateDirectory: platform === 'chrome' ? null : path.join(packageRoot, 'src/native', platform),
 		preparedAssets: { ...statusPath(preparedDirectory), ...(preparedDirectory ? { inspection: inspectPreparedApp(appRoot, app, packageRoot, env.COCREATE_APPS_ASSETS) } : {}) },
 		buildWorkspace: statusPath(buildWorkspace),
 		distribution: inspectDistribution(distributionDirectory, platform)
@@ -289,8 +290,21 @@ export function collectIOSDiagnostics({ repoRoot = root, packageRoot = repoRoot,
 	};
 }
 
+export function collectChromeDiagnostics({ packageRoot = root, appRoot = packageRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app } = {}) {
+	const paths = appPathsReport({ packageRoot, appRoot, configPath }, app, env, 'chrome');
+	return {
+		host: { os: host, architecture },
+		paths,
+		buildWorkspace: paths.buildWorkspace.path,
+		distributionDirectory: paths.distribution.path,
+		tools: {},
+		readiness: 'not-implemented',
+		missing: ['Chrome extension packaging is not implemented yet.']
+	};
+}
+
 async function main() {
-	if (!tools[platform]) { console.error('Usage: node scripts/doctor.mjs android|ios|windows'); process.exit(2); }
+	if (!tools[platform]) { console.error('Usage: node scripts/doctor.mjs android|ios|windows|chrome'); process.exit(2); }
 	const appPaths = resolveAppPaths(undefined, { packageRoot: root });
 	const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
 	const configuredApp = apps && typeof apps === 'object' && !Array.isArray(apps) ? apps : null;
@@ -327,22 +341,21 @@ async function main() {
 	const metadataInvalid = [appIdStatus, versionStatus, entryStatus, nameStatus].includes('invalid');
 	const common = { target: platform, configuration: { status: !app ? 'invalid' : metadataInvalid ? 'invalid-metadata' : 'available', path: appPaths.configPath, metadata: { appId: appIdStatus, name: nameStatus, version: versionStatus, ...(versionError ? { versionError } : {}), entry: entryStatus, ...(resolvedEntry ? { resolvedEntry } : {}), ...(entryError ? { entryError } : {}) } }, packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, readOnly: true };
 	const diagnosticOptions = { packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, configPath: appPaths.configPath, app, versionError };
-	const platformReport = platform === 'ios' ? collectIOSDiagnostics(diagnosticOptions) : platform === 'android' ? collectAndroidDiagnostics(diagnosticOptions) : collectWindowsDiagnostics(diagnosticOptions);
+	const platformReport = platform === 'ios' ? collectIOSDiagnostics(diagnosticOptions) : platform === 'android' ? collectAndroidDiagnostics(diagnosticOptions) : platform === 'windows' ? collectWindowsDiagnostics(diagnosticOptions) : collectChromeDiagnostics(diagnosticOptions);
 	const templateDirectory = path.join(appPaths.packageRoot, 'src/native', platform);
 	const nativeBundle = fs.existsSync(path.join(appPaths.packageRoot, 'dist/native/CoCreate-apps.native.min.js'));
 	const toolResults = platformReport.tools;
-	const toolsReport = platform === 'ios' ? { xcodebuild: toolResults.xcode.available ? toolResults.xcode.version : toolResults.xcode.error } :
+	const toolsReport = platform === 'chrome' ? {} : platform === 'ios' ? { xcodebuild: toolResults.xcode.available ? toolResults.xcode.version : toolResults.xcode.error } :
 		platform === 'android' ? { java: toolResults.java.output.split('\n')[0], adb: toolResults.adb.output.split('\n')[0] } :
 		{ dotnet: toolResults.dotnet.output.split('\n')[0], winapp: toolResults.winapp.output.split('\n')[0] };
 	const report = {
 		...common,
 		host: process.platform,
-		projectDirectory: templateDirectory,
-		nativeBundle,
+		...(platform === 'chrome' ? {} : { projectDirectory: templateDirectory, nativeBundle }),
 		appConfiguration: Boolean(app),
 		tools: toolsReport,
-		projectPresent: platformReport.package.templateStatus === 'available',
-		signing: platformReport.signing || 'Not inspected; configure on the platform build host.',
+		...(platform === 'chrome' ? {} : { projectPresent: platformReport.package.templateStatus === 'available' }),
+		signing: platformReport.signing || (platform === 'chrome' ? 'Not applicable; Chrome extension packaging is not implemented.' : 'Not inspected; configure on the platform build host.'),
 		[platform]: platformReport
 	};
 	console.log(JSON.stringify(report, null, 2));

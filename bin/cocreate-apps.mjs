@@ -8,8 +8,8 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const usage = `Usage:
   cocreate-apps prepare [--config <path>] [--output <path>]
   cocreate-apps generate icons [<config-path> | --config <path>]
-  cocreate-apps build <android|windows|ios> [options]
-  cocreate-apps doctor [android|windows|ios] [--config <path>]
+  cocreate-apps build <android|windows|ios|chrome> [options]
+  cocreate-apps doctor [android|windows|ios|chrome] [--config <path>]
   cocreate-apps --help`;
 
 function findNpmCli() {

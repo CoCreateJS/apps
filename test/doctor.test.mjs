@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { collectAndroidDiagnostics, collectIOSDiagnostics, collectWindowsDiagnostics } from '../scripts/doctor.mjs';
+import { collectAndroidDiagnostics, collectChromeDiagnostics, collectIOSDiagnostics, collectWindowsDiagnostics } from '../scripts/doctor.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -236,14 +236,18 @@ test('all platform doctors report apps.output while preserving platform-specific
 	const reports = [
 		collectAndroidDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
 		collectWindowsDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
-		collectIOSDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() })
+		collectIOSDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
+		collectChromeDiagnostics({ appRoot, app: configured, host: 'linux' })
 	];
-	for (const [index, platform] of ['android', 'windows', 'ios'].entries()) {
+	for (const [index, platform] of ['android', 'windows', 'ios', 'chrome'].entries()) {
 		const expected = path.join(path.dirname(appRoot), 'releases', platform);
 		assert.equal(reports[index].paths.distribution.path, expected);
 		assert.equal(reports[index].distributionDirectory, expected);
 		assert.equal(fsSync.existsSync(expected), false, 'doctor must not create configured output paths');
 	}
+	assert.equal(reports[3].readiness, 'not-implemented');
+	assert.deepEqual(reports[3].tools, {});
+	assert.match(reports[3].missing[0], /Chrome extension packaging is not implemented yet/);
 	const override = path.join(appRoot, 'release override');
 	const report = collectWindowsDiagnostics({ appRoot, app: configured, host: 'linux', env: { COCREATE_WINDOWS_DIST_DIR: override }, run: successfulTools() });
 	assert.equal(report.distributionDirectory, override);

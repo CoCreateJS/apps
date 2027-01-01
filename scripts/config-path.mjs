@@ -6,7 +6,8 @@ const defaultPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.u
 const distributionOverrides = {
 	android: 'COCREATE_ANDROID_DIST_DIR',
 	windows: 'COCREATE_WINDOWS_DIST_DIR',
-	ios: 'COCREATE_IOS_DIST_DIR'
+	ios: 'COCREATE_IOS_DIST_DIR',
+	chrome: 'COCREATE_CHROME_DIST_DIR'
 };
 
 export function resolveConfigPath(configPath, {
@@ -105,7 +106,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 			if (args.length !== 1 && (args.length !== 3 || args[1] !== '--config')) throw new Error('Usage: config-path.mjs --app-root [--config <application-config-path>]');
 			console.log(resolveAppPaths(args[2], { packageRoot: defaultPackageRoot }).appRoot);
 		} else if (args[0] === '--distribution') {
-			if (args.length !== 2 || !Object.hasOwn(distributionOverrides, args[1])) throw new Error('Usage: config-path.mjs --distribution <android|windows|ios>');
+			if (args.length !== 2 || !Object.hasOwn(distributionOverrides, args[1])) throw new Error('Usage: config-path.mjs --distribution <android|windows|ios|chrome>');
 			const { default: Config } = await import('@cocreate/config');
 			const appPaths = resolveAppPaths(undefined, { packageRoot: defaultPackageRoot });
 			const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);

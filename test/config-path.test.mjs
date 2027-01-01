@@ -33,10 +33,10 @@ test('application configuration selection honors explicit and invoking-applicati
 	assert.throws(() => resolveAppConfigPath('', { cwd: invocation }), /must be nonempty/);
 });
 
-test('native distribution paths share app.output defaults, relative and absolute roots, and platform overrides', async t => {
+test('distribution paths share apps.output defaults, relative and absolute roots, and platform overrides', async t => {
 	const appRoot = await fixture(t, 'distribution paths');
 	const absolute = path.join(appRoot, 'absolute output');
-	for (const platform of ['android', 'windows', 'ios']) {
+	for (const platform of ['android', 'windows', 'ios', 'chrome']) {
 		assert.equal(resolveAppDistributionPath({}, platform, { appRoot }), path.join(appRoot, 'dist', platform));
 		assert.equal(resolveAppDistributionPath({ output: './releases' }, platform, { appRoot }), path.join(appRoot, 'releases', platform));
 		assert.equal(resolveAppDistributionPath({ output: '../releases' }, platform, { appRoot }), path.join(path.dirname(appRoot), 'releases', platform));
@@ -53,15 +53,18 @@ test('native distribution paths share app.output defaults, relative and absolute
 test('distribution path CLI reads the selected external config and reports invalid output clearly', async t => {
 	const appRoot = await fixture(t, 'distribution cli');
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
-	const run = () => spawnSync(process.execPath, [path.join(root, 'scripts/config-path.mjs'), '--distribution', 'ios'], {
+	const run = platform => spawnSync(process.execPath, [path.join(root, 'scripts/config-path.mjs'), '--distribution', platform], {
 		cwd: appRoot, env: { ...process.env, INIT_CWD: appRoot, COCREATE_APPS_CONFIG: configPath }, encoding: 'utf8'
 	});
 	await fs.writeFile(configPath, `module.exports = { apps: { appId: 'com.example.output', output: '../releases' } };\n`);
-	let result = run();
+	let result = run('ios');
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(result.stdout.trim(), path.join(path.dirname(appRoot), 'releases', 'ios'));
+	result = run('chrome');
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), path.join(path.dirname(appRoot), 'releases', 'chrome'));
 	await fs.writeFile(configPath, `module.exports = { apps: { appId: 'com.example.output', output: 17 } };\n`);
-	result = run();
+	result = run('chrome');
 	assert.notEqual(result.status, 0);
 	assert.match(result.stderr, /apps\.output must be a nonempty filesystem path string/);
 });
@@ -276,6 +279,19 @@ test('build rejects a missing, unknown, or multiple platform target', async t =>
 	assert.match(result.stderr, /exactly one platform target/);
 });
 
+test('Chrome build selection discovers the app configuration and reports unimplemented packaging', async t => {
+	const temp = await fixture(t, 'chrome build');
+	const configPath = path.join(temp, 'CoCreate.config.js');
+	await fs.writeFile(configPath, 'module.exports = { apps: { appId: "com.example.chrome" } };\n');
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), 'build', 'chrome'], {
+		cwd: temp,
+		env: { ...process.env, INIT_CWD: temp, npm_execpath: path.join(temp, 'unused npm') },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 1);
+	assert.match(result.stderr, /Chrome extension packaging is not implemented yet/);
+});
+
 test('doctor without a target reports every platform and targeted doctor reports one', async t => {
 	const temp = await fixture(t);
 	const capture = path.join(temp, 'doctor dispatches.jsonl');
@@ -289,7 +305,7 @@ test('doctor without a target reports every platform and targeted doctor reports
 	const all = run(['doctor']);
 	assert.equal(all.status, 0, all.stderr);
 	assert.deepEqual((await fs.readFile(capture, 'utf8')).trim().split('\n').map(JSON.parse), [
-		['run', 'apps:android:doctor'], ['run', 'apps:ios:doctor'], ['run', 'apps:windows:doctor']
+		['run', 'apps:android:doctor'], ['run', 'apps:ios:doctor'], ['run', 'apps:windows:doctor'], ['run', 'apps:chrome:doctor']
 	]);
 	await fs.writeFile(capture, '');
 	const selected = run(['doctor', 'windows']);
