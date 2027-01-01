@@ -56,8 +56,10 @@ test('builds ZIP at the default distribution path with root manifest and byte-id
 	assert.equal(await fs.readFile(path.join(result.output, 'dist/main.js')).then(bytes => bytes.equals(value.js)), true);
 	const inspected = inspectArchive(result.archivePath, result.output);
 	assert.ok(inspected.names.includes('manifest.json'));
-	assert.equal(inspected.names.some(name => name.startsWith('chrome/')), false);
+	assert.ok(inspected.names.includes('chrome/service-worker.js'));
+	assert.equal(inspected.names.some(name => name.startsWith('_cocreate/chrome/')), false);
 	assert.ok(inspected.names.includes('dist/chunks/lazy.js'));
+	assert.equal(result.manifest.background.service_worker, 'chrome/service-worker.js');
 	assert.deepEqual(inspected.names, inspected.expected);
 	assert.equal(inspected.bad, null);
 	assert.equal(inspected.equal, true);

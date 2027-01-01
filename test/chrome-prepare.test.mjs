@@ -84,9 +84,10 @@ test('resolves config from invoking CWD and selectively stages nested entry, ful
 	assert.equal(await fs.readFile(path.join(result.output, '_cocreate/host.js'), 'utf8'), createHostBootstrapScript('app.example.test'));
 	for (const [relative, bytes] of value.distribution)
 		assert.deepEqual(await fs.readFile(path.join(result.output, 'dist', relative)), bytes, relative);
-	for (const relative of ['assets/icons/16x16.png', 'extension/worker.js', 'panels/side.html', 'popup/index.html',
+	for (const relative of ['chrome/icons/16.png', 'extension/worker.js', 'panels/side.html', 'popup/index.html',
 		'settings/index.html', 'content/start.js', 'content/style.css', 'exposed/asset-a.svg', 'exposed/nested/asset-b.json'])
 		assert.equal((await fs.stat(path.join(result.output, relative))).isFile(), true, relative);
+	await assert.rejects(fs.access(path.join(result.output, 'assets/icons/16x16.png')), { code: 'ENOENT' });
 	assert.equal(await fs.readFile(path.join(result.output, 'extension/worker.js'), 'utf8'), 'self.workerOwned = true;\n');
 	assert.match(await fs.readFile(path.join(result.output, 'manifest.json'), 'utf8'), /"service_worker": "extension\/worker.js"/);
 	assert.doesNotMatch(await fs.readFile(path.join(result.output, 'admin/index.html'), 'utf8'), /data-cocreate-apps|_cocreate\/apps\.js/);
@@ -99,12 +100,32 @@ test('stages the generated default background wrapper and resolved panel entry',
 	const value = await fixture(t, { chrome: { manifest: {} } });
 	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
 	assert.equal(result.manifest.side_panel.default_path, 'admin/index.html');
-	assert.equal(result.manifest.background.service_worker, '_cocreate/chrome/service-worker.js');
+	assert.equal(result.manifest.background.service_worker, 'chrome/service-worker.js');
 	const worker = await fs.readFile(path.join(result.output, result.manifest.background.service_worker), 'utf8');
 	assert.match(worker, /"openPanelOnActionClick":true/);
 	assert.match(worker, /chrome\.runtime\.onInstalled/);
 	assert.match(worker, /chrome\.runtime\.onStartup/);
+	for (const iconPath of Object.values(result.manifest.icons))
+		assert.equal((await fs.stat(path.join(result.output, iconPath))).isFile(), true, iconPath);
+	assert.equal((await fs.readdir(path.join(result.output, 'chrome/icons'))).length, Object.keys(result.manifest.icons).length);
+	await assert.rejects(fs.access(path.join(result.output, '_cocreate/chrome/service-worker.js')), { code: 'ENOENT' });
 	assert.equal((await fs.stat(path.join(result.output, 'admin/index.html'))).isFile(), true);
+});
+
+test('keeps explicitly configured custom icons and worker resources at their declared paths', async t => {
+	const value = await fixture(t, { chrome: { manifest: {
+		icons: { '16': 'custom/chrome-icon.png' },
+		background: { service_worker: 'custom/worker.js', type: 'module' }
+	} } });
+	await fs.mkdir(path.join(value.webRoot, 'custom'), { recursive: true });
+	await fs.writeFile(path.join(value.webRoot, 'custom/chrome-icon.png'), pngHeader(16, 16));
+	await fs.writeFile(path.join(value.webRoot, 'custom/worker.js'), 'self.customWorker = true;\n');
+	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
+	assert.equal(result.manifest.icons['16'], 'custom/chrome-icon.png');
+	assert.equal(result.manifest.background.service_worker, 'custom/worker.js');
+	assert.equal(await fs.readFile(path.join(result.output, 'custom/worker.js'), 'utf8'), 'self.customWorker = true;\n');
+	assert.equal((await fs.stat(path.join(result.output, 'custom/chrome-icon.png'))).isFile(), true);
+	await assert.rejects(fs.access(path.join(result.output, 'chrome/icons/16.png')), { code: 'ENOENT' });
 });
 
 test('rewrites only staged HTML resource references against configured origin and preserves source bytes', async t => {

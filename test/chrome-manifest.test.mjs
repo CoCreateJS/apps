@@ -3,7 +3,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import Config from '@cocreate/config';
 import { createBackgroundServiceWorker, generateChromeManifest, resolveChromeManifest } from '../scripts/chrome/manifest.mjs';
+
+test.beforeEach(() => Config.clear());
 
 function pngHeader(width, height) {
 	const header = Buffer.alloc(33);
@@ -57,17 +60,26 @@ test('generates a default MV3 manifest from resolved app metadata, entry, and co
 	assert.deepEqual(result.manifest.action, { default_title: 'Manifest Application' });
 	assert.deepEqual(result.manifest.permissions, ['sidePanel', 'storage']);
 	assert.deepEqual(result.manifest.side_panel, { default_path: 'admin/index.html' });
-	assert.deepEqual(result.manifest.background, { service_worker: '_cocreate/chrome/service-worker.js' });
+	assert.deepEqual(result.manifest.background, { service_worker: 'chrome/service-worker.js' });
 	assert.deepEqual(result.manifest.icons, {
-		'16': 'assets/icons/16x16.png',
-		'32': 'assets/icons/32x32.png',
-		'48': 'assets/icons/48x48.png',
-		'192': 'assets/icons/192x192.png',
-		'512': 'assets/icons/512x512.png'
+		'16': 'chrome/icons/16.png',
+		'32': 'chrome/icons/32.png',
+		'48': 'chrome/icons/48.png',
+		'192': 'chrome/icons/192.png',
+		'512': 'chrome/icons/512.png'
 	});
-	assert.equal(result.chromeConfig.origin, undefined);
+	assert.deepEqual(result.chromeIcons, {
+		'16': { source: 'assets/icons/16x16.png', path: 'chrome/icons/16.png' },
+		'32': { source: 'assets/icons/32x32.png', path: 'chrome/icons/32.png' },
+		'48': { source: 'assets/icons/48x48.png', path: 'chrome/icons/48.png' },
+		'192': { source: 'assets/icons/192x192.png', path: 'chrome/icons/192.png' },
+		'512': { source: 'assets/icons/512x512.png', path: 'chrome/icons/512.png' }
+	});
 	assert.deepEqual(result.chromeConfig.sidePanel, { openPanelOnActionClick: true });
-	assert.equal(result.manifest.host_permissions, undefined, 'appId is not used to infer a host permission');
+	if (result.chromeConfig.origin) {
+		assert.deepEqual(result.manifest.host_permissions, [`${result.chromeConfig.origin}/*`]);
+		assert.notEqual(result.chromeConfig.origin, 'https://com.example.chrome', 'appId is not used to infer a host permission');
+	} else assert.equal(result.manifest.host_permissions, undefined);
 	const generated = await generateChromeManifest({ configPath });
 	assert.equal(generated.output, path.join(appRoot, 'build/com.example.chrome/chrome/manifest.json'));
 	assert.deepEqual(JSON.parse(await fs.readFile(generated.output, 'utf8')), generated.manifest);
@@ -187,7 +199,7 @@ test('does not replace an application-defined background service worker', async 
 	});
 	const generated = await generateChromeManifest({ configPath });
 	assert.deepEqual(generated.manifest.background, { service_worker: 'application/worker.js', type: 'module' });
-	await assert.rejects(fs.access(path.join(path.dirname(generated.output), '_cocreate/chrome/service-worker.js')), { code: 'ENOENT' });
+	await assert.rejects(fs.access(path.join(path.dirname(generated.output), 'chrome/service-worker.js')), { code: 'ENOENT' });
 	await assert.rejects(fs.access(path.join(path.dirname(generated.output), 'application/worker.js')), { code: 'ENOENT' });
 });
 

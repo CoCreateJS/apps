@@ -39,20 +39,20 @@ function manifestResourcePaths(manifest) {
 	return [...resources];
 }
 
-async function copyWebResourcePath(webRoot, outputRoot, relative, copied, reference = relative) {
+async function copyWebResourcePath(webRoot, outputRoot, relative, copied, reference = relative, destinationRelative = relative) {
 	const source = path.join(webRoot, ...relative.split('/'));
-	const destination = path.join(outputRoot, ...relative.split('/'));
+	const destination = path.join(outputRoot, ...destinationRelative.split('/'));
 	if (!within(webRoot, source) || !within(outputRoot, destination))
 		throw new Error(`Chrome manifest resource escapes its application or output directory: ${reference}`);
 	const stat = await fs.lstat(source);
 	if (!stat.isFile() || stat.isSymbolicLink())
 		throw new Error(`Chrome manifest resource must be a regular local file: ${reference}`);
-	if (!copied.has(relative)) {
+	if (!copied.has(destinationRelative)) {
 		await fs.mkdir(path.dirname(destination), { recursive: true });
 		await fs.copyFile(source, destination);
-		copied.add(relative);
+		copied.add(destinationRelative);
 	}
-	return relative;
+	return destinationRelative;
 }
 
 async function copyWebResource(webRoot, outputRoot, reference, copied) {
@@ -182,8 +182,14 @@ export async function prepareChromeAssets({ configPath, cwd, packageRoot: select
 
 		if (resolved.source.webManifestPath)
 			await copyWebResource(resolved.source.webRoot, staging, resolved.source.webManifestPath, copied);
+		const generatedChromeIconPaths = new Set();
+		for (const icon of Object.values(generated.chromeIcons || {})) {
+			generatedChromeIconPaths.add(icon.path);
+			await copyWebResourcePath(resolved.source.webRoot, staging, icon.source, copied, icon.source, icon.path);
+		}
 		for (const resource of manifestResourcePaths(generated.manifest)) {
 			if (resource === defaultServiceWorkerPath && resolved.manifestOverrides?.background?.service_worker === undefined) continue;
+			if (generatedChromeIconPaths.has(resource)) continue;
 			await copyWebResource(resolved.source.webRoot, staging, resource, copied);
 		}
 
