@@ -7,13 +7,27 @@ import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
 import { discoverWebManifest, mergeArtworkManifestIcons, resolveWebAsset, selectWebArtwork } from './web-manifest.mjs';
 import { loadArtworkConfig } from './artwork-config.mjs';
-import { resolveAppConfigPath, resolveAppPaths, resolveAppVersion } from './config-path.mjs';
+import { loadAppPackageMetadata, resolveAppConfigPath, resolveAppPaths, resolveAppVersion } from './config-path.mjs';
 
 function optionalText(value, name) {
- if (value === undefined || value === '') return undefined;
+ if (value === undefined) return undefined;
  if (typeof value !== 'string' || !value.trim() || /[\u0000-\u001f\u007f]/.test(value))
   throw new Error(`App ${name} must be a nonempty string.`);
  return value.trim();
+}
+
+function packageAuthorName(author) {
+ const value = author && typeof author === 'object' && !Array.isArray(author) ? author.name : author;
+ if (typeof value !== 'string') return undefined;
+ const name = value
+  .replace(/<[^<>]*>/g, ' ')
+  .replace(/\([^()]*\)/g, ' ')
+  .replace(/\bhttps?:\/\/[^\s<>]+/gi, ' ')
+  .replace(/\bmailto:[^\s<>]+/gi, ' ')
+  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, ' ')
+  .replace(/[\s,;]+/g, ' ')
+  .trim();
+ return name && !/^(?:https?:\/\/|mailto:)/i.test(name) ? name : undefined;
 }
 
 async function normalizeIcon(value, source) {
@@ -139,7 +153,6 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('CoCreate configuration requires an apps object.');
  if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '')) throw new Error('App configuration requires appId.');
  const publisher = optionalText(config.publisher, 'publisher');
- const publisherDisplayName = optionalText(config.publisherDisplayName, 'publisher display name');
  if (typeof config.entry !== 'string' || !config.entry) throw new Error('App configuration requires entry.');
  if (config.nativeAuthorization !== undefined && (!Array.isArray(config.nativeAuthorization) || config.nativeAuthorization.some(value => typeof value !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:\.[A-Za-z_$][A-Za-z0-9_$]*(?::[A-Za-z_$][A-Za-z0-9_$]*)*:)?$/.test(value)))) throw new Error('Native authorization entries must be exact type or member names with valid selector components.');
  const remote = /^https:\/\//i.test(config.entry);
@@ -176,12 +189,24 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  const html = remote ? null : await fs.readFile(path.join(source, entry), 'utf8');
  if (!remote && !/<head(?:\s[^>]*)?>/i.test(html)) throw new Error('App entry must contain a head element for the native bootstrap.');
  const webManifest = remote ? undefined : await discoverWebManifest(source, entry, html);
- const name = config.name === undefined ? webManifest?.manifest.name : config.name;
+ const manifestName = webManifest?.manifest.name;
+ const manifestDescription = webManifest?.manifest.description;
+ const needsPackageMetadata = config.version === undefined ||
+  (config.name === undefined && manifestName === undefined) ||
+  (config.description === undefined && manifestDescription === undefined) ||
+  config.publisherDisplayName === undefined;
+ const packageMetadata = needsPackageMetadata
+  ? loadAppPackageMetadata(configPath, { required: config.version === undefined })
+  : undefined;
+ const name = config.name === undefined ? manifestName ?? packageMetadata?.name : config.name;
  if (typeof name !== 'string' || !name.trim()) throw new Error('App configuration requires a nonblank name in apps.name or the local web manifest name.');
- const version = resolveAppVersion(config, configPath);
+ const version = resolveAppVersion(config, configPath, packageMetadata);
  const description = optionalText(config.description, 'description')
-  ?? optionalText(webManifest?.manifest.description, 'web manifest description')
+  ?? optionalText(manifestDescription, 'web manifest description')
+  ?? optionalText(packageMetadata?.description, 'package description')
   ?? name;
+ const publisherDisplayName = optionalText(config.publisherDisplayName, 'publisher display name')
+  ?? packageAuthorName(packageMetadata?.author);
  const staging = path.join(path.dirname(output), '.web-' + randomUUID());
  await fs.mkdir(staging, { recursive: true });
  try {

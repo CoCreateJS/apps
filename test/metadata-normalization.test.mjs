@@ -39,7 +39,7 @@ async function prepare(value, { repoRoot = value.directory } = {}) {
 
 test('fully explicit metadata remains authoritative and does not require package.json', async t => {
 	const value = await fixture(t, {
-		apps: { name: 'Explicit app', version: '1.2.3', description: 'Explicit description' },
+		apps: { name: 'Explicit app', version: '1.2.3', description: 'Explicit description', publisherDisplayName: 'Explicit publisher' },
 		manifest: null,
 		packageJSON: '{ malformed package metadata'
 	});
@@ -47,6 +47,7 @@ test('fully explicit metadata remains authoritative and does not require package
 	assert.equal(manifest.name, 'Explicit app');
 	assert.equal(manifest.version, '1.2.3');
 	assert.equal(manifest.description, 'Explicit description');
+	assert.equal(manifest.publisherDisplayName, 'Explicit publisher');
 	assert.deepEqual(manifest.capabilities, []);
 	assert.deepEqual(manifest.nativeAuthorization, []);
 	assert.deepEqual(manifest.allowedOrigins, []);
@@ -82,11 +83,54 @@ test('local manifest name and description plus application package version suppl
 });
 
 test('explicit name, description, and version override manifest and package metadata', async t => {
-	const value = await fixture(t, { apps: { name: 'Override', description: 'Override description', version: '9.8.7' } });
+	const value = await fixture(t, { apps: { name: 'Override', description: 'Override description', version: '9.8.7', publisherDisplayName: 'Explicit publisher' }, packageJSON: { name: 'Package app', description: 'Package description', version: '4.5.6', author: 'Package author' } });
 	const { manifest } = await prepare(value);
 	assert.equal(manifest.name, 'Override');
 	assert.equal(manifest.description, 'Override description');
 	assert.equal(manifest.version, '9.8.7');
+	assert.equal(manifest.publisherDisplayName, 'Explicit publisher');
+});
+
+test('package name and description provide fallbacks after manifest metadata', async t => {
+	const packageJSON = { name: 'Package app', description: 'Package description', version: '4.5.6' };
+	const packageFallback = await fixture(t, { manifest: { icons: [] }, packageJSON });
+	const preparedFallback = await prepare(packageFallback);
+	assert.equal(preparedFallback.manifest.name, 'Package app');
+	assert.equal(preparedFallback.manifest.description, 'Package description');
+
+	const descriptionFallback = await fixture(t, { apps: { name: 'Explicit name' }, manifest: { name: 'Manifest name' }, packageJSON });
+	assert.equal((await prepare(descriptionFallback)).manifest.description, 'Package description');
+});
+
+test('package author string supplies publisher display name without email or URL details', async t => {
+	const value = await fixture(t, {
+		apps: { name: 'Explicit app' },
+		manifest: { name: 'Manifest app', description: 'Manifest description' },
+		packageJSON: { version: '4.5.6', author: 'CoCreate <support@cocreatejs.com> (https://cocreatejs.com)' }
+	});
+	const { manifest } = await prepare(value);
+	assert.equal(manifest.publisherDisplayName, 'CoCreate');
+	assert.equal(manifest.publisher, undefined);
+});
+
+test('package author object supplies publisher display name and never signing publisher identity', async t => {
+	const value = await fixture(t, {
+		apps: { name: 'Explicit app', publisher: 'CN=Example Publisher' },
+		manifest: { name: 'Manifest app', description: 'Manifest description' },
+		packageJSON: { version: '4.5.6', author: { name: 'CoCreate', email: 'support@cocreatejs.com', url: 'https://cocreatejs.com' } }
+	});
+	const { manifest } = await prepare(value);
+	assert.equal(manifest.publisherDisplayName, 'CoCreate');
+	assert.equal(manifest.publisher, 'CN=Example Publisher');
+});
+
+test('missing author metadata preserves the existing publisher display name default', async t => {
+	const value = await fixture(t, {
+		apps: { name: 'Explicit app' },
+		manifest: { name: 'Manifest app', description: 'Manifest description' },
+		packageJSON: { version: '4.5.6' }
+	});
+	assert.equal((await prepare(value)).manifest.publisherDisplayName, undefined);
 });
 
 test('description falls back to the resolved name when the manifest has none', async t => {
@@ -98,7 +142,12 @@ test('explicit invalid metadata is rejected instead of replaced by defaults', as
 	for (const [apps, expected] of [
 		[{ name: '' }, /nonblank name/],
 		[{ name: '   ' }, /nonblank name/],
+		[{ name: null }, /nonblank name/],
+		[{ description: '' }, /description must be a nonempty string/],
 		[{ description: '   ' }, /App description must be a nonempty string/],
+		[{ publisher: '' }, /publisher must be a nonempty string/],
+		[{ publisherDisplayName: '' }, /publisher display name must be a nonempty string/],
+		[{ publisherDisplayName: '   ' }, /publisher display name must be a nonempty string/],
 		[{ version: '' }, /semantic version in apps\.version/],
 		[{ version: 'not-semver' }, /semantic version in apps\.version/]
 	]) {
@@ -106,6 +155,19 @@ test('explicit invalid metadata is rejected instead of replaced by defaults', as
 		await assert.rejects(prepare(value), expected);
 		await assert.rejects(fs.stat(value.outputDir), { code: 'ENOENT' });
 	}
+});
+
+test('missing optional package metadata does not break explicit application metadata', async t => {
+	const value = await fixture(t, {
+		apps: { name: 'Explicit app', description: 'Explicit description', version: '1.2.3' },
+		manifest: null,
+		packageJSON: null
+	});
+	const { manifest } = await prepare(value);
+	assert.equal(manifest.name, 'Explicit app');
+	assert.equal(manifest.description, 'Explicit description');
+	assert.equal(manifest.version, '1.2.3');
+	assert.equal(manifest.publisherDisplayName, undefined);
 });
 
 test('missing manifest name requires explicit apps.name', async t => {

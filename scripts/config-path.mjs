@@ -71,12 +71,26 @@ export function resolveAppDistributionPath(app, platform, { appRoot = process.cw
 	return path.join(outputRoot, platform);
 }
 
-export function resolveAppVersion(config, configPath) {
+export function loadAppPackageMetadata(configPath, { required = false } = {}) {
+	const packagePath = path.join(path.dirname(configPath), 'package.json');
+	let contents;
+	try { contents = fs.readFileSync(packagePath, 'utf8'); }
+	catch (error) {
+		if (!required && error.code === 'ENOENT') return undefined;
+		throw new Error('App version is not configured and the application package.json is missing or malformed.');
+	}
+	try {
+		const metadata = JSON.parse(contents);
+		if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) return metadata;
+	} catch {}
+	if (!required) return undefined;
+	throw new Error('App version is not configured and the application package.json is missing or malformed.');
+}
+
+export function resolveAppVersion(config, configPath, packageMetadata) {
 	let version = config.version;
 	if (version === undefined) {
-		let packageMetadata;
-		try { packageMetadata = JSON.parse(fs.readFileSync(path.join(path.dirname(configPath), 'package.json'), 'utf8')); }
-		catch { throw new Error('App version is not configured and the application package.json is missing or malformed.'); }
+		packageMetadata ??= loadAppPackageMetadata(configPath, { required: true });
 		version = packageMetadata?.version;
 	}
 	if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version))
