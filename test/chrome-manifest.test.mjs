@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { generateChromeManifest, resolveChromeManifest } from '../scripts/chrome/manifest.mjs';
+import { createBackgroundServiceWorker, generateChromeManifest, resolveChromeManifest } from '../scripts/chrome/manifest.mjs';
 
 function pngHeader(width, height) {
 	const header = Buffer.alloc(33);
@@ -70,6 +70,13 @@ test('generates a default MV3 manifest from resolved app metadata, entry, and co
 	const generated = await generateChromeManifest({ configPath });
 	assert.equal(generated.output, path.join(appRoot, 'build/com.example.chrome/chrome/manifest.json'));
 	assert.deepEqual(JSON.parse(await fs.readFile(generated.output, 'utf8')), generated.manifest);
+	const workerPath = path.join(path.dirname(generated.output), generated.manifest.background.service_worker);
+	const worker = await fs.readFile(workerPath, 'utf8');
+	assert.match(worker, /"openPanelOnActionClick":true/);
+	assert.match(worker, /chrome\.runtime\.onInstalled\.addListener\(applySidePanelBehavior\)/);
+	assert.match(worker, /chrome\.runtime\.onStartup\.addListener\(applySidePanelBehavior\)/);
+	assert.match(worker, /chrome\.sidePanel\.setPanelBehavior\(sidePanelBehavior\)/);
+	assert.doesNotMatch(worker, /addEventListener|chrome\.tabs|postMessage/);
 });
 
 test('resolves explicit Chrome API configuration separately and recursively merges manifest overrides', async t => {
@@ -136,4 +143,42 @@ test('keeps Chrome generation optional when an application has no artwork declar
 	const { configPath } = await fixture(t, { artwork: false });
 	const result = await resolveChromeManifest({ configPath });
 	assert.equal(result.manifest.icons, undefined);
+});
+
+test('preserves an explicit false side panel setting in generated initialization', async t => {
+	const { configPath } = await fixture(t, { apps: { chrome: { sidePanel: { openPanelOnActionClick: false } } } });
+	const generated = await generateChromeManifest({ configPath });
+	const workerPath = path.join(path.dirname(generated.output), generated.manifest.background.service_worker);
+	assert.match(await fs.readFile(workerPath, 'utf8'), /"openPanelOnActionClick":false/);
+	assert.deepEqual(generated.chromeConfig.sidePanel, { openPanelOnActionClick: false });
+});
+
+test('does not replace an application-defined background service worker', async t => {
+	const { configPath } = await fixture(t, {
+		apps: { chrome: { manifest: { background: { service_worker: 'application/worker.js', type: 'module' } } } }
+	});
+	const generated = await generateChromeManifest({ configPath });
+	assert.deepEqual(generated.manifest.background, { service_worker: 'application/worker.js', type: 'module' });
+	await assert.rejects(fs.access(path.join(path.dirname(generated.output), '_cocreate/chrome/service-worker.js')), { code: 'ENOENT' });
+	await assert.rejects(fs.access(path.join(path.dirname(generated.output), 'application/worker.js')), { code: 'ENOENT' });
+});
+
+test('generates deterministic worker output and refuses to overwrite an unrelated worker at the default path', async t => {
+	const { configPath } = await fixture(t);
+	const generated = await generateChromeManifest({ configPath });
+	const workerPath = path.join(path.dirname(generated.output), generated.manifest.background.service_worker);
+	const firstWorker = await fs.readFile(workerPath, 'utf8');
+	const firstManifest = await fs.readFile(generated.output, 'utf8');
+	await generateChromeManifest({ configPath });
+	assert.equal(await fs.readFile(workerPath, 'utf8'), firstWorker);
+	assert.equal(await fs.readFile(generated.output, 'utf8'), firstManifest);
+	assert.equal(firstWorker, createBackgroundServiceWorker({ openPanelOnActionClick: true }));
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({
+		apps: { appId: 'com.example.chrome', webDir: './src', chrome: { sidePanel: { openPanelOnActionClick: false } } }
+	})};\n`);
+	await generateChromeManifest({ configPath });
+	assert.match(await fs.readFile(workerPath, 'utf8'), /"openPanelOnActionClick":false/);
+	await fs.writeFile(workerPath, '// application worker\n');
+	await assert.rejects(generateChromeManifest({ configPath }), /Refusing to overwrite an existing Chrome background service worker/);
+	assert.equal(await fs.readFile(workerPath, 'utf8'), '// application worker\n');
 });
