@@ -9,6 +9,7 @@ import { discoverWebManifest, mergeArtworkManifestIcons, resolveAppEntry, resolv
 import { loadArtworkConfig } from './artwork-config.mjs';
 import { resolveAppConfigPath, resolveAppPaths } from './config-path.mjs';
 import { optionalText, packageAuthorName, resolveApplicationMetadata } from './application-metadata.mjs';
+import { stageHostBootstrap } from './host-bootstrap.mjs';
 
 async function normalizeIcon(value, source) {
  if (value === undefined) return undefined;
@@ -115,7 +116,8 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
 	const appPaths = resolveAppPaths(configPath, { packageRoot: repoRoot });
 	repoRoot = appPaths.packageRoot;
 	configPath = appPaths.configPath;
- const { apps: config } = await Config.prompt({
+	const { apps: config, host: applicationHost } = await Config.prompt({
+		host: {},
   apps: {},
   'apps.appId': '',
   'apps.name': '',
@@ -167,7 +169,7 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
   }
  }
  if (source) await walk(source);
- let html, webManifest, entryPath;
+	let html, webManifest, entryPath, hostBootstrapPath;
  if (!remote) {
   const discovery = await resolveAppEntry(source, config.entry);
   const discoveryHTML = await fs.readFile(path.join(source, discovery.path), 'utf8');
@@ -200,12 +202,14 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
   await fs.mkdir(path.join(staging, '_cocreate'), { recursive: true });
   await fs.writeFile(path.join(staging, '_cocreate/apps.js'), bootstrap);
   if (!remote) {
-  const scriptPath = path.relative(path.dirname(entryPath), '_cocreate/apps.js').split(path.sep).join('/');
-  const updated = html.replace(/<head(?:\s[^>]*)?>/i, tag => tag + '\n<script data-cocreate-apps src="' + scriptPath + '"></script>');
-  await fs.writeFile(path.join(staging, entryPath), updated);
+	const scriptPath = path.relative(path.dirname(entryPath), '_cocreate/apps.js').split(path.sep).join('/');
+	const withNativeBridge = html.replace(/<head(?:\s[^>]*)?>/i, tag => tag + '\n<script data-cocreate-apps src="' + scriptPath + '"></script>');
+	const hostBootstrap = await stageHostBootstrap({ stagingRoot: staging, entryPath, html: withNativeBridge, host: applicationHost });
+	await fs.writeFile(path.join(staging, entryPath), hostBootstrap.html);
+	hostBootstrapPath = hostBootstrap.scriptPath;
   }
   const hash = createHash('sha256');
-  for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
+	for (const name of [...paths, '_cocreate/apps.js', ...(hostBootstrapPath ? [hostBootstrapPath] : [])].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
   const manifest = { appId: config.appId, name, version, description, publisher, publisherDisplayName, icon, maskableIcon: selectedArtwork.maskableIcon, ...(webManifest ? { webManifest: webManifest.path } : {}), ...(artworkInventory ? { artwork: { icons: artworkInventory.icons } } : {}), entry, protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };

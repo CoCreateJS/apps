@@ -262,6 +262,7 @@ export async function resolveChromeManifest({ configPath, cwd, packageRoot = app
 		throw new Error(`Chrome manifest host_permissions must include ${chromeConfig.origin}/* for the configured host.`);
 	return {
 		manifest,
+		applicationHost: host,
 		chromeConfig: { origin: chromeConfig.origin, sidePanel: chromeConfig.sidePanel },
 		manifestOverrides: chromeConfig.manifest,
 		source: { webRoot, entryPath: resolvedEntry.path, webManifestPath: webManifest?.path },

@@ -64,6 +64,34 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  config.entry = '../outside.html'; await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /within webDir/);
 });
+
+test('native preparation shares host bootstrap, preserving its value before the bridge and app scripts', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-host-bootstrap-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+ const web = path.join(temp, 'src'); await fs.mkdir(path.join(web, 'admin'), { recursive: true });
+ await fs.mkdir(path.join(web, 'dist'), { recursive: true });
+ const entry = '<html><head><script src="../dist/CoCreate.js"></script></head><body></body></html>\n';
+ await fs.writeFile(path.join(web, 'admin/index.html'), entry);
+ await fs.writeFile(path.join(web, 'manifest.webmanifest'), JSON.stringify({ name: 'Host fixture', icons: [] }));
+ await fs.writeFile(path.join(web, 'dist/CoCreate.js'), 'compiled distribution stays unchanged');
+ const bundlePath = path.join(temp, 'native.js'); await fs.writeFile(bundlePath, 'native bridge fixture');
+ await fs.writeFile(path.join(temp, 'package.json'), JSON.stringify({ name: 'app.host.fixture', version: '1.0.0' }));
+ const configPath = path.join(temp, 'CoCreate.config.js');
+ const host = 'wss://dev.example.test:8443';
+ await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ host, apps: { appId: 'app.host.fixture', webDir: './src', entry: 'admin/index.html' } })};\n`);
+ const prepared = await prepareApp({ configPath, repoRoot: root, bundlePath, outputDir: path.join(temp, 'prepared') });
+ const html = await fs.readFile(path.join(prepared.output, 'admin/index.html'), 'utf8');
+ assert.ok(html.indexOf('data-cocreate-host') < html.indexOf('data-cocreate-apps'));
+ assert.ok(html.indexOf('data-cocreate-apps') < html.indexOf('../dist/CoCreate.js'));
+ assert.equal(await fs.readFile(path.join(prepared.output, '_cocreate/host.js'), 'utf8'),
+  'window.CoCreateConfig = window.CoCreateConfig && typeof window.CoCreateConfig === "object" && !Array.isArray(window.CoCreateConfig) ? window.CoCreateConfig : {};\n' +
+  `window.CoCreateConfig.host = ${JSON.stringify(host)};\n`);
+ const repeated = await prepareApp({ configPath, repoRoot: root, bundlePath, outputDir: path.join(temp, 'prepared') });
+ const repeatedHTML = await fs.readFile(path.join(repeated.output, 'admin/index.html'), 'utf8');
+ assert.equal(repeatedHTML.match(/data-cocreate-host/g)?.length, 1);
+ assert.equal(await fs.readFile(path.join(repeated.output, '_cocreate/host.js'), 'utf8'), await fs.readFile(path.join(prepared.output, '_cocreate/host.js'), 'utf8'));
+ assert.equal(await fs.readFile(path.join(prepared.output, 'dist/CoCreate.js'), 'utf8'), 'compiled distribution stays unchanged');
+ assert.equal(await fs.readFile(path.join(web, 'admin/index.html'), 'utf8'), entry);
+});
 test('native bridge compilation is explicit, while preparation consumes an existing bundle', async t => {
  const packageJson = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
  assert.match(packageJson.scripts['build:native'], /webpack .*--env native=true/);
