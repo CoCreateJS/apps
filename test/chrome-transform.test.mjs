@@ -74,7 +74,7 @@ test('does not redirect missing JavaScript and reports it as a required local ex
 	}]);
 });
 
-test('reports missing origin without guessing from application paths and preserves source text', async t => {
+test('reports missing top-level host without guessing from application paths and preserves source text', async t => {
 	const staged = await makeStagedRoot(t);
 	const source = '<div src="/components/menu.html"></div><a href="/admin/">Navigate</a>';
 	const result = await transformHTMLResources(source, { documentPath: 'admin/index.html', stagedRoot: staged });
@@ -82,7 +82,7 @@ test('reports missing origin without guessing from application paths and preserv
 	assert.equal(result.rewrites.length, 0);
 	assert.deepEqual(result.unresolved, [{
 		document: 'admin/index.html', reference: '/components/menu.html', resolvedPath: 'components/menu.html',
-		reason: 'apps.chrome.origin is not configured'
+		reason: 'top-level host is not configured'
 	}]);
 });
 

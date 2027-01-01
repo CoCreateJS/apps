@@ -26,7 +26,8 @@ async function appFixture(t, { output = undefined, includeDist = true, version =
 	}
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
 	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({
-		apps: { appId: 'com.example.zip', webDir: './src', ...(output === undefined ? {} : { output }), chrome: { origin: 'https://app.example.test' } }
+		host: 'app.example.test',
+		apps: { appId: 'com.example.zip', webDir: './src', ...(output === undefined ? {} : { output }) }
 	})};\n`);
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'zip-fixture', version }));
 	return { appRoot, configPath, webRoot, js };
@@ -92,21 +93,23 @@ test('does not create an archive when preparation or archive generation fails', 
 	await assert.rejects(fs.access(destination), { code: 'ENOENT' });
 });
 
-test('Chrome doctor reports ZIP prerequisites, build paths, output and conditional origin configuration', async t => {
+test('Chrome doctor reports ZIP prerequisites, build paths, output and normalized application host', async t => {
 	const value = await appFixture(t, { output: './release-artifacts' });
 	const run = (command, args) => command === 'python3' && args.join(' ').includes('zipfile-ready')
 		? { status: 0, stdout: '3.12.3\nzipfile-ready\n', stderr: '' }
 		: { status: 127, stdout: '', stderr: '', error: { code: 'ENOENT' } };
 	const ready = collectChromeDiagnostics({
 		packageRoot, appRoot: value.appRoot, configPath: value.configPath,
-		env: {}, app: { appId: 'com.example.zip', version: '2.4.1', webDir: './src', output: './release-artifacts' }, run
+		env: {}, app: { appId: 'com.example.zip', version: '2.4.1', webDir: './src', output: './release-artifacts' },
+		applicationHost: 'wss://app.example.test:8443', run
 	});
 	assert.equal(ready.readiness, 'ready-for-zip-build');
 	assert.equal(ready.tools.pythonZip.available, true);
 	assert.equal(ready.compiledDistribution.status, 'available');
 	assert.equal(ready.archive.path, path.join(value.appRoot, 'release-artifacts/chrome/com.example.zip-2.4.1.zip'));
-	assert.equal(ready.origin.status, 'not-configured');
-	assert.match(ready.warnings[0], /apps\.chrome\.origin is optional/);
+	assert.equal(ready.origin.status, 'valid');
+	assert.equal(ready.origin.value, 'https://app.example.test:8443');
+	assert.deepEqual(ready.warnings, []);
 	const missing = collectChromeDiagnostics({
 		packageRoot, appRoot: value.appRoot,
 		env: {}, app: { appId: 'com.example.zip', version: '2.4.1', webDir: './src' },
@@ -115,6 +118,14 @@ test('Chrome doctor reports ZIP prerequisites, build paths, output and condition
 	assert.equal(missing.readiness, 'missing-prerequisites');
 	assert.equal(missing.tools.pythonZip.available, false);
 	assert.match(missing.missing.join(' '), /Python 3/);
+	assert.equal(missing.origin.status, 'not-configured');
+	assert.match(missing.warnings[0], /top-level host is not configured/);
+	const invalidHost = collectChromeDiagnostics({
+		packageRoot, appRoot: value.appRoot, env: {}, app: { appId: 'com.example.zip', version: '2.4.1', webDir: './src' },
+		applicationHost: 'ftp://app.example.test', run
+	});
+	assert.equal(invalidHost.origin.status, 'invalid');
+	assert.match(invalidHost.missing.join(' '), /configured host must be a valid hostname/);
 });
 
 test('Python ZIP tool detection accepts the Windows launcher and reports unavailable candidates', () => {

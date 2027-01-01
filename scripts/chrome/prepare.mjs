@@ -201,7 +201,7 @@ export async function prepareChromeAssets({ configPath, cwd, packageRoot: select
 			throw new Error(`Chrome staging is missing required local executable assets: ${missingExecutables.map(item => `${item.document}: ${item.reference}`).join(', ')}`);
 		}
 		if (unresolvedResources.length) {
-			throw new Error(`Chrome staging found unresolved resources${resolved.chromeConfig.origin ? '' : '; configure apps.chrome.origin'}: ${unresolvedResources.map(item => `${item.document}: ${item.reference}`).join(', ')}`);
+			throw new Error(`Chrome staging found unresolved resources${resolved.chromeConfig.origin ? '' : '; configure the top-level host in CoCreate.config.js'}: ${unresolvedResources.map(item => `${item.document}: ${item.reference}`).join(', ')}`);
 		}
 
 		let hadPrevious = false;

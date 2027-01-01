@@ -6,6 +6,7 @@ import { resolveAppPaths, resolveAppVersion, resolveAppDistributionPath } from '
 import { createIOSBuildSettings } from './ios/build-metadata.mjs';
 import { discoverWebManifest, resolveAppEntry } from './web-manifest.mjs';
 import { findPythonZipTool } from './chrome/archive.mjs';
+import { resolveChromeOrigin } from './chrome/manifest.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -291,7 +292,7 @@ export function collectIOSDiagnostics({ repoRoot = root, packageRoot = repoRoot,
 	};
 }
 
-export function collectChromeDiagnostics({ packageRoot = root, appRoot = packageRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app, run = runCommand } = {}) {
+export function collectChromeDiagnostics({ packageRoot = root, appRoot = packageRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app, applicationHost, run = runCommand } = {}) {
 	const paths = appPathsReport({ packageRoot, appRoot, configPath }, app, env, 'chrome');
 	const pythonZip = findPythonZipTool({ host, run });
 	const appIdValid = typeof app?.appId === 'string' && appIdPattern.test(app.appId);
@@ -308,21 +309,19 @@ export function collectChromeDiagnostics({ packageRoot = root, appRoot = package
 	catch { compiledDistributionStatus = 'missing'; }
 	const archivePath = appIdValid && versionValid && paths.distribution.path
 		? path.join(paths.distribution.path, `${app.appId}-${app.version}.zip`) : null;
+	let origin;
 	let originStatus = 'not-configured';
-	if (app?.chrome?.origin !== undefined) {
-		try {
-			const origin = new URL(app.chrome.origin);
-			originStatus = ['http:', 'https:'].includes(origin.protocol) && !origin.username && !origin.password &&
-				origin.pathname === '/' && !origin.search && !origin.hash ? 'valid' : 'invalid';
-		} catch { originStatus = 'invalid'; }
-	}
+	try {
+		origin = resolveChromeOrigin(applicationHost);
+		if (origin) originStatus = 'valid';
+	} catch { originStatus = 'invalid'; }
 	const missing = [
 		!appIdValid && 'a valid apps.appId is required for Chrome archive naming',
 		!versionValid && 'a Chrome-compatible application version is required for the manifest and archive name',
 		!webDirectory && 'apps.webDir is required',
 		compiledDistributionStatus !== 'available' && `compiled application distribution is ${compiledDistributionStatus}${compiledDistribution ? `: ${compiledDistribution}` : ''}`,
 		!pythonZip.available && 'Python 3.8 or newer with the standard-library zipfile module is required',
-		originStatus === 'invalid' && 'apps.chrome.origin must be a valid HTTP or HTTPS origin'
+		originStatus === 'invalid' && 'configured host must be a valid hostname or HTTP, HTTPS, WS, or WSS URL'
 	].filter(Boolean);
 	return {
 		host: { os: host, architecture },
@@ -331,12 +330,12 @@ export function collectChromeDiagnostics({ packageRoot = root, appRoot = package
 		distributionDirectory: paths.distribution.path,
 		archive: { path: archivePath, status: archivePath && fs.existsSync(archivePath) ? 'available' : 'not-created' },
 		compiledDistribution: { path: compiledDistribution, status: compiledDistributionStatus },
-		origin: { status: originStatus, value: typeof app?.chrome?.origin === 'string' ? app.chrome.origin : undefined },
+		origin: { status: originStatus, value: origin },
 		tools: { pythonZip },
 		packaging: 'Chrome Web Store-compatible ZIP; signing, publishing, and runtime validation are not performed.',
 		readiness: missing.length ? 'missing-prerequisites' : 'ready-for-zip-build',
 		warnings: originStatus === 'not-configured'
-			? ['apps.chrome.origin is optional when every referenced resource is staged; otherwise Chrome preparation will report unresolved resources.'] : [],
+			? ['The top-level host is not configured; Chrome preparation will report unresolved remote resources.'] : [],
 		missing
 	};
 }
@@ -344,7 +343,8 @@ export function collectChromeDiagnostics({ packageRoot = root, appRoot = package
 async function main() {
 	if (!tools[platform]) { console.error('Usage: node scripts/doctor.mjs android|ios|windows|chrome'); process.exit(2); }
 	const appPaths = resolveAppPaths(undefined, { packageRoot: root });
-	const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
+	const promptItems = platform === 'chrome' ? { apps: {}, host: {} } : { apps: {} };
+	const { apps, host: applicationHost } = await Config.prompt(promptItems, platform === 'chrome', false, appPaths.configPath);
 	const configuredApp = apps && typeof apps === 'object' && !Array.isArray(apps) ? apps : null;
 	let app = configuredApp;
 	let versionError;
@@ -378,7 +378,7 @@ async function main() {
 	const nameStatus = !app || app.name === undefined ? 'can-be-derived-from-local-web-manifest' : typeof app.name === 'string' && Boolean(app.name.trim()) ? 'valid' : 'invalid';
 	const metadataInvalid = [appIdStatus, versionStatus, entryStatus, nameStatus].includes('invalid');
 	const common = { target: platform, configuration: { status: !app ? 'invalid' : metadataInvalid ? 'invalid-metadata' : 'available', path: appPaths.configPath, metadata: { appId: appIdStatus, name: nameStatus, version: versionStatus, ...(versionError ? { versionError } : {}), entry: entryStatus, ...(resolvedEntry ? { resolvedEntry } : {}), ...(entryError ? { entryError } : {}) } }, packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, readOnly: true };
-	const diagnosticOptions = { packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, configPath: appPaths.configPath, app, versionError };
+	const diagnosticOptions = { packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, configPath: appPaths.configPath, app, applicationHost, versionError };
 	const platformReport = platform === 'ios' ? collectIOSDiagnostics(diagnosticOptions) : platform === 'android' ? collectAndroidDiagnostics(diagnosticOptions) : platform === 'windows' ? collectWindowsDiagnostics(diagnosticOptions) : collectChromeDiagnostics(diagnosticOptions);
 	const templateDirectory = path.join(appPaths.packageRoot, 'src/native', platform);
 	const nativeBundle = fs.existsSync(path.join(appPaths.packageRoot, 'dist/native/CoCreate-apps.native.min.js'));

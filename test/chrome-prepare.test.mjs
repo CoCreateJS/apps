@@ -15,7 +15,7 @@ function pngHeader(width, height) {
 	return header;
 }
 
-async function fixture(t, { chrome = {}, includeDist = true } = {}) {
+async function fixture(t, { chrome = {}, host = 'app.example.test', includeDist = true } = {}) {
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-prepare-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const webRoot = path.join(appRoot, 'src');
@@ -64,6 +64,7 @@ async function fixture(t, { chrome = {}, includeDist = true } = {}) {
 	}
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
 	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({
+		host,
 		apps: { appId: 'com.example.staging', webDir: './src', chrome: { manifest: extraResources, ...chrome } }
 	})};\n`);
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'chrome-staging-fixture', version: '1.2.3' }));
@@ -102,17 +103,17 @@ test('stages the generated default background wrapper and resolved panel entry',
 });
 
 test('rewrites only staged HTML resource references against configured origin and preserves source bytes', async t => {
-	const value = await fixture(t, { chrome: { origin: 'https://app.example.test' } });
+	const value = await fixture(t, { host: 'wss://app.example.test:8443' });
 	const sourcePath = path.join(value.webRoot, 'admin/index.html');
 	const sourceBefore = await fs.readFile(sourcePath, 'utf8');
 	const sourceWithResources = sourceBefore.replace('</body>', '<div src="/components/menu.html?tab=users#top"></div><div onload.src="../auth/index.html?from=admin#sign-in"></div><a href="/auth/">Navigate</a></body>');
 	await fs.writeFile(sourcePath, sourceWithResources);
 	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
 	const staged = await fs.readFile(path.join(result.output, 'admin/index.html'), 'utf8');
-	assert.match(staged, /src="https:\/\/app\.example\.test\/components\/menu\.html\?tab=users#top"/);
-	assert.match(staged, /onload\.src="https:\/\/app\.example\.test\/auth\/index\.html\?from=admin#sign-in"/);
+	assert.match(staged, /src="https:\/\/app\.example\.test:8443\/components\/menu\.html\?tab=users#top"/);
+	assert.match(staged, /onload\.src="https:\/\/app\.example\.test:8443\/auth\/index\.html\?from=admin#sign-in"/);
 	assert.match(staged, /href="\/auth\/"/);
-	assert.deepEqual(result.manifest.host_permissions, ['https://app.example.test/*']);
+	assert.deepEqual(result.manifest.host_permissions, ['https://app.example.test:8443/*']);
 	assert.deepEqual(result.htmlRewrites.map(item => item.original), [
 		'/components/menu.html?tab=users#top', '../auth/index.html?from=admin#sign-in'
 	]);

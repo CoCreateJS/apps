@@ -15,7 +15,7 @@ function pngHeader(width, height) {
 	return header;
 }
 
-async function fixture(t, { apps = {}, packageMetadata = {}, webManifest = {}, artwork = true } = {}) {
+async function fixture(t, { apps = {}, host, packageMetadata = {}, webManifest = {}, artwork = true } = {}) {
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-manifest-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const webRoot = path.join(appRoot, 'src');
@@ -33,7 +33,8 @@ async function fixture(t, { apps = {}, packageMetadata = {}, webManifest = {}, a
 		...webManifest
 	}));
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'package-application', description: 'Package description', version: '2.1.0', ...packageMetadata }));
-	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.chrome', webDir: './src', ...apps } })};\n`);
+	const configuration = { apps: { appId: 'com.example.chrome', webDir: './src', ...apps }, ...(host === undefined ? {} : { host }) };
+	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), `module.exports = ${JSON.stringify(configuration)};\n`);
 	if (artwork) {
 		const output = path.join(webRoot, 'assets/icons');
 		await fs.mkdir(output, { recursive: true });
@@ -81,12 +82,12 @@ test('generates a default MV3 manifest from resolved app metadata, entry, and co
 
 test('resolves explicit Chrome API configuration separately and recursively merges manifest overrides', async t => {
 	const { configPath } = await fixture(t, {
+		host: 'service.example.test:8443',
 		apps: {
 			name: 'Configured Application',
 			description: 'Configured description',
 			version: '3.2.1',
 			chrome: {
-				origin: 'https://service.example.test',
 				sidePanel: { openPanelOnActionClick: false },
 				manifest: {
 					name: 'Chrome Display Name',
@@ -106,11 +107,36 @@ test('resolves explicit Chrome API configuration separately and recursively merg
 	assert.deepEqual(result.manifest.action, { default_title: 'Configured Application', default_popup: 'popup.html' });
 	assert.deepEqual(result.manifest.permissions, ['storage'], 'override arrays replace defaults');
 	assert.deepEqual(result.manifest.side_panel, { default_path: 'panel/index.html' });
-	assert.deepEqual(result.manifest.host_permissions, ['https://service.example.test/*']);
+	assert.deepEqual(result.manifest.host_permissions, ['https://service.example.test:8443/*']);
 	assert.deepEqual(result.chromeConfig, {
-		origin: 'https://service.example.test',
+		origin: 'https://service.example.test:8443',
 		sidePanel: { openPanelOnActionClick: false }
 	});
+});
+
+test('normalizes protocol-independent and explicit host values for Chrome HTTP resources', async t => {
+	for (const [host, origin] of [
+		['app.example.test', 'https://app.example.test'],
+		['wss://dev.example.test:8443', 'https://dev.example.test:8443'],
+		['ws://localhost:5173', 'http://localhost:5173'],
+		['localhost:3000', 'http://localhost:3000'],
+		['127.0.0.1:8080', 'http://127.0.0.1:8080'],
+		['http://local.example.test:8081', 'http://local.example.test:8081']
+	]) {
+		const { configPath } = await fixture(t, { host });
+		const result = await resolveChromeManifest({ configPath });
+		assert.equal(result.chromeConfig.origin, origin, host);
+		assert.deepEqual(result.manifest.host_permissions, [`${origin}/*`], host);
+	}
+});
+
+test('isolates resolved host values between consuming applications', async t => {
+	const first = await fixture(t, { host: 'first.example.test' });
+	const second = await fixture(t, { host: 'second.example.test' });
+	const firstResult = await resolveChromeManifest({ configPath: first.configPath });
+	const secondResult = await resolveChromeManifest({ configPath: second.configPath });
+	assert.deepEqual(firstResult.manifest.host_permissions, ['https://first.example.test/*']);
+	assert.deepEqual(secondResult.manifest.host_permissions, ['https://second.example.test/*']);
 });
 
 test('uses package metadata when the local web manifest omits shared metadata', async t => {
@@ -123,19 +149,20 @@ test('uses package metadata when the local web manifest omits shared metadata', 
 	assert.equal(result.manifest.description, 'Package fallback');
 });
 
-test('rejects invalid Chrome origins, API settings, metadata, and manifest overrides', async t => {
-	for (const [apps, pattern] of [
-		[{ chrome: { origin: 'example.test' } }, /valid HTTP or HTTPS origin/],
-		[{ chrome: { origin: 'https://example.test/path' } }, /without credentials, path, query, or fragment/],
-		[{ chrome: { origin: 'https://example.test', manifest: { host_permissions: [] } } }, /host_permissions must include/],
-		[{ chrome: { sidePanel: { openPanelOnActionClick: 'yes' } } }, /must be a boolean/],
-		[{ version: '2.1.0-beta' }, /not valid for a Chrome extension manifest/],
-		[{ chrome: { manifest: { manifest_version: 2 } } }, /manifest_version must be 3/],
-		[{ chrome: { manifest: { name: 'x'.repeat(76) } } }, /at most 75 characters/],
-		[{ chrome: { manifest: { description: 'x'.repeat(133) } } }, /at most 132 characters/],
-		[{ chrome: { manifest: { side_panel: { default_path: '../outside.html' } } } }, /relative packaged HTML path/]
+test('rejects invalid configured hosts, API settings, metadata, and manifest overrides', async t => {
+	for (const [configuration, pattern] of [
+		[{ host: 'ftp://example.test' }, /must use HTTP, HTTPS, WS, or WSS/],
+		[{ host: 'https://example.test/path' }, /without credentials, path, query, or fragment/],
+		[{ host: 'https://example.test', apps: { chrome: { manifest: { host_permissions: [] } } } }, /host_permissions must include/],
+		[{ host: 'one.example.test,two.example.test' }, /one host for Chrome resource URLs/],
+		[{ apps: { chrome: { sidePanel: { openPanelOnActionClick: 'yes' } } } }, /must be a boolean/],
+		[{ apps: { version: '2.1.0-beta' } }, /not valid for a Chrome extension manifest/],
+		[{ apps: { chrome: { manifest: { manifest_version: 2 } } } }, /manifest_version must be 3/],
+		[{ apps: { chrome: { manifest: { name: 'x'.repeat(76) } } } }, /at most 75 characters/],
+		[{ apps: { chrome: { manifest: { description: 'x'.repeat(133) } } } }, /at most 132 characters/],
+		[{ apps: { chrome: { manifest: { side_panel: { default_path: '../outside.html' } } } } }, /relative packaged HTML path/]
 	]) {
-		const { configPath } = await fixture(t, { apps });
+		const { configPath } = await fixture(t, configuration);
 		await assert.rejects(resolveChromeManifest({ configPath }), pattern);
 	}
 });

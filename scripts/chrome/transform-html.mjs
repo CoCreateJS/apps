@@ -132,7 +132,7 @@ async function rewriteReference(value, context) {
 		return { value };
 	}
 	if (!context.origin) {
-		context.unresolved.push({ document: context.documentPath, reference, resolvedPath: resolved.path, reason: 'apps.chrome.origin is not configured' });
+		context.unresolved.push({ document: context.documentPath, reference, resolvedPath: resolved.path, reason: 'top-level host is not configured' });
 		return { value };
 	}
 	return { value: `${leading}${remoteURL(context.origin, resolved.path, suffix)}${trailing}`, remote: true, resolvedPath: resolved.path };
