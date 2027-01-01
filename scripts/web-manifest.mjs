@@ -46,6 +46,36 @@ export async function resolveWebAsset(root, from, reference, { allowMissing = fa
  return parts.join('/');
 }
 
+// Resolve one packaged launch URL against its declaring document, keeping URL
+// state separate from the decoded filesystem path used for validation.
+export async function resolveAppEntry(root, explicitEntry, webManifest) {
+	const declared = explicitEntry !== undefined;
+	const reference = declared ? explicitEntry : webManifest?.manifest?.start_url ?? 'index.html';
+	const from = declared ? 'index.html' : webManifest?.path ?? 'index.html';
+	const label = declared ? 'apps.entry' : webManifest?.manifest?.start_url !== undefined ? 'Web manifest start_url' : 'Default application entry';
+	if (typeof reference !== 'string' || !reference.trim() || /[\\\u0000-\u001f\u007f]/.test(reference))
+		throw new Error(`${label} must be a nonempty local URL path.`);
+	const url = reference.trim();
+	if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(url)) throw new Error(`${label} must be a local URL path.`);
+	if (/%(?![\da-f]{2})/i.test(url)) throw new Error(`${label} contains malformed URL encoding.`);
+	const suffixIndex = url.search(/[?#]/);
+	const pathname = suffixIndex < 0 ? url : url.slice(0, suffixIndex);
+	const suffix = suffixIndex < 0 ? '' : url.slice(suffixIndex);
+	if (!pathname) throw new Error(`${label} requires a path.`);
+	const directoryURL = pathname.endsWith('/');
+	const resourceURL = directoryURL ? pathname + 'index.html' : pathname;
+	const declaredPath = resourceURL.split(/[?#]/, 1)[0];
+	if (!['.html', '.htm'].includes(path.extname(declaredPath).toLowerCase()))
+		throw new Error(`${label} ${url}: entry resource must be an HTML file.`);
+	let relativePath;
+	try { relativePath = await resolveWebAsset(root, from, resourceURL); }
+	catch (error) {
+		throw new Error(`${label} ${url}: ${error.code === 'ENOENT' ? 'entry file does not exist.' : error.message}`);
+	}
+	const entry = relativePath.split('/').map(segment => encodeURIComponent(segment)).join('/') + suffix;
+	return { entry, path: relativePath };
+}
+
 export function selectPreparedArtwork(app, options = {}) {
  if (app?.artwork === undefined) return [];
  if (!app.artwork || typeof app.artwork !== 'object' || Array.isArray(app.artwork) || !Array.isArray(app.artwork.icons))

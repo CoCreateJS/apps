@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import Config from '@cocreate/config';
 import { mimeTypes } from '@cocreate/utils/file';
-import { discoverWebManifest, mergeArtworkManifestIcons, resolveWebAsset, selectWebArtwork } from './web-manifest.mjs';
+import { discoverWebManifest, mergeArtworkManifestIcons, resolveAppEntry, resolveWebAsset, selectWebArtwork } from './web-manifest.mjs';
 import { loadArtworkConfig } from './artwork-config.mjs';
 import { loadAppPackageMetadata, resolveAppConfigPath, resolveAppPaths, resolveAppVersion } from './config-path.mjs';
 
@@ -153,17 +153,18 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('CoCreate configuration requires an apps object.');
  if (!/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(config.appId || '')) throw new Error('App configuration requires appId.');
  const publisher = optionalText(config.publisher, 'publisher');
- if (typeof config.entry !== 'string' || !config.entry) throw new Error('App configuration requires entry.');
+ if (config.entry !== undefined && (typeof config.entry !== 'string' || !config.entry.trim())) throw new Error('App entry must be a nonempty string when configured.');
  if (config.nativeAuthorization !== undefined && (!Array.isArray(config.nativeAuthorization) || config.nativeAuthorization.some(value => typeof value !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*(?:\.[A-Za-z_$][A-Za-z0-9_$]*(?::[A-Za-z_$][A-Za-z0-9_$]*)*:)?$/.test(value)))) throw new Error('Native authorization entries must be exact type or member names with valid selector components.');
- const remote = /^https:\/\//i.test(config.entry);
- const remoteUrl = remote ? new URL(config.entry) : null;
+ const remote = typeof config.entry === 'string' && /^https:\/\//i.test(config.entry);
+ let remoteUrl;
+ try { remoteUrl = remote ? new URL(config.entry) : null; }
+ catch { throw new Error('Remote app entry must be a valid HTTPS URL.'); }
  if (remote && (remoteUrl.username || remoteUrl.password || !(config.allowedOrigins || []).includes(remoteUrl.origin))) throw new Error('Remote entry requires an explicitly allowed HTTPS origin without credentials.');
  if (!remote && typeof config.webDir !== 'string') throw new Error('Packaged entry requires webDir.');
  if (config.capabilities !== undefined && (!Array.isArray(config.capabilities) || config.capabilities.some(value => typeof value !== 'string' || !/^apps\.(android|windows|ios)$/.test(value)))) throw new Error('Capabilities must be platform execute names: apps.android, apps.windows or apps.ios.');
  if (config.allowedOrigins !== undefined && (!Array.isArray(config.allowedOrigins) || config.allowedOrigins.some(value => typeof value !== 'string' || !value || value === '*'))) throw new Error('Allowed origins must be explicit origin strings.');
 	const source = !remote || config.webDir ? await fs.realpath(path.resolve(appPaths.appRoot, config.webDir)) : null;
- const entry = remote ? remoteUrl.href : path.normalize(config.entry);
- if (!remote && (path.isAbsolute(entry) || entry === '..' || entry.startsWith('..' + path.sep))) throw new Error('App entry must stay within webDir.');
+ let entry = remote ? remoteUrl.href : undefined;
  const configuredIcon = await normalizeIcon(config.icon, source);
  bundlePath ??= path.join(repoRoot, 'dist/native/CoCreate-apps.native.min.js');
 	let bootstrap;
@@ -186,9 +187,17 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
   }
  }
  if (source) await walk(source);
- const html = remote ? null : await fs.readFile(path.join(source, entry), 'utf8');
- if (!remote && !/<head(?:\s[^>]*)?>/i.test(html)) throw new Error('App entry must contain a head element for the native bootstrap.');
- const webManifest = remote ? undefined : await discoverWebManifest(source, entry, html);
+ let html, webManifest, entryPath;
+ if (!remote) {
+  const discovery = await resolveAppEntry(source, config.entry);
+  const discoveryHTML = await fs.readFile(path.join(source, discovery.path), 'utf8');
+  webManifest = await discoverWebManifest(source, discovery.path, discoveryHTML);
+  const resolvedEntry = await resolveAppEntry(source, config.entry, webManifest);
+  entry = resolvedEntry.entry;
+  entryPath = resolvedEntry.path;
+  html = resolvedEntry.path === discovery.path ? discoveryHTML : await fs.readFile(path.join(source, resolvedEntry.path), 'utf8');
+  if (!/<head(?:\s[^>]*)?>/i.test(html)) throw new Error(`App entry ${entry} must contain a head element for the native bootstrap.`);
+ }
  const manifestName = webManifest?.manifest.name;
  const manifestDescription = webManifest?.manifest.description;
  const needsPackageMetadata = config.version === undefined ||
@@ -226,15 +235,15 @@ export async function prepareApp({ configPath, repoRoot, bundlePath, outputDir }
   await fs.mkdir(path.join(staging, '_cocreate'), { recursive: true });
   await fs.writeFile(path.join(staging, '_cocreate/apps.js'), bootstrap);
   if (!remote) {
-  const scriptPath = path.relative(path.dirname(entry), '_cocreate/apps.js').split(path.sep).join('/');
+  const scriptPath = path.relative(path.dirname(entryPath), '_cocreate/apps.js').split(path.sep).join('/');
   const updated = html.replace(/<head(?:\s[^>]*)?>/i, tag => tag + '\n<script data-cocreate-apps src="' + scriptPath + '"></script>');
-  await fs.writeFile(path.join(staging, entry), updated);
+  await fs.writeFile(path.join(staging, entryPath), updated);
   }
   const hash = createHash('sha256');
   for (const name of [...paths, '_cocreate/apps.js'].sort()) hash.update(name.split(path.sep).join('/') + '\0').update(await fs.readFile(path.join(staging, name)));
   let revision = null;
   try { revision = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
-  const manifest = { appId: config.appId, name, version, description, publisher, publisherDisplayName, icon, maskableIcon: selectedArtwork.maskableIcon, ...(webManifest ? { webManifest: webManifest.path } : {}), ...(artworkInventory ? { artwork: { icons: artworkInventory.icons } } : {}), entry: remote ? entry : entry.split(path.sep).join('/'), protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
+  const manifest = { appId: config.appId, name, version, description, publisher, publisherDisplayName, icon, maskableIcon: selectedArtwork.maskableIcon, ...(webManifest ? { webManifest: webManifest.path } : {}), ...(artworkInventory ? { artwork: { icons: artworkInventory.icons } } : {}), entry, protocolVersion: 1, capabilities: config.capabilities || [], nativeAuthorization: config.nativeAuthorization || [], allowedOrigins: config.allowedOrigins || [], mimeTypes, revision, assetsSha256: hash.digest('hex') };
   await fs.writeFile(path.join(staging, 'app.json'), JSON.stringify(manifest, null, 2) + '\n');
   await fs.rm(output, { recursive: true, force: true });
   await fs.rename(staging, output);

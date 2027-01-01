@@ -4,6 +4,7 @@ import path from 'node:path';
 import Config from '@cocreate/config';
 import { resolveAppPaths, resolveAppVersion, resolveAppDistributionPath } from './config-path.mjs';
 import { createIOSBuildSettings } from './ios/build-metadata.mjs';
+import { discoverWebManifest, resolveAppEntry } from './web-manifest.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -301,10 +302,30 @@ async function main() {
 	}
 	const appIdStatus = !app || app.appId === undefined ? 'missing' : appIdPattern.test(app.appId) ? 'valid' : 'invalid';
 	const versionStatus = !configuredApp ? 'missing' : versionError ? 'invalid' : configuredApp.version === undefined ? 'can-be-derived-from-package-json' : 'valid';
-	const entryStatus = !app || app.entry === undefined ? 'missing' : typeof app.entry === 'string' && Boolean(app.entry.trim()) ? 'valid' : 'invalid';
+	let resolvedEntry, entryError;
+	let entryStatus = !app ? 'missing' : 'valid';
+	if (app) {
+		if (app.entry !== undefined && (typeof app.entry !== 'string' || !app.entry.trim())) entryStatus = 'invalid';
+		else if (typeof app.entry === 'string' && /^https:\/\//i.test(app.entry)) resolvedEntry = app.entry;
+		else if (typeof app.webDir !== 'string' || !app.webDir.trim()) {
+			entryStatus = app.entry === undefined ? 'invalid' : 'valid';
+			if (app.entry === undefined) entryError = 'apps.webDir is required to derive a packaged entry.';
+		} else {
+			try {
+				const webRoot = await fs.promises.realpath(path.resolve(appPaths.appRoot, app.webDir));
+				const discovery = await resolveAppEntry(webRoot, app.entry);
+				const discoveryHTML = await fs.promises.readFile(path.join(webRoot, discovery.path), 'utf8');
+				const webManifest = await discoverWebManifest(webRoot, discovery.path, discoveryHTML);
+				resolvedEntry = (await resolveAppEntry(webRoot, app.entry, webManifest)).entry;
+			} catch (error) {
+				entryStatus = 'invalid';
+				entryError = error.message;
+			}
+		}
+	}
 	const nameStatus = !app || app.name === undefined ? 'can-be-derived-from-local-web-manifest' : typeof app.name === 'string' && Boolean(app.name.trim()) ? 'valid' : 'invalid';
 	const metadataInvalid = [appIdStatus, versionStatus, entryStatus, nameStatus].includes('invalid');
-	const common = { target: platform, configuration: { status: !app ? 'invalid' : metadataInvalid ? 'invalid-metadata' : 'available', path: appPaths.configPath, metadata: { appId: appIdStatus, name: nameStatus, version: versionStatus, ...(versionError ? { versionError } : {}), entry: entryStatus } }, packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, readOnly: true };
+	const common = { target: platform, configuration: { status: !app ? 'invalid' : metadataInvalid ? 'invalid-metadata' : 'available', path: appPaths.configPath, metadata: { appId: appIdStatus, name: nameStatus, version: versionStatus, ...(versionError ? { versionError } : {}), entry: entryStatus, ...(resolvedEntry ? { resolvedEntry } : {}), ...(entryError ? { entryError } : {}) } }, packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, readOnly: true };
 	const diagnosticOptions = { packageRoot: appPaths.packageRoot, appRoot: appPaths.appRoot, configPath: appPaths.configPath, app, versionError };
 	const platformReport = platform === 'ios' ? collectIOSDiagnostics(diagnosticOptions) : platform === 'android' ? collectAndroidDiagnostics(diagnosticOptions) : collectWindowsDiagnostics(diagnosticOptions);
 	const templateDirectory = path.join(appPaths.packageRoot, 'src/native', platform);
