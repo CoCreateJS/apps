@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { prepareChromeAssets } from '../scripts/chrome/prepare.mjs';
+
+function pngHeader(width, height) {
+	const header = Buffer.alloc(33);
+	Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(header);
+	header.writeUInt32BE(13, 8);
+	header.write('IHDR', 12, 'ascii');
+	header.writeUInt32BE(width, 16);
+	header.writeUInt32BE(height, 20);
+	return header;
+}
+
+async function fixture(t, { chrome = {}, includeDist = true } = {}) {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-prepare-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const webRoot = path.join(appRoot, 'src');
+	await fs.mkdir(path.join(webRoot, 'admin'), { recursive: true });
+	await fs.mkdir(path.join(webRoot, 'assets/icons'), { recursive: true });
+	const entry = Buffer.from('<html><head><link rel="manifest" href="/manifest.webmanifest"></head><body><script src="/dist/main.js"></script></body></html>\n');
+	await fs.writeFile(path.join(webRoot, 'admin/index.html'), entry);
+	await fs.writeFile(path.join(webRoot, 'index.html'), '<html><head><link rel="manifest" href="/manifest.webmanifest"></head><body>wrong entry</body></html>');
+	await fs.writeFile(path.join(webRoot, 'manifest.webmanifest'), JSON.stringify({
+		name: 'Chrome Staging Fixture', description: 'Selective staging test', start_url: '/admin/index.html',
+		icons: [{ src: '/assets/icons/16x16.png', sizes: '16x16', type: 'image/png', purpose: 'any' }]
+	}));
+	await fs.writeFile(path.join(webRoot, 'assets/icons/16x16.png'), pngHeader(16, 16));
+	await fs.writeFile(path.join(webRoot, 'unrelated.js'), 'must not be copied');
+	const distribution = new Map([
+		['main.js', Buffer.from('window.main = true;\n')],
+		['chunks/lazy.js', Buffer.from('window.lazy = true;\n')],
+		['assets/fonts.woff2', Buffer.from([0, 1, 2, 255])]
+	]);
+	if (includeDist) for (const [relative, bytes] of distribution) {
+		const target = path.join(webRoot, 'dist', relative);
+		await fs.mkdir(path.dirname(target), { recursive: true });
+		await fs.writeFile(target, bytes);
+	}
+	const extraResources = {
+		background: { service_worker: 'extension/worker.js', type: 'module' },
+		side_panel: { default_path: 'panels/side.html' },
+		action: { default_popup: 'popup/index.html' },
+		options_page: 'settings/index.html',
+		content_scripts: [{ matches: ['https://example.test/*'], js: ['content/start.js'], css: ['content/style.css'] }],
+		web_accessible_resources: [{ resources: ['exposed/*'], matches: ['https://example.test/*'] }]
+	};
+	for (const [relative, contents] of Object.entries({
+		'extension/worker.js': 'self.workerOwned = true;\n',
+		'panels/side.html': '<html><body>Panel</body></html>\n',
+		'popup/index.html': '<html><body>Popup</body></html>\n',
+		'settings/index.html': '<html><body>Settings</body></html>\n',
+		'content/start.js': 'void 0;\n',
+		'content/style.css': 'body { color: blue; }\n',
+		'exposed/asset-a.svg': '<svg/>\n',
+		'exposed/nested/asset-b.json': '{}\n'
+	})) {
+		const target = path.join(webRoot, relative);
+		await fs.mkdir(path.dirname(target), { recursive: true });
+		await fs.writeFile(target, contents);
+	}
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({
+		apps: { appId: 'com.example.staging', webDir: './src', chrome: { manifest: extraResources, ...chrome } }
+	})};\n`);
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'chrome-staging-fixture', version: '1.2.3' }));
+	return { appRoot, webRoot, configPath, entry, distribution };
+}
+
+test('resolves config from invoking CWD and selectively stages nested entry, full dist, artwork, and local manifest resources', async t => {
+	const value = await fixture(t);
+	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
+	assert.equal(result.output, path.join(value.appRoot, 'build/com.example.staging/chrome'));
+	assert.equal(result.manifest.side_panel.default_path, 'panels/side.html');
+	assert.deepEqual(await fs.readFile(path.join(result.output, 'admin/index.html')), value.entry);
+	for (const [relative, bytes] of value.distribution)
+		assert.deepEqual(await fs.readFile(path.join(result.output, 'dist', relative)), bytes, relative);
+	for (const relative of ['assets/icons/16x16.png', 'extension/worker.js', 'panels/side.html', 'popup/index.html',
+		'settings/index.html', 'content/start.js', 'content/style.css', 'exposed/asset-a.svg', 'exposed/nested/asset-b.json'])
+		assert.equal((await fs.stat(path.join(result.output, relative))).isFile(), true, relative);
+	assert.equal(await fs.readFile(path.join(result.output, 'extension/worker.js'), 'utf8'), 'self.workerOwned = true;\n');
+	assert.match(await fs.readFile(path.join(result.output, 'manifest.json'), 'utf8'), /"service_worker": "extension\/worker.js"/);
+	assert.doesNotMatch(await fs.readFile(path.join(result.output, 'admin/index.html'), 'utf8'), /data-cocreate-apps|_cocreate\/apps\.js/);
+	await assert.rejects(fs.access(path.join(result.output, 'unrelated.js')), { code: 'ENOENT' });
+	assert.equal((await fs.readFile(path.join(value.webRoot, 'admin/index.html'))).equals(value.entry), true);
+	assert.equal(result.files, 15);
+});
+
+test('stages the generated default background wrapper and resolved panel entry', async t => {
+	const value = await fixture(t, { chrome: { manifest: {} } });
+	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
+	assert.equal(result.manifest.side_panel.default_path, 'admin/index.html');
+	assert.equal(result.manifest.background.service_worker, '_cocreate/chrome/service-worker.js');
+	const worker = await fs.readFile(path.join(result.output, result.manifest.background.service_worker), 'utf8');
+	assert.match(worker, /"openPanelOnActionClick":true/);
+	assert.match(worker, /chrome\.runtime\.onInstalled/);
+	assert.match(worker, /chrome\.runtime\.onStartup/);
+	assert.equal((await fs.stat(path.join(result.output, 'admin/index.html'))).isFile(), true);
+});
+
+test('repeated staging removes stale assets and preserves byte-identical distribution output', async t => {
+	const value = await fixture(t);
+	const first = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
+	const distBefore = await fs.readFile(path.join(first.output, 'dist/chunks/lazy.js'));
+	await fs.writeFile(path.join(first.output, 'obsolete-generated.js'), 'stale');
+	const second = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
+	assert.deepEqual(await fs.readFile(path.join(second.output, 'dist/chunks/lazy.js')), distBefore);
+	await assert.rejects(fs.access(path.join(second.output, 'obsolete-generated.js')), { code: 'ENOENT' });
+	assert.equal(second.files, first.files);
+});
+
+test('fails for missing required distribution and refuses output under webDir', async t => {
+	const missing = await fixture(t, { includeDist: false });
+	await assert.rejects(prepareChromeAssets({ cwd: missing.appRoot, packageRoot: process.cwd() }), /Required application distribution directory is missing/);
+	const value = await fixture(t);
+	await assert.rejects(prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd(), outputDir: './src/generated' }), /outside webDir/);
+});
+
+test('rejects escaping manifest resources and symlinked distribution contents', async t => {
+	const unsafe = await fixture(t, { chrome: { manifest: { action: { default_popup: '../outside.html' } } } });
+	await assert.rejects(prepareChromeAssets({ cwd: unsafe.appRoot, packageRoot: process.cwd() }), /relative packaged HTML path/);
+	const linked = await fixture(t);
+	await fs.symlink(path.join(linked.webRoot, 'dist/main.js'), path.join(linked.webRoot, 'dist/chunks/linked.js'));
+	await assert.rejects(prepareChromeAssets({ cwd: linked.appRoot, packageRoot: process.cwd() }), /must not contain symlinks/);
+});
+
+test('fails when explicitly configured required local manifest resources are missing', async t => {
+	const value = await fixture(t);
+	await fs.rm(path.join(value.webRoot, 'extension/worker.js'));
+	await assert.rejects(prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() }), /ENOENT|no such file/i);
+});

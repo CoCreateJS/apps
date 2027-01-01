@@ -31,6 +31,7 @@
     "apps:windows:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Package",
     "apps:windows:build:debug": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/windows/build.ps1 -Action Run -Configuration Debug",
     "apps:chrome:manifest": "node scripts/chrome/manifest.mjs",
+    "apps:chrome:prepare": "node scripts/chrome/prepare.mjs",
     "test": "node --test test/*.test.mjs",
     "build:native": "webpack --mode=production --config webpack.config.js --env native=true",
     "prepack": "npm run build:native",
