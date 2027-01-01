@@ -252,7 +252,7 @@ export async function resolveChromeManifest({ configPath, cwd, packageRoot = app
 		chromeConfig: { origin: chromeConfig.origin, sidePanel: chromeConfig.sidePanel },
 		manifestOverrides: chromeConfig.manifest,
 		source: { webRoot, entryPath: resolvedEntry.path, webManifestPath: webManifest?.path },
-		app: { appId: config.appId, entry: resolvedEntry.entry, ...metadata },
+		app: { appId: config.appId, entry: resolvedEntry.entry, output: config.output, ...metadata },
 		appPaths
 	};
 }

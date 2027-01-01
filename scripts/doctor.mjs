@@ -5,6 +5,7 @@ import Config from '@cocreate/config';
 import { resolveAppPaths, resolveAppVersion, resolveAppDistributionPath } from './config-path.mjs';
 import { createIOSBuildSettings } from './ios/build-metadata.mjs';
 import { discoverWebManifest, resolveAppEntry } from './web-manifest.mjs';
+import { findPythonZipTool } from './chrome/archive.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -290,16 +291,53 @@ export function collectIOSDiagnostics({ repoRoot = root, packageRoot = repoRoot,
 	};
 }
 
-export function collectChromeDiagnostics({ packageRoot = root, appRoot = packageRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app } = {}) {
+export function collectChromeDiagnostics({ packageRoot = root, appRoot = packageRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app, run = runCommand } = {}) {
 	const paths = appPathsReport({ packageRoot, appRoot, configPath }, app, env, 'chrome');
+	const pythonZip = findPythonZipTool({ host, run });
+	const appIdValid = typeof app?.appId === 'string' && appIdPattern.test(app.appId);
+	const versionSegments = typeof app?.version === 'string' ? app.version.split('.') : [];
+	const versionParts = versionSegments.map(Number);
+	const versionValid = versionSegments.length >= 1 && versionSegments.length <= 4 &&
+		versionSegments.every(segment => /^(?:0|[1-9]\d*)$/.test(segment)) &&
+		versionParts.every(value => value <= 65535) && versionParts.some(value => value > 0);
+	const webDirectory = typeof app?.webDir === 'string' && app.webDir.trim()
+		? path.resolve(appRoot, app.webDir) : null;
+	const compiledDistribution = webDirectory ? path.join(webDirectory, 'dist') : null;
+	let compiledDistributionStatus = 'unavailable';
+	try { compiledDistributionStatus = fs.statSync(compiledDistribution).isDirectory() ? 'available' : 'invalid'; }
+	catch { compiledDistributionStatus = 'missing'; }
+	const archivePath = appIdValid && versionValid && paths.distribution.path
+		? path.join(paths.distribution.path, `${app.appId}-${app.version}.zip`) : null;
+	let originStatus = 'not-configured';
+	if (app?.chrome?.origin !== undefined) {
+		try {
+			const origin = new URL(app.chrome.origin);
+			originStatus = ['http:', 'https:'].includes(origin.protocol) && !origin.username && !origin.password &&
+				origin.pathname === '/' && !origin.search && !origin.hash ? 'valid' : 'invalid';
+		} catch { originStatus = 'invalid'; }
+	}
+	const missing = [
+		!appIdValid && 'a valid apps.appId is required for Chrome archive naming',
+		!versionValid && 'a Chrome-compatible application version is required for the manifest and archive name',
+		!webDirectory && 'apps.webDir is required',
+		compiledDistributionStatus !== 'available' && `compiled application distribution is ${compiledDistributionStatus}${compiledDistribution ? `: ${compiledDistribution}` : ''}`,
+		!pythonZip.available && 'Python 3.8 or newer with the standard-library zipfile module is required',
+		originStatus === 'invalid' && 'apps.chrome.origin must be a valid HTTP or HTTPS origin'
+	].filter(Boolean);
 	return {
 		host: { os: host, architecture },
 		paths,
 		buildWorkspace: paths.buildWorkspace.path,
 		distributionDirectory: paths.distribution.path,
-		tools: {},
-		readiness: 'not-implemented',
-		missing: ['Chrome extension packaging is not implemented yet.']
+		archive: { path: archivePath, status: archivePath && fs.existsSync(archivePath) ? 'available' : 'not-created' },
+		compiledDistribution: { path: compiledDistribution, status: compiledDistributionStatus },
+		origin: { status: originStatus, value: typeof app?.chrome?.origin === 'string' ? app.chrome.origin : undefined },
+		tools: { pythonZip },
+		packaging: 'Chrome Web Store-compatible ZIP; signing, publishing, and runtime validation are not performed.',
+		readiness: missing.length ? 'missing-prerequisites' : 'ready-for-zip-build',
+		warnings: originStatus === 'not-configured'
+			? ['apps.chrome.origin is optional when every referenced resource is staged; otherwise Chrome preparation will report unresolved resources.'] : [],
+		missing
 	};
 }
 
@@ -345,7 +383,7 @@ async function main() {
 	const templateDirectory = path.join(appPaths.packageRoot, 'src/native', platform);
 	const nativeBundle = fs.existsSync(path.join(appPaths.packageRoot, 'dist/native/CoCreate-apps.native.min.js'));
 	const toolResults = platformReport.tools;
-	const toolsReport = platform === 'chrome' ? {} : platform === 'ios' ? { xcodebuild: toolResults.xcode.available ? toolResults.xcode.version : toolResults.xcode.error } :
+	const toolsReport = platform === 'chrome' ? { pythonZip: toolResults.pythonZip.available ? toolResults.pythonZip.version : toolResults.pythonZip.error } : platform === 'ios' ? { xcodebuild: toolResults.xcode.available ? toolResults.xcode.version : toolResults.xcode.error } :
 		platform === 'android' ? { java: toolResults.java.output.split('\n')[0], adb: toolResults.adb.output.split('\n')[0] } :
 		{ dotnet: toolResults.dotnet.output.split('\n')[0], winapp: toolResults.winapp.output.split('\n')[0] };
 	const report = {
@@ -355,7 +393,7 @@ async function main() {
 		appConfiguration: Boolean(app),
 		tools: toolsReport,
 		...(platform === 'chrome' ? {} : { projectPresent: platformReport.package.templateStatus === 'available' }),
-		signing: platformReport.signing || (platform === 'chrome' ? 'Not applicable; Chrome extension packaging is not implemented.' : 'Not inspected; configure on the platform build host.'),
+		signing: platformReport.signing || (platform === 'chrome' ? 'Not applicable; the generated ZIP is unsigned.' : 'Not inspected; configure on the platform build host.'),
 		[platform]: platformReport
 	};
 	console.log(JSON.stringify(report, null, 2));

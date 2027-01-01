@@ -40,7 +40,8 @@
     "apps:android:doctor": "node scripts/doctor.mjs android",
     "apps:ios:doctor": "node scripts/doctor.mjs ios",
     "apps:windows:doctor": "node scripts/doctor.mjs windows",
-    "apps:chrome:doctor": "node scripts/doctor.mjs chrome"
+    "apps:chrome:doctor": "node scripts/doctor.mjs chrome",
+    "apps:chrome:build": "node scripts/chrome/build.mjs"
   },
   "repository": {
     "type": "git",

@@ -39,12 +39,8 @@ if (action === 'setup' && extra.length) fail('Setup accepts exactly one platform
 if (action === 'build' && extra.length && !iosBuildArgs) fail('Build accepts exactly one platform target; only iOS also accepts a destination and configuration.');
 
 const configPath = resolveAppConfigPath(requestedConfig);
-if (target === 'chrome' && action === 'build') {
-	console.error('Chrome extension packaging is not implemented yet.');
-	process.exit(1);
-}
 if (target === 'chrome' && action === 'setup') {
-	console.log('Chrome requires no native SDK setup; extension packaging is not implemented yet.');
+	console.log('Chrome requires no native SDK setup.');
 	process.exit(0);
 }
 const selected = target ? [target] : platforms;

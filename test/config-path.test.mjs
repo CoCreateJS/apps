@@ -279,17 +279,20 @@ test('build rejects a missing, unknown, or multiple platform target', async t =>
 	assert.match(result.stderr, /exactly one platform target/);
 });
 
-test('Chrome build selection discovers the app configuration and reports unimplemented packaging', async t => {
+test('Chrome build selection discovers the app configuration and dispatches the Chrome build script', async t => {
 	const temp = await fixture(t, 'chrome build');
 	const configPath = path.join(temp, 'CoCreate.config.js');
 	await fs.writeFile(configPath, 'module.exports = { apps: { appId: "com.example.chrome" } };\n');
-	const result = spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), 'build', 'chrome'], {
+	const capture = path.join(temp, 'chrome dispatch.json');
+	const fakeNpm = path.join(temp, 'mock npm.mjs');
+	await fs.writeFile(fakeNpm, `import fs from 'node:fs'; fs.writeFileSync(process.env.DISPATCH_CAPTURE, JSON.stringify(process.argv.slice(2)));\n`);
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/platform.mjs'), 'build', 'chrome', '--config', configPath], {
 		cwd: temp,
-		env: { ...process.env, INIT_CWD: temp, npm_execpath: path.join(temp, 'unused npm') },
+		env: { ...process.env, INIT_CWD: temp, npm_execpath: fakeNpm, DISPATCH_CAPTURE: capture },
 		encoding: 'utf8'
 	});
-	assert.equal(result.status, 1);
-	assert.match(result.stderr, /Chrome extension packaging is not implemented yet/);
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(JSON.parse(await fs.readFile(capture, 'utf8')), ['run', 'apps:chrome:build']);
 });
 
 test('doctor without a target reports every platform and targeted doctor reports one', async t => {
