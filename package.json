@@ -65,7 +65,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@cocreate/config": "^3.0.2",
+    "@cocreate/config": "^3.1.0",
     "@cocreate/utils": "^3.2.0"
   },
   "devDependencies": {
