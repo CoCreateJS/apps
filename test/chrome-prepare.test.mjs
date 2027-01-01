@@ -137,7 +137,7 @@ test('rejects generated icons that conflict with existing compiled distribution 
 	await assert.rejects(fs.access(path.join(value.appRoot, 'build/com.example.staging/chrome')), { code: 'ENOENT' });
 });
 
-test('rewrites only staged HTML resource references against configured origin and preserves source bytes', async t => {
+test('preserves staged HTML resource URLs and attributes while host permissions use configured host', async t => {
 	const value = await fixture(t, { host: 'wss://app.example.test:8443' });
 	const sourcePath = path.join(value.webRoot, 'admin/index.html');
 	const sourceBefore = await fs.readFile(sourcePath, 'utf8');
@@ -145,13 +145,12 @@ test('rewrites only staged HTML resource references against configured origin an
 	await fs.writeFile(sourcePath, sourceWithResources);
 	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
 	const staged = await fs.readFile(path.join(result.output, 'admin/index.html'), 'utf8');
-	assert.match(staged, /src="https:\/\/app\.example\.test:8443\/components\/menu\.html\?tab=users#top"/);
-	assert.match(staged, /onload\.src="https:\/\/app\.example\.test:8443\/auth\/index\.html\?from=admin#sign-in"/);
+	assert.match(staged, /src="\/components\/menu\.html\?tab=users#top"/);
+	assert.match(staged, /onload\.src="\.\.\/auth\/index\.html\?from=admin#sign-in"/);
 	assert.match(staged, /href="\/auth\/"/);
 	assert.deepEqual(result.manifest.host_permissions, ['https://app.example.test:8443/*']);
-	assert.deepEqual(result.htmlRewrites.map(item => item.original), [
-		'/components/menu.html?tab=users#top', '../auth/index.html?from=admin#sign-in'
-	]);
+	assert.equal(result.htmlRewrites, undefined);
+	assert.equal(staged.includes('https://app.example.test:8443/components/menu.html'), false);
 	assert.equal(await fs.readFile(sourcePath, 'utf8'), sourceWithResources);
 });
 
