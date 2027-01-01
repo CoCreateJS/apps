@@ -233,11 +233,18 @@ test('all platform doctors report apps.output while preserving platform-specific
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-configured-dist-doctor-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const configured = { ...app, output: '../releases' };
+	const chromeRun = successfulTools({
+		'python3 -c import sys, zipfile; print(sys.version.split()[0]); print("zipfile-ready")': {
+			status: 0,
+			stdout: '3.12.3\nzipfile-ready',
+			stderr: ''
+		}
+	});
 	const reports = [
 		collectAndroidDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
 		collectWindowsDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
 		collectIOSDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
-		collectChromeDiagnostics({ appRoot, app: configured, host: 'linux' })
+		collectChromeDiagnostics({ appRoot, app: configured, host: 'linux', run: chromeRun })
 	];
 	for (const [index, platform] of ['android', 'windows', 'ios', 'chrome'].entries()) {
 		const expected = path.join(path.dirname(appRoot), 'releases', platform);
@@ -245,9 +252,11 @@ test('all platform doctors report apps.output while preserving platform-specific
 		assert.equal(reports[index].distributionDirectory, expected);
 		assert.equal(fsSync.existsSync(expected), false, 'doctor must not create configured output paths');
 	}
-	assert.equal(reports[3].readiness, 'not-implemented');
-	assert.deepEqual(reports[3].tools, {});
-	assert.match(reports[3].missing[0], /Chrome extension packaging is not implemented yet/);
+	assert.equal(reports[3].readiness, 'missing-prerequisites');
+	assert.equal(reports[3].tools.pythonZip.available, true);
+	assert.equal(reports[3].tools.pythonZip.version, '3.12.3');
+	assert.ok(reports[3].missing.includes('apps.webDir is required'));
+	assert.ok(reports[3].missing.some(item => item.startsWith('compiled application distribution is missing')));
 	const override = path.join(appRoot, 'release override');
 	const report = collectWindowsDiagnostics({ appRoot, app: configured, host: 'linux', env: { COCREATE_WINDOWS_DIST_DIR: override }, run: successfulTools() });
 	assert.equal(report.distributionDirectory, override);
