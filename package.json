@@ -58,8 +58,6 @@
     "src/",
     "scripts/",
     "docs/",
-    "demo/",
-    "CoCreate.config.js",
     "asset-generation.md",
     "webpack.config.js",
     "dist/native/CoCreate-apps.native.min.js",

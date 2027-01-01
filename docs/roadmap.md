@@ -6,7 +6,7 @@ The shared JavaScript API, prepared-asset pipeline, platform transports, native 
 
 - Run Android runtime checks for the latest accepted revision on API 23 and a current Android target.
 - Build and exercise the Windows WinUI/WebView2 host on a Windows system; portable evaluator tests are not host certification.
-- Complete iOS simulator/runtime validation. Portable Swift/Foundation validation is not WKWebView certification, and the demo's iOS platform build remains disabled.
+- Complete iOS simulator/runtime validation. Portable Swift/Foundation validation is not WKWebView certification, and iOS platform builds remain disabled for this validation scope.
 - Validate the shared entry and integrations in real browsers, in addition to Node-based regression coverage.
 
 ## Deferred evaluator and native capabilities

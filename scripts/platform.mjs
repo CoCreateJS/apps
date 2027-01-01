@@ -38,7 +38,7 @@ if (action === 'doctor' && extra.length) fail('Doctor accepts at most one platfo
 if (action === 'setup' && extra.length) fail('Setup accepts exactly one platform target.');
 if (action === 'build' && extra.length && !iosBuildArgs) fail('Build accepts exactly one platform target; only iOS also accepts a destination and configuration.');
 
-const configPath = resolveAppConfigPath(requestedConfig, { repoRoot: root });
+const configPath = resolveAppConfigPath(requestedConfig);
 const selected = target ? [target] : platforms;
 const npm = process.env.npm_execpath;
 if (!npm) {

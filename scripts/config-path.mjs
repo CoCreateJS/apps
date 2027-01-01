@@ -36,13 +36,11 @@ export function resolveConfigPath(configPath, {
 	throw new Error(`${label} was not found in the invoking application directory: ${invocationConfig}`);
 }
 
-export function resolveAppConfigPath(configPath, { packageRoot, repoRoot, cwd = process.env.INIT_CWD || process.cwd() } = {}) {
-	const appsPackageRoot = path.resolve(packageRoot ?? repoRoot ?? defaultPackageRoot);
+export function resolveAppConfigPath(configPath, { cwd = process.env.INIT_CWD || process.cwd() } = {}) {
  return resolveConfigPath(configPath, {
   cwd,
   configName: 'CoCreate.config.js',
   environmentVariable: 'COCREATE_APPS_CONFIG',
-  fallbackPath: path.join(appsPackageRoot, 'CoCreate.config.js'),
   label: 'Application configuration'
  });
 }

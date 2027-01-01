@@ -53,4 +53,4 @@ The web application supplies artwork and its web manifest. Platform packaging se
 
 The Apps Node suite has 109 passing tests at the PAR05.1.2 checkpoint. That verifies portable JavaScript bridge behavior, tests, and preparation; it is not real-browser validation. Portable Windows evaluator tests do not certify a WinUI host, and portable Swift/Foundation tests do not certify Apple-native runtime behavior. Android runtime validation remains outstanding for the latest accepted revision.
 
-The demo keeps iOS platform builds disabled. iOS `$main`, native constructors, and native completion callbacks remain deferred. No full cross-platform production certification is claimed. See [the public API](../README.md), [review status](review.md), and [roadmap](roadmap.md).
+The current validation scope keeps iOS platform builds disabled. iOS `$main`, native constructors, and native completion callbacks remain deferred. No full cross-platform production certification is claimed. See [the public API](../README.md), [review status](review.md), and [roadmap](roadmap.md).

@@ -8,8 +8,6 @@ Artwork belongs to the consuming application. Supply a square (1:1), transparent
 
 The generator assumes this contract. It does not inspect alpha bounds, trim padding, optically center, optimize small artwork or apply artwork-specific scaling to compensate for the source. It does not fetch a master or create placeholders. Keep the master in the application, outside the web directory when it should not ship with the app.
 
-The Apps demo web directory is `demo/`. Its configuration expects the consuming app to provide `demo/master.png`; that master is intentionally not stored in this package. The demo artwork configuration writes generated resources under `demo/assets/images/icons/`.
-
 Artwork generation is separate from application preparation and native packaging. Generation makes PNG files from the supplied master. Preparation and native tooling later select and copy available resources without resizing or transforming them. Screenshots must show the actual application.
 
 ## Artwork configuration
@@ -54,7 +52,7 @@ export default {
 
 The loader accepts JavaScript modules with a default export, a named object export called `config`, or a CommonJS `module.exports` object. An explicit JSON configuration remains supported. JSON compatibility is useful for existing applications and does not change the default filename convention.
 
-The complete 70-resource demo inventory is in [`demo/CoCreate.icons.js`](demo/CoCreate.icons.js). Its paths resolve to `demo/master.png` and `demo/assets/images/icons/` from the package root. The demo has a colocated [`CoCreate.config.js`](demo/CoCreate.config.js), with `webDir: "./"` relative to that app root.
+The Apps regression suite preserves a 70-declaration inventory in `test/fixtures/artwork-inventory.json`. That repository-only fixture covers platform metadata and selection behavior; it is not an application configuration or an artwork source for consuming applications.
 
 ## Generate artwork
 
@@ -86,7 +84,7 @@ Explicit JSON configuration remains available:
 npm run apps -- generate icons --config ./icons.json
 ```
 
-The CLI also accepts `--config <path>`. In this repository, the demo example can be generated with `node bin/cocreate-apps.mjs generate icons ./demo/CoCreate.icons.js` from the package root. The standalone generator remains available as `node scripts/generate-assets.mjs ./demo/CoCreate.icons.js`; it accepts an optional configuration path.
+The CLI also accepts `--config <path>`. The standalone generator remains available as `node scripts/generate-assets.mjs [<config-path>]`; it accepts an optional configuration path and discovers the invoking application's `CoCreate.icons.js` when omitted.
 
 The source master must already exist. Every resource renders directly from that master; the generator does not edit it or use a previously generated resource as input. It does not produce ICO files, app screenshots, promotional graphics, alternate masters or platform-specific redesigns.
 
@@ -180,7 +178,7 @@ Sources: [Xcode AppIcon](https://developer.apple.com/documentation/xcode/configu
 
 ## Windows desktop MSIX
 
-Current WinUI 3 host targets Windows 11 (10.0.26100). Required canonical inputs: `44x44.png` → Square44x44Logo, `150x150.png` → Square150x150Logo, `50x50.png` → StoreLogo. Optional StoreLogo scales: `63x63.png`, `75x75.png`, `100x100.png`, `200x200.png`. Windows consumes these seven exact-size resources; it does not package all 53 Windows-specific declarations in the demo inventory. These are current staging requirements, not certification guarantees.
+Current WinUI 3 host targets Windows 11 (10.0.26100). Required canonical inputs: `44x44.png` → Square44x44Logo, `150x150.png` → Square150x150Logo, `50x50.png` → StoreLogo. Optional StoreLogo scales: `63x63.png`, `75x75.png`, `100x100.png`, `200x200.png`. Windows consumes these seven exact-size resources. These are current staging requirements, not certification guarantees.
 
 ### Proposed modern release profile — 53 resources
 
@@ -196,7 +194,7 @@ Expand each brace into individual native PNG filenames. All dimensions are squar
 | `Square150x150Logo.scale-{100,200,400}.png` | 150,300,600 | 3 |
 | **Total** | | **53** |
 
-Microsoft appearance guidance calls for the 42 target-size entries; missing unplated variants can cause system backplates. Its publishing guidance identifies all five StoreLogo scales and the 100% medium tile; 100/200/400 square-logo scales are recommended. The demo generates the 53 entries listed here, but current native preparation consumes only the 100% Square44x44Logo and Square150x150Logo resources plus the five StoreLogo scales (three required and four optional). Actual certification enforcement remains unverified.
+Microsoft appearance guidance calls for the 42 target-size entries; missing unplated variants can cause system backplates. Its publishing guidance identifies all five StoreLogo scales and the 100% medium tile; 100/200/400 square-logo scales are recommended. The optional 53-resource proposal listed here is broader than current native preparation, which consumes the 100% Square44x44Logo and Square150x150Logo resources plus the five StoreLogo scales (three required and four optional). Actual certification enforcement remains unverified.
 
 Use the actual manifest basename rather than illustrative AppList/MedTile names; validate PRI qualifier resolution before adopting the proposed mapping. Do not count unqualified base aliases twice. Current Apps does not stage the full 53-resource profile at native destinations. A separate native directory is a proposal, not an approved path.
 
@@ -233,8 +231,6 @@ npm run apps -- prepare
 
 The selected `CoCreate.icons.js` is found beside the selected application `CoCreate.config.js`. The prepared `app.json.artwork.icons` array records the declarations plus each prepared resource path. This is internal preparation metadata; apps do not need another artwork configuration property.
 
-For the repository demo, run `node bin/cocreate-apps.mjs prepare --config ./demo/CoCreate.config.js` from the package root. The demo config makes `demo/` its app root, so its colocated artwork config is discovered automatically.
-
 **Artwork inside `webDir`:** ordinary web preparation already copies the resource. Its prepared inventory points directly at that file, so no duplicate `_cocreate/artwork/` copy is made.
 
 **Artwork outside `webDir`:** preparation copies each present declared resource under `_cocreate/artwork/` and records a relative path. The prepared tree is self-contained for native preparation and remote iOS transfer. Once the prepared tree exists, native artwork preparation does not need the original master or generated-artwork directory.
@@ -267,4 +263,4 @@ Remote iOS preparation transfers the prepared web tree and an allowlisted packag
 
 Windows selects each exact-size compatible manifest PNG first, then `apps.icon`, then the matching Windows-specific inventory declaration, and finally the canonical size path. Required inputs are 44×44 Square44x44Logo, 150×150 Square150x150Logo, and 50×50 StoreLogo. Optional StoreLogo scales are 63×63, 75×75, 100×100, and 200×200. Native destinations are `Square44x44Logo.png`, `Square150x150Logo.png`, and `StoreLogo.png`, plus the optional `StoreLogo.scale-125/150/200/400.png` names.
 
-The current demo configuration declares 53 Windows-specific artwork resources, but native preparation consumes at most seven resources: the three required base roles and four optional StoreLogo scales. It does not package all 53 generated variants at their native destinations. Missing optional scales are ignored; missing required resources produce a diagnostic.
+The 70-declaration regression fixture includes 53 Windows-specific artwork resources, but native preparation consumes at most seven resources: the three required base roles and four optional StoreLogo scales. It does not package all 53 variants at their native destinations. Missing optional scales are ignored; missing required resources produce a diagnostic.

@@ -18,7 +18,7 @@ The shared semantic version remains unchanged in `app.json` and Android metadata
 
 ## Publisher and signing
 
-`apps.publisher` is the full X.500 distinguished name used in MSIX `Identity/Publisher`; it must match the signing certificate subject. `apps.publisherDisplayName` is the separate user-facing publisher label and does not establish package identity. When `apps.publisher` is absent, preparation retains the template placeholder `CN=CoCreate` and warns. The current demo has no production publisher identity, so its package must not be treated as ready for trusted distribution.
+`apps.publisher` is the full X.500 distinguished name used in MSIX `Identity/Publisher`; it must match the signing certificate subject. `apps.publisherDisplayName` is the separate user-facing publisher label and does not establish package identity. When `apps.publisher` is absent, preparation retains the template placeholder `CN=CoCreate` and warns. A consuming application must configure a publisher identity that matches its signing certificate before creating a trusted distribution package.
 
 `npm run apps:windows:build` invokes WinApp CLI with `--no-sign`. It writes an unsigned package for Microsoft Store submission or an external signing pipeline; the Store signs packages it accepts. It is not an install-ready local development package. For local testing, a developer can explicitly generate a development certificate whose subject matches the prepared manifest and use WinApp CLI to sign the package. For example, after the normal build has prepared the staged project:
 

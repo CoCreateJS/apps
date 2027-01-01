@@ -50,27 +50,44 @@ await Apps.execute({
 });
 ```
 
-Configure identity, the packaged web entry, platform execute capabilities, origins, and exact native authorization in the existing `apps` object in `CoCreate.config.js`:
+## Application configuration
+
+Configure Apps in the consuming application's existing `CoCreate.config.js`. The minimal setup is:
 
 ```js
 module.exports = {
 	apps: {
-		appId: "com.example.demo",
-		name: "Example",
-		version: "1.0.0",
-		webDir: "./dist-web",
-		entry: "index.html",
-		capabilities: ["apps.android", "apps.ios", "apps.windows"],
-		nativeAuthorization: [
-			"java.lang.Math", "java.lang.Math.max",
-			"NSString", "NSString.stringWithString:",
-			"System.Math", "System.Math.Max"
-		]
+		appId: "com.example.app",
+		webDir: "./src",
+		output: "./dist"
 	}
 };
 ```
 
-Capabilities describe native execute routes. Build commands select one platform explicitly; the optional `apps.platforms` object is reserved for platform-specific settings and does not select builds. Native authorization is separate and defaults to an empty set. Wildcards are not supported. Preparation copies the web assets and writes the configured capabilities and authorization into prepared `app.json`; it does not enable an evaluator operation by itself.
+Preparation reads shared metadata from the selected application configuration, its web manifest, and its adjacent `package.json`:
+
+- Name: `apps.name` → `manifest.name` → `package.json.name`.
+- Description: `apps.description` → `manifest.description` → `package.json.description` → resolved application name.
+- Version: `apps.version` → `package.json.version`.
+- Publisher display name: `apps.publisherDisplayName` → package author name.
+- Entry: `apps.entry` → manifest `start_url` → `index.html`. Without an explicit entry, Apps discovers the web manifest from `index.html`.
+
+Explicit values take precedence; invalid values produce an error instead of falling back.
+
+The web manifest supplies web artwork declarations. Platform-specific artwork also comes from the consuming app's `CoCreate.icons.js` inventory. Apps prepares and validates those resources; it does not invent artwork or compensate for the source image.
+
+Capabilities describe native execute routes. Build commands select one platform explicitly; the optional `apps.platforms` object is reserved for platform-specific settings and does not select builds. Native authorization is separate and defaults to an empty set. Wildcards are not supported. For example, opt into Android and authorize only the exact members needed by an application:
+
+```js
+apps: {
+	appId: "com.example.app",
+	webDir: "./src",
+	capabilities: ["apps.android"],
+	nativeAuthorization: ["java.lang.Math", "java.lang.Math.max"]
+}
+```
+
+Additional remote origins belong in `apps.allowedOrigins` and must be explicitly listed. They do not authorize native members or expand the packaged local entry.
 
 ## Browser and native entries
 
@@ -88,13 +105,15 @@ The native response must contain an array under `response.android`. That array i
 
 ## Artwork generation
 
-Artwork configuration and master files belong to each consuming app. Put `CoCreate.icons.js` beside that app's `CoCreate.config.js`; the Apps demo pair is [`demo/CoCreate.config.js`](demo/CoCreate.config.js) and [`demo/CoCreate.icons.js`](demo/CoCreate.icons.js), with its master supplied by the demo owner. Add the `"apps": "cocreate-apps"` npm script and run:
+Artwork configuration and master files belong to each consuming app. Put `CoCreate.icons.js` beside that app's `CoCreate.config.js`. Add the `"apps": "cocreate-apps"` npm script and run:
 
 ```sh
 npm run apps -- generate icons
 ```
 
 Generation creates the declared PNG resources. `apps prepare` consumes existing artwork; it does not generate it. See [asset-generation.md](asset-generation.md) for configuration, composition and platform behavior.
+
+The interactive [iOS native execution example](docs/examples/ios-execution.html) shows an `Apps.execute()` request. It requires the Apps native WebView host; native-only APIs do not run in an ordinary browser.
 
 ## Preparation and builds
 

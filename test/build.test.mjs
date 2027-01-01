@@ -95,12 +95,12 @@ test('app preparation normalizes shared metadata and validates configured artwor
  await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head></head></html>');
  await fs.writeFile(path.join(temp, 'app/images/icon.png'), 'image fixture');
  await fs.writeFile(path.join(temp, 'native.js'), 'native bootstrap');
- const config = { appId: 'app.cocreate.metadata', name: 'Metadata', version: '1.0.0', description: '  Shared demo  ', publisher: 'CN=Example Publisher', publisherDisplayName: 'Example', icon: 'images/icon.png', webDir: './app', entry: 'index.html' };
+ const config = { appId: 'app.cocreate.metadata', name: 'Metadata', version: '1.0.0', description: '  Shared fixture  ', publisher: 'CN=Example Publisher', publisherDisplayName: 'Example', icon: 'images/icon.png', webDir: './app', entry: 'index.html' };
  const configPath = path.join(temp, 'CoCreate.config.js');
  const saveConfig = async () => fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
  await saveConfig(); Config.clear();
  const prepared = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
- assert.equal(prepared.manifest.description, 'Shared demo');
+ assert.equal(prepared.manifest.description, 'Shared fixture');
  assert.equal(prepared.manifest.publisher, 'CN=Example Publisher');
  assert.equal(prepared.manifest.publisherDisplayName, 'Example');
  assert.equal(prepared.manifest.icon, 'images/icon.png');
@@ -643,17 +643,17 @@ else products="$derived/Build/Products/$configuration-$sdk/CoCreateApps.app"; mk
  await fs.writeFile(path.join(exportPath, 'keep.txt'), 'keep');
  await fs.writeFile(exportOptions, '<plist/>');
  const missingArchive = spawnSync('bash', [path.join(root, 'scripts/ios/build-local.sh'), 'export'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, COCREATE_IOS_BUILD_NUMBER: '76',
+  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, COCREATE_APPS_CONFIG: configPath, COCREATE_IOS_BUILD_NUMBER: '76',
   COCREATE_IOS_ARCHIVE_PATH: path.join(temp, 'missing.xcarchive'), COCREATE_IOS_EXPORT_OPTIONS: exportOptions
  } });
  assert.notEqual(missingArchive.status, 0); assert.match(missingArchive.stderr, /archive is missing or invalid/);
  const missingOptions = spawnSync('bash', [path.join(root, 'scripts/ios/build-local.sh'), 'export'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, COCREATE_IOS_BUILD_NUMBER: '76',
+  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, COCREATE_APPS_CONFIG: configPath, COCREATE_IOS_BUILD_NUMBER: '76',
   COCREATE_IOS_ARCHIVE_PATH: archivePath
  } });
  assert.notEqual(missingOptions.status, 0); assert.match(missingOptions.stderr, /existing ExportOptions.plist/);
  const exported = spawnSync('bash', [path.join(root, 'scripts/ios/build-local.sh'), 'export'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, COCREATE_IOS_BUILD_NUMBER: '76',
+  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, COCREATE_APPS_CONFIG: configPath, COCREATE_IOS_BUILD_NUMBER: '76',
   COCREATE_IOS_ARCHIVE_PATH: archivePath, COCREATE_IOS_EXPORT_PATH: exportPath, COCREATE_IOS_EXPORT_OPTIONS: exportOptions
  } });
  assert.equal(exported.status, 0, exported.stderr || exported.stdout);
@@ -666,12 +666,12 @@ else products="$derived/Build/Products/$configuration-$sdk/CoCreateApps.app"; mk
  assert.equal(await fs.readFile(path.join(exportPath, 'keep.txt'), 'utf8'), 'keep');
  assert(exported.stdout.includes(`IOS_ARTIFACT_PATH=${path.join(exportPath, 'Fixture Product.ipa')}`));
  const ambiguousExport = spawnSync('bash', [path.join(root, 'scripts/ios/build-local.sh'), 'export'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, IOS_TEST_AMBIGUOUS_IPA: '1',
+  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, COCREATE_APPS_CONFIG: configPath, IOS_TEST_AMBIGUOUS_IPA: '1',
   COCREATE_IOS_BUILD_NUMBER: '76', COCREATE_IOS_ARCHIVE_PATH: archivePath, COCREATE_IOS_EXPORT_PATH: exportPath, COCREATE_IOS_EXPORT_OPTIONS: exportOptions
  } });
  assert.notEqual(ambiguousExport.status, 0); assert.match(ambiguousExport.stderr, /Expected one IPA from this export; found 2/);
  const missingIpa = spawnSync('bash', [path.join(root, 'scripts/ios/build-local.sh'), 'export'], { cwd: root, encoding: 'utf8', env: {
-  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, IOS_TEST_NO_IPA: '1',
+  ...process.env, PATH: `${bin}:${process.env.PATH}`, IOS_TEST_XCODE_CAPTURE: capture, COCREATE_APPS_CONFIG: configPath, IOS_TEST_NO_IPA: '1',
   COCREATE_IOS_BUILD_NUMBER: '76', COCREATE_IOS_ARCHIVE_PATH: archivePath, COCREATE_IOS_EXPORT_PATH: exportPath, COCREATE_IOS_EXPORT_OPTIONS: exportOptions
  } });
  assert.notEqual(missingIpa.status, 0); assert.match(missingIpa.stderr, /Expected one IPA from this export; found 0/);
@@ -817,18 +817,15 @@ test('Xcode target compiles configuration, packages assets, and wires configured
  assert.match(host, /AppConfiguration\.activeCapabilities\([\s\S]*?configured: app\.capabilities, executorAvailable: executor != nil/);
  assert.match(host, /NativeTransport\([\s\S]*?capabilities: capabilities\)/);
  assert.match(host, /NativeRequests\(capabilities: capabilities, executor: executor\)/);
- const demo = createRequire(import.meta.url)(path.join(root, 'CoCreate.config.js'));
- assert.deepEqual(demo.apps.capabilities, ['apps.android', 'apps.ios', 'apps.windows']);
- assert.equal(demo.apps.platforms, undefined, 'the demo configuration does not need platform build-selection flags');
- assert.deepEqual(demo.apps.nativeAuthorization.slice(-3), [
-  'NSString', 'NSString.stringWithString:', 'NSString.length'
- ]);
+ const repository = createRequire(import.meta.url)(path.join(root, 'CoCreate.config.js'));
+ assert.equal(Object.hasOwn(repository, 'apps'), false, 'the Apps package root is not a consuming native application');
+ assert.equal(repository.sources[0].object.path, '/docs/apps', 'repository documentation deployment remains configured');
 });
 
-test('iOS demo sends the shared Apps envelope and renders the iOS response', async () => {
- const html = await fs.readFile(path.join(root, 'demo/index.html'), 'utf8');
+test('documented iOS native example sends the shared Apps envelope and renders the response', async () => {
+ const html = await fs.readFile(path.join(root, 'docs/examples/ios-execution.html'), 'utf8');
  const script = html.match(/<script>([\s\S]*?)<\/script>/i)?.[1];
- assert(script, 'demo contains its execution handler');
+ assert(script, 'documentation example contains its execution handler');
  let click;
  let request;
  const button = { disabled: false, addEventListener(type, handler) { assert.equal(type, 'click'); click = handler; } };

@@ -15,7 +15,7 @@ async function fixture(t, name = 'external application') {
 	return directory;
 }
 
-test('application configuration selection honors explicit, invocation, and Apps demo precedence', async t => {
+test('application configuration selection honors explicit and invoking-application precedence without a bundled fallback', async t => {
 	const temp = await fixture(t);
 	const invocation = path.join(temp, 'invocation with spaces');
 	await fs.mkdir(invocation);
@@ -24,13 +24,13 @@ test('application configuration selection honors explicit, invocation, and Apps 
 	await fs.mkdir(path.dirname(explicitConfig), { recursive: true });
 	await fs.writeFile(localConfig, 'module.exports = {};');
 	await fs.writeFile(explicitConfig, 'module.exports = {};');
-	assert.equal(resolveAppConfigPath(undefined, { cwd: invocation, repoRoot: root }), localConfig);
-	assert.equal(resolveAppConfigPath(explicitConfig, { cwd: invocation, repoRoot: root }), explicitConfig);
-	assert.equal(resolveAppConfigPath(path.relative(invocation, explicitConfig), { cwd: invocation, repoRoot: root }), explicitConfig);
-	assert.equal(resolveAppConfigPath(undefined, { cwd: invocation, repoRoot: root }), localConfig);
-	assert.equal(resolveAppConfigPath(undefined, { cwd: temp, repoRoot: root }), path.join(root, 'CoCreate.config.js'));
-	assert.throws(() => resolveAppConfigPath('missing config.js', { cwd: invocation, repoRoot: root }), /Selected application configuration does not exist/);
-	assert.throws(() => resolveAppConfigPath('', { cwd: invocation, repoRoot: root }), /must be nonempty/);
+	assert.equal(resolveAppConfigPath(undefined, { cwd: invocation }), localConfig);
+	assert.equal(resolveAppConfigPath(explicitConfig, { cwd: invocation }), explicitConfig);
+	assert.equal(resolveAppConfigPath(path.relative(invocation, explicitConfig), { cwd: invocation }), explicitConfig);
+	assert.equal(resolveAppConfigPath(undefined, { cwd: invocation }), localConfig);
+	assert.throws(() => resolveAppConfigPath(undefined, { cwd: temp }), /not found in the invoking application directory/);
+	assert.throws(() => resolveAppConfigPath('missing config.js', { cwd: invocation }), /Selected application configuration does not exist/);
+	assert.throws(() => resolveAppConfigPath('', { cwd: invocation }), /must be nonempty/);
 });
 
 test('native distribution paths share app.output defaults, relative and absolute roots, and platform overrides', async t => {
@@ -66,7 +66,7 @@ test('distribution path CLI reads the selected external config and reports inval
 	assert.match(result.stderr, /apps\.output must be a nonempty filesystem path string/);
 });
 
-test('application-root CLI uses shared default, explicit, environment, and invocation configuration selection', async t => {
+test('application-root CLI honors invoking, explicit, and environment configuration selection', async t => {
 	const temp = await fixture(t, 'application root cli');
 	const appRoot = path.join(temp, 'application with spaces');
 	const explicitRoot = path.join(appRoot, 'explicit config');
@@ -129,7 +129,7 @@ test('application-root CLI uses shared default, explicit, environment, and invoc
 	assert.notEqual(result.status, 0);
 	assert.match(result.stderr, /must be nonempty/);
 
-	assert.equal(await fs.stat(packageConfig).then(stat => stat.isFile()), true, 'Apps demo config remains available as fallback');
+	assert.equal(await fs.stat(packageConfig).then(stat => stat.isFile()), true, 'repository deployment config remains available but is not an application fallback');
 	assert.equal(appConfig, path.join(appRoot, 'CoCreate.config.js'));
 });
 
@@ -167,7 +167,7 @@ console.log(JSON.stringify({ output: result.output, manifest: result.manifest })
 	assert.equal(await fs.readFile(path.join(output, 'index.html'), 'utf8').then(value => value.includes('data-cocreate-apps')), true);
 });
 
-test('preparation CLI rejects missing, malformed, and apps-less explicit configurations without demo fallback', async t => {
+test('preparation CLI rejects missing application configuration and malformed or apps-less selected configurations', async t => {
 	const temp = await fixture(t);
 	const unrelated = path.join(temp, 'other cwd');
 	await fs.mkdir(unrelated);
@@ -176,6 +176,13 @@ test('preparation CLI rejects missing, malformed, and apps-less explicit configu
 		env: { ...process.env, HOME: path.join(temp, 'empty home'), INIT_CWD: unrelated, COCREATE_APPS_CONFIG: undefined },
 		encoding: 'utf8'
 	});
+	const noSelection = spawnSync(process.execPath, [path.join(root, 'scripts/prepare.mjs'), '--output', path.join(temp, 'output')], {
+		cwd: unrelated,
+		env: { ...process.env, HOME: path.join(temp, 'empty home'), INIT_CWD: undefined, COCREATE_APPS_CONFIG: undefined },
+		encoding: 'utf8'
+	});
+	assert.notEqual(noSelection.status, 0);
+	assert.match(noSelection.stderr, /Application configuration was not found in the invoking application directory/);
 	let result = run(path.join(temp, 'missing config.js'));
 	assert.notEqual(result.status, 0);
 	assert.match(result.stderr, /Selected application configuration does not exist/);

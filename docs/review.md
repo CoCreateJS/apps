@@ -12,7 +12,7 @@ At PAR05.1.2, the complete Apps Node suite passed 109/109 tests. Coverage includ
 | --- | --- | --- |
 | Android | WebView transport, dispatcher, Java evaluator, configured authorization, request lifecycle, response serialization, and Contacts integration. | Android runtime validation for the latest accepted revision remains outstanding. The tracked Gradle wrapper is non-executable, while the build script currently requires an executable wrapper. |
 | Windows | WebView2 transport and C# evaluator are present; portable evaluator validation is available. | Portable checks do not certify a WinUI host on Windows. |
-| iOS | WKWebView transport, Swift evaluator, Objective-C invocation adapter, and native request lifecycle are present. | Portable Swift/Foundation validation does not certify Apple-native runtime behavior. The current demo keeps iOS platform builds disabled. |
+| iOS | WKWebView transport, Swift evaluator, Objective-C invocation adapter, and native request lifecycle are present. | Portable Swift/Foundation validation does not certify Apple-native runtime behavior. iOS platform builds remain disabled for this validation scope. |
 
 Real-browser validation remains outstanding. The current iOS evaluator also defers `$main`, native constructors, and native completion callbacks. No full cross-platform production certification is claimed.
 

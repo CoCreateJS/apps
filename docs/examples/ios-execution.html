@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Apps iOS native execution</title>
+</head>
+<body>
+	<main>
+		<h1>iOS native execution</h1>
+		<p>This example requires an Apps native WebView host with the listed native members authorized.</p>
+		<button id="select" type="button">Run native request</button>
+		<pre id="result" aria-live="polite">Ready</pre>
+	</main>
+	<script>
+		const button = document.getElementById("select");
+		const result = document.getElementById("result");
+		button.addEventListener("click", async () => {
+			button.disabled = true;
+			try {
+				const apps = window.CoCreate?.apps;
+				if (!apps?.isSupported("apps.ios")) throw new Error("The iOS native host is unavailable.");
+				const response = await apps.execute({
+					execute: "apps.ios",
+					ios: {
+						"label": "CoCreate iOS",
+						"values": [10, 20],
+						"selected": "$values.1",
+						"nativeString": { "$NSString.stringWithString:": ["CoCreate"] },
+						"nativeStringLength": "$nativeString.length",
+						"format": { "$function": { "params": ["value"], "body": { "$return": { "label": "$label", "selected": "$value" } } } },
+						"formatted": { "$format": ["$selected"] },
+						"asyncValue": { "$async": { "$function": { "body": { "$return": "$selected" } } } },
+						"$return": {
+							"label": "$label",
+							"values": "$values",
+							"selected": "$selected",
+							"formatted": "$formatted",
+							"nativeStringLength": "$nativeStringLength",
+							"asyncResult": { "$await": { "$asyncValue": [] } }
+						}
+					}
+				});
+				result.textContent = JSON.stringify(response.ios, null, 2);
+			} catch (error) {
+				result.textContent = error.name + ": " + error.message;
+			} finally {
+				button.disabled = false;
+			}
+		});
+	</script>
+</body>
+</html>
