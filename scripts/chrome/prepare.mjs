@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolveWebAsset } from '../web-manifest.mjs';
 import { defaultServiceWorkerPath, generateChromeManifest, resolveChromeManifest } from './manifest.mjs';
+import { transformHTMLResources } from './transform-html.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -175,6 +176,34 @@ export async function prepareChromeAssets({ configPath, cwd, packageRoot: select
 			await copyWebResource(resolved.source.webRoot, staging, resource, copied);
 		}
 
+		const htmlRewrites = [];
+		const unresolvedResources = [];
+		const missingExecutables = [];
+		async function transformStagedHTML(directory) {
+			for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+				const file = path.join(directory, entry.name);
+				if (entry.isDirectory()) await transformStagedHTML(file);
+				else if (entry.isFile() && /\.html?$/i.test(entry.name)) {
+					const documentPath = path.relative(staging, file).split(path.sep).join('/');
+					const original = await fs.readFile(file, 'utf8');
+					const transformed = await transformHTMLResources(original, {
+						documentPath, stagedRoot: staging, origin: resolved.chromeConfig.origin
+					});
+					if (transformed.html !== original) await fs.writeFile(file, transformed.html);
+					htmlRewrites.push(...transformed.rewrites);
+					unresolvedResources.push(...transformed.unresolved);
+					missingExecutables.push(...transformed.missingExecutables);
+				}
+			}
+		}
+		await transformStagedHTML(staging);
+		if (missingExecutables.length) {
+			throw new Error(`Chrome staging is missing required local executable assets: ${missingExecutables.map(item => `${item.document}: ${item.reference}`).join(', ')}`);
+		}
+		if (unresolvedResources.length) {
+			throw new Error(`Chrome staging found unresolved resources${resolved.chromeConfig.origin ? '' : '; configure apps.chrome.origin'}: ${unresolvedResources.map(item => `${item.document}: ${item.reference}`).join(', ')}`);
+		}
+
 		let hadPrevious = false;
 		try {
 			const targetStat = await fs.lstat(destination);
@@ -192,7 +221,7 @@ export async function prepareChromeAssets({ configPath, cwd, packageRoot: select
 		}
 		if (hadPrevious) await fs.rm(previous, { recursive: true, force: true });
 		const metrics = await directoryMetrics(destination);
-		return { ...generated, output: destination, files: metrics.files, bytes: metrics.bytes };
+		return { ...generated, output: destination, files: metrics.files, bytes: metrics.bytes, htmlRewrites };
 	} catch (error) {
 		await fs.rm(staging, { recursive: true, force: true });
 		await fs.rm(previous, { recursive: true, force: true });
@@ -218,7 +247,7 @@ async function main() {
 		}
 	}
 	const result = await prepareChromeAssets({ configPath, outputDir });
-	console.log(JSON.stringify({ output: result.output, files: result.files, bytes: result.bytes }));
+	console.log(JSON.stringify({ output: result.output, files: result.files, bytes: result.bytes, rewrittenResources: result.htmlRewrites.length }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

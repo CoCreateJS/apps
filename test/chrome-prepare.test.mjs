@@ -101,6 +101,24 @@ test('stages the generated default background wrapper and resolved panel entry',
 	assert.equal((await fs.stat(path.join(result.output, 'admin/index.html'))).isFile(), true);
 });
 
+test('rewrites only staged HTML resource references against configured origin and preserves source bytes', async t => {
+	const value = await fixture(t, { chrome: { origin: 'https://app.example.test' } });
+	const sourcePath = path.join(value.webRoot, 'admin/index.html');
+	const sourceBefore = await fs.readFile(sourcePath, 'utf8');
+	const sourceWithResources = sourceBefore.replace('</body>', '<div src="/components/menu.html?tab=users#top"></div><div onload.src="../auth/index.html?from=admin#sign-in"></div><a href="/auth/">Navigate</a></body>');
+	await fs.writeFile(sourcePath, sourceWithResources);
+	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
+	const staged = await fs.readFile(path.join(result.output, 'admin/index.html'), 'utf8');
+	assert.match(staged, /src="https:\/\/app\.example\.test\/components\/menu\.html\?tab=users#top"/);
+	assert.match(staged, /onload\.src="https:\/\/app\.example\.test\/auth\/index\.html\?from=admin#sign-in"/);
+	assert.match(staged, /href="\/auth\/"/);
+	assert.deepEqual(result.manifest.host_permissions, ['https://app.example.test/*']);
+	assert.deepEqual(result.htmlRewrites.map(item => item.original), [
+		'/components/menu.html?tab=users#top', '../auth/index.html?from=admin#sign-in'
+	]);
+	assert.equal(await fs.readFile(sourcePath, 'utf8'), sourceWithResources);
+});
+
 test('repeated staging removes stale assets and preserves byte-identical distribution output', async t => {
 	const value = await fixture(t);
 	const first = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });

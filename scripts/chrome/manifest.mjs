@@ -245,6 +245,8 @@ export async function resolveChromeManifest({ configPath, cwd, packageRoot = app
 		...(chromeConfig.origin ? { host_permissions: [`${chromeConfig.origin}/*`] } : {})
 	};
 	const manifest = validateChromeManifest(mergeChromeManifest(defaults, chromeConfig.manifest));
+	if (chromeConfig.origin && !manifest.host_permissions?.includes(`${chromeConfig.origin}/*`))
+		throw new Error(`Chrome manifest host_permissions must include ${chromeConfig.origin}/* when apps.chrome.origin is configured.`);
 	return {
 		manifest,
 		chromeConfig: { origin: chromeConfig.origin, sidePanel: chromeConfig.sidePanel },

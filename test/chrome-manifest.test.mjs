@@ -127,6 +127,7 @@ test('rejects invalid Chrome origins, API settings, metadata, and manifest overr
 	for (const [apps, pattern] of [
 		[{ chrome: { origin: 'example.test' } }, /valid HTTP or HTTPS origin/],
 		[{ chrome: { origin: 'https://example.test/path' } }, /without credentials, path, query, or fragment/],
+		[{ chrome: { origin: 'https://example.test', manifest: { host_permissions: [] } } }, /host_permissions must include/],
 		[{ chrome: { sidePanel: { openPanelOnActionClick: 'yes' } } }, /must be a boolean/],
 		[{ version: '2.1.0-beta' }, /not valid for a Chrome extension manifest/],
 		[{ chrome: { manifest: { manifest_version: 2 } } }, /manifest_version must be 3/],
