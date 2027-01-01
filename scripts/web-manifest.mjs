@@ -70,7 +70,9 @@ export async function resolveAppEntry(root, explicitEntry, webManifest) {
 	let relativePath;
 	try { relativePath = await resolveWebAsset(root, from, resourceURL); }
 	catch (error) {
-		throw new Error(`${label} ${url}: ${error.code === 'ENOENT' ? 'entry file does not exist.' : error.message}`);
+		const message = error.code === 'ENOENT' ? 'entry file does not exist.'
+			: error.message.includes('escapes webDir') ? 'entry must stay within webDir.' : error.message;
+		throw new Error(`${label} ${url}: ${message}`);
 	}
 	const entry = relativePath.split('/').map(segment => encodeURIComponent(segment)).join('/') + suffix;
 	return { entry, path: relativePath };

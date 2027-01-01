@@ -1,7 +1,6 @@
 package com.cocreate.apps;
 
 import android.content.res.AssetManager;
-import android.net.Uri;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -26,6 +25,7 @@ final class AppConfig {
     final String version;
     final String entry;
     final boolean remote;
+    private final URI localEntry;
     final Set<String> capabilities;
     final Set<String> nativeAuthorization;
     final Set<String> allowedOrigins;
@@ -56,14 +56,10 @@ final class AppConfig {
             if (origin == null || !allowedOrigins.contains(origin)) {
                 throw new JSONException("Remote entry requires an explicitly allowed HTTPS origin");
             }
+            localEntry = null;
         } else {
-            for (String segment : entry.split("/", -1)) {
-                if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)
-                        || segment.indexOf('\\') >= 0 || segment.indexOf(0) >= 0
-                        || segment.indexOf(':') >= 0) {
-                    throw new JSONException("Invalid application entry");
-                }
-            }
+            try { localEntry = AppEntryUrl.parseLocal(entry); }
+            catch (IllegalArgumentException exception) { throw new JSONException("Invalid application entry"); }
         }
         mimeTypes = readMimeTypes(config.getJSONObject("mimeTypes"));
     }
@@ -82,7 +78,7 @@ final class AppConfig {
 
     String entryUrl() {
         if (remote) return entry;
-        return Uri.parse(AssetClient.ORIGIN).buildUpon().path("/" + entry).build().toString();
+        return AppEntryUrl.toLaunchUrl(AssetClient.ORIGIN, localEntry);
     }
 
     static String httpsOrigin(String url) {

@@ -55,10 +55,10 @@ test('entry resolver rejects missing, malformed, traversing, external, and non-H
 	await write(root, 'outside.html');
 	await fs.symlink(path.join(root, 'outside.html'), path.join(root, 'linked.html'));
 	for (const [value, message] of [
-		['missing.html', /does not exist/], ['%zz.html', /malformed URL encoding/], ['../outside.html', /escapes webDir/],
+		['missing.html', /does not exist/], ['%zz.html', /malformed URL encoding/], ['../outside.html', /within webDir/],
 		['//example.test/index.html', /local URL path/], ['https://example.test/index.html', /local URL path/], ['image.png', /HTML file/], ['linked.html', /symlinks/]
 	]) await assert.rejects(resolveAppEntry(root, value), message);
-	await assert.rejects(resolveAppEntry(root, undefined, { path: 'manifest.webmanifest', manifest: { start_url: '../outside.html' } }), /Web manifest start_url.*escapes webDir/);
+	await assert.rejects(resolveAppEntry(root, undefined, { path: 'manifest.webmanifest', manifest: { start_url: '../outside.html' } }), /Web manifest start_url.*within webDir/);
 	await assert.rejects(resolveAppEntry(root, undefined, { path: 'manifest.webmanifest', manifest: { start_url: 'https://example.test/' } }), /Web manifest start_url.*local URL path/);
 });
 

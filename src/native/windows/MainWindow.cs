@@ -173,11 +173,33 @@ public sealed class MainWindow : Window
                 throw new InvalidDataException("Remote entry origin is not allowed.");
             return remote;
         }
-        var segments = entry.Split('/');
-        if (segments.Any(segment => segment.Length == 0 || segment is "." or ".." ||
-                segment.Contains('\\') || segment.Contains(':') || segment.Contains('\0')))
+        if (!Uri.TryCreate(entry, UriKind.Relative, out var relative) ||
+            relative.OriginalString.StartsWith("//", StringComparison.Ordinal))
             throw new InvalidDataException("Invalid local entry.");
-        return new Uri(LocalOrigin + "/" + string.Join("/", segments.Select(Uri.EscapeDataString)));
+        for (var index = 0; index < entry.Length; index++)
+        {
+            if (entry[index] != '%') continue;
+            if (!Uri.IsHexEncoding(entry, index)) throw new InvalidDataException("Invalid local entry.");
+            index += 2;
+        }
+        var validationBase = new Uri(LocalOrigin + "/__cocreate_entry_root__/");
+        var validated = new Uri(validationBase, relative);
+        const string pathPrefix = "/__cocreate_entry_root__/";
+        if (!string.Equals(validated.GetLeftPart(UriPartial.Authority), LocalOrigin, StringComparison.OrdinalIgnoreCase) ||
+            !validated.AbsolutePath.StartsWith(pathPrefix, StringComparison.Ordinal))
+            throw new InvalidDataException("Invalid local entry.");
+        var path = validated.AbsolutePath[pathPrefix.Length..];
+        if (string.IsNullOrEmpty(path) || path.Split('/').Any(segment =>
+            {
+                var decoded = Uri.UnescapeDataString(segment);
+                return decoded.Length == 0 || decoded is "." or ".." || decoded.Contains('/') ||
+                    decoded.Contains('\\') || decoded.Contains(':') || decoded.Contains('\0');
+            }))
+            throw new InvalidDataException("Invalid local entry.");
+        var resolved = new Uri(new Uri(LocalOrigin + "/"), relative);
+        if (!string.Equals(resolved.GetLeftPart(UriPartial.Authority), LocalOrigin, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Invalid local entry.");
+        return resolved;
     }
 
     private sealed class DispatcherQueueSynchronizationContext(
