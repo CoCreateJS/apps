@@ -13,7 +13,7 @@ public sealed class MainWindow : Window
     private readonly DispatcherQueue uiDispatcher;
     private NativeTransport? transport;
     private NativeRequests? requests;
-    private EventHandler<CoreWebView2NavigationCompletedEventArgs>? navigationCompleted;
+    private Windows.Foundation.TypedEventHandler<CoreWebView2, CoreWebView2NavigationCompletedEventArgs>? navigationCompleted;
     private bool closed;
 
     public MainWindow()
@@ -56,7 +56,7 @@ public sealed class MainWindow : Window
             var dispatcher = new NativeDispatcher(config, hostBindings, DispatchMainAsync);
             var requestManager = new NativeRequests(dispatcher,
                 (connectionId, message) => transport?.Send(connectionId, message),
-                action => uiDispatcher.TryEnqueue(action));
+                action => uiDispatcher.TryEnqueue(() => action()));
             requests = requestManager;
             transport = new NativeTransport(webView.CoreWebView2, config, LocalOrigin, ReceiveNativeMessage);
             transport.ConnectionOpened += requestManager.OpenConnection;
@@ -207,7 +207,8 @@ public sealed class MainWindow : Window
     {
         public override void Post(SendOrPostCallback callback, object? state)
         {
-            if (queue.TryEnqueue(() => callback(state))) return;
+            DispatcherQueueHandler handler = () => callback(state);
+            if (queue.TryEnqueue(handler)) return;
             if (cancellationToken.IsCancellationRequested)
             {
                 ThreadPool.QueueUserWorkItem(_ => callback(state));
