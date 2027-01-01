@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { generateChromeManifest, resolveChromeManifest } from '../scripts/chrome/manifest.mjs';
+
+function pngHeader(width, height) {
+	const header = Buffer.alloc(33);
+	Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(header);
+	header.writeUInt32BE(13, 8);
+	header.write('IHDR', 12, 'ascii');
+	header.writeUInt32BE(width, 16);
+	header.writeUInt32BE(height, 20);
+	return header;
+}
+
+async function fixture(t, { apps = {}, packageMetadata = {}, webManifest = {}, artwork = true } = {}) {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-manifest-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const webRoot = path.join(appRoot, 'src');
+	await fs.mkdir(path.join(webRoot, 'admin'), { recursive: true });
+	await fs.writeFile(path.join(webRoot, 'index.html'), '<html><head><link rel="manifest" href="/manifest.webmanifest"></head><body></body></html>');
+	await fs.writeFile(path.join(webRoot, 'admin/index.html'), '<html><head></head><body></body></html>');
+	await fs.writeFile(path.join(webRoot, 'manifest.webmanifest'), JSON.stringify({
+		name: 'Manifest Application',
+		description: 'Manifest description',
+		start_url: '/admin/index.html',
+		icons: [
+			{ src: '/assets/icons/192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+			{ src: '/assets/icons/512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' }
+		],
+		...webManifest
+	}));
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'package-application', description: 'Package description', version: '2.1.0', ...packageMetadata }));
+	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), `module.exports = ${JSON.stringify({ apps: { appId: 'com.example.chrome', webDir: './src', ...apps } })};\n`);
+	if (artwork) {
+		const output = path.join(webRoot, 'assets/icons');
+		await fs.mkdir(output, { recursive: true });
+		for (const size of [16, 32, 48, 192, 512]) await fs.writeFile(path.join(output, `${size}x${size}.png`), pngHeader(size, size));
+		await fs.writeFile(path.join(appRoot, 'CoCreate.icons.js'), `module.exports = { output: './src/assets/icons', icons: ${JSON.stringify([16, 32, 48].map(size => ({ src: `${size}x${size}.png`, sizes: `${size}x${size}`, type: 'image/png' }))) } };\n`);
+	}
+	return { appRoot, configPath: path.join(appRoot, 'CoCreate.config.js') };
+}
+
+test('generates a default MV3 manifest from resolved app metadata, entry, and compatible artwork', async t => {
+	const { appRoot, configPath } = await fixture(t);
+	const result = await resolveChromeManifest({ configPath });
+	assert.equal(result.app.name, 'Manifest Application');
+	assert.equal(result.app.description, 'Manifest description');
+	assert.equal(result.app.version, '2.1.0');
+	assert.equal(result.manifest.manifest_version, 3);
+	assert.equal(result.manifest.name, 'Manifest Application');
+	assert.equal(result.manifest.description, 'Manifest description');
+	assert.equal(result.manifest.version, '2.1.0');
+	assert.deepEqual(result.manifest.action, { default_title: 'Manifest Application' });
+	assert.deepEqual(result.manifest.permissions, ['sidePanel', 'storage']);
+	assert.deepEqual(result.manifest.side_panel, { default_path: 'admin/index.html' });
+	assert.deepEqual(result.manifest.background, { service_worker: '_cocreate/chrome/service-worker.js' });
+	assert.deepEqual(result.manifest.icons, {
+		'16': 'assets/icons/16x16.png',
+		'32': 'assets/icons/32x32.png',
+		'48': 'assets/icons/48x48.png',
+		'192': 'assets/icons/192x192.png',
+		'512': 'assets/icons/512x512.png'
+	});
+	assert.equal(result.chromeConfig.origin, undefined);
+	assert.deepEqual(result.chromeConfig.sidePanel, { openPanelOnActionClick: true });
+	assert.equal(result.manifest.host_permissions, undefined, 'appId is not used to infer a host permission');
+	const generated = await generateChromeManifest({ configPath });
+	assert.equal(generated.output, path.join(appRoot, 'build/com.example.chrome/chrome/manifest.json'));
+	assert.deepEqual(JSON.parse(await fs.readFile(generated.output, 'utf8')), generated.manifest);
+});
+
+test('resolves explicit Chrome API configuration separately and recursively merges manifest overrides', async t => {
+	const { configPath } = await fixture(t, {
+		apps: {
+			name: 'Configured Application',
+			description: 'Configured description',
+			version: '3.2.1',
+			chrome: {
+				origin: 'https://service.example.test',
+				sidePanel: { openPanelOnActionClick: false },
+				manifest: {
+					name: 'Chrome Display Name',
+					action: { default_popup: 'popup.html' },
+					permissions: ['storage'],
+					side_panel: { default_path: 'panel/index.html' }
+				}
+			}
+		}
+	});
+	const result = await resolveChromeManifest({ configPath });
+	assert.equal(result.app.name, 'Configured Application');
+	assert.equal(result.app.description, 'Configured description');
+	assert.equal(result.manifest.name, 'Chrome Display Name');
+	assert.equal(result.manifest.description, 'Configured description');
+	assert.equal(result.manifest.version, '3.2.1');
+	assert.deepEqual(result.manifest.action, { default_title: 'Configured Application', default_popup: 'popup.html' });
+	assert.deepEqual(result.manifest.permissions, ['storage'], 'override arrays replace defaults');
+	assert.deepEqual(result.manifest.side_panel, { default_path: 'panel/index.html' });
+	assert.deepEqual(result.manifest.host_permissions, ['https://service.example.test/*']);
+	assert.deepEqual(result.chromeConfig, {
+		origin: 'https://service.example.test',
+		sidePanel: { openPanelOnActionClick: false }
+	});
+});
+
+test('uses package metadata when the local web manifest omits shared metadata', async t => {
+	const { configPath } = await fixture(t, {
+		webManifest: { name: undefined, description: undefined },
+		packageMetadata: { name: 'Package Name', description: 'Package fallback' }
+	});
+	const result = await resolveChromeManifest({ configPath });
+	assert.equal(result.manifest.name, 'Package Name');
+	assert.equal(result.manifest.description, 'Package fallback');
+});
+
+test('rejects invalid Chrome origins, API settings, metadata, and manifest overrides', async t => {
+	for (const [apps, pattern] of [
+		[{ chrome: { origin: 'example.test' } }, /valid HTTP or HTTPS origin/],
+		[{ chrome: { origin: 'https://example.test/path' } }, /without credentials, path, query, or fragment/],
+		[{ chrome: { sidePanel: { openPanelOnActionClick: 'yes' } } }, /must be a boolean/],
+		[{ version: '2.1.0-beta' }, /not valid for a Chrome extension manifest/],
+		[{ chrome: { manifest: { manifest_version: 2 } } }, /manifest_version must be 3/],
+		[{ chrome: { manifest: { name: 'x'.repeat(76) } } }, /at most 75 characters/],
+		[{ chrome: { manifest: { description: 'x'.repeat(133) } } }, /at most 132 characters/],
+		[{ chrome: { manifest: { side_panel: { default_path: '../outside.html' } } } }, /relative packaged HTML path/]
+	]) {
+		const { configPath } = await fixture(t, { apps });
+		await assert.rejects(resolveChromeManifest({ configPath }), pattern);
+	}
+});
+
+test('keeps Chrome generation optional when an application has no artwork declarations', async t => {
+	const { configPath } = await fixture(t, { artwork: false });
+	const result = await resolveChromeManifest({ configPath });
+	assert.equal(result.manifest.icons, undefined);
+});
