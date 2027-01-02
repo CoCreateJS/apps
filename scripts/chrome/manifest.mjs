@@ -275,7 +275,6 @@ export async function resolveChromeManifest({ configPath, cwd, packageRoot = app
 	return {
 		manifest,
 		chromeIcons,
-		applicationHost: host,
 		chromeConfig: { origin: chromeConfig.origin, sidePanel: chromeConfig.sidePanel },
 		manifestOverrides: chromeConfig.manifest,
 		source: { webRoot, entryPath: resolvedEntry.path, webManifestPath: webManifest?.path },

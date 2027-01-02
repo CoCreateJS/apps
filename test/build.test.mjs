@@ -65,8 +65,8 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /within webDir/);
 });
 
-test('native preparation shares host bootstrap, preserving its value before the bridge and app scripts', async t => {
- const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-host-bootstrap-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+test('native preparation injects only the bridge and preserves compiled application files', async t => {
+ const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-prepare-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  const web = path.join(temp, 'src'); await fs.mkdir(path.join(web, 'admin'), { recursive: true });
  await fs.mkdir(path.join(web, 'dist'), { recursive: true });
  const entry = '<html><head><script src="../dist/CoCreate.js"></script></head><body></body></html>\n';
@@ -80,15 +80,13 @@ test('native preparation shares host bootstrap, preserving its value before the 
  await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ host, apps: { appId: 'app.host.fixture', webDir: './src', entry: 'admin/index.html' } })};\n`);
  const prepared = await prepareApp({ configPath, repoRoot: root, bundlePath, outputDir: path.join(temp, 'prepared') });
  const html = await fs.readFile(path.join(prepared.output, 'admin/index.html'), 'utf8');
- assert.ok(html.indexOf('data-cocreate-host') < html.indexOf('data-cocreate-apps'));
+ assert.doesNotMatch(html, /CoCreateConfig|data-cocreate-host|_cocreate\/host\.js/);
  assert.ok(html.indexOf('data-cocreate-apps') < html.indexOf('../dist/CoCreate.js'));
- assert.equal(await fs.readFile(path.join(prepared.output, '_cocreate/host.js'), 'utf8'),
-  'window.CoCreateConfig = window.CoCreateConfig && typeof window.CoCreateConfig === "object" && !Array.isArray(window.CoCreateConfig) ? window.CoCreateConfig : {};\n' +
-  `window.CoCreateConfig.host = ${JSON.stringify(host)};\n`);
+ await assert.rejects(fs.access(path.join(prepared.output, '_cocreate/host.js')), { code: 'ENOENT' });
  const repeated = await prepareApp({ configPath, repoRoot: root, bundlePath, outputDir: path.join(temp, 'prepared') });
  const repeatedHTML = await fs.readFile(path.join(repeated.output, 'admin/index.html'), 'utf8');
- assert.equal(repeatedHTML.match(/data-cocreate-host/g)?.length, 1);
- assert.equal(await fs.readFile(path.join(repeated.output, '_cocreate/host.js'), 'utf8'), await fs.readFile(path.join(prepared.output, '_cocreate/host.js'), 'utf8'));
+ assert.doesNotMatch(repeatedHTML, /CoCreateConfig|data-cocreate-host|_cocreate\/host\.js/);
+ await assert.rejects(fs.access(path.join(repeated.output, '_cocreate/host.js')), { code: 'ENOENT' });
  assert.equal(await fs.readFile(path.join(prepared.output, 'dist/CoCreate.js'), 'utf8'), 'compiled distribution stays unchanged');
  assert.equal(await fs.readFile(path.join(web, 'admin/index.html'), 'utf8'), entry);
 });

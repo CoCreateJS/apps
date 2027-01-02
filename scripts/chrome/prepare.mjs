@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolveWebAsset } from '../web-manifest.mjs';
 import { generateChromeManifest, resolveChromeManifest } from './manifest.mjs';
-import { stageHostBootstrap } from '../host-bootstrap.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -170,16 +169,6 @@ export async function prepareChromeAssets({ configPath, cwd, packageRoot: select
 		await fs.mkdir(path.dirname(entryDestination), { recursive: true });
 		await fs.copyFile(entrySource, entryDestination);
 		copied.add(entryPath);
-		const hostBootstrap = await stageHostBootstrap({
-			stagingRoot: staging,
-			entryPath,
-			html: await fs.readFile(entryDestination, 'utf8'),
-			host: generated.applicationHost
-		});
-		if (hostBootstrap.scriptPath) {
-			await fs.writeFile(entryDestination, hostBootstrap.html);
-			copied.add(hostBootstrap.scriptPath);
-		}
 
 		const distributionSource = path.join(resolved.source.webRoot, 'dist');
 		const distributionFiles = await copyDirectory(distributionSource, path.join(staging, 'dist'));

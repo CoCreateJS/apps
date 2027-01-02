@@ -4,7 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { prepareChromeAssets } from '../scripts/chrome/prepare.mjs';
-import { createHostBootstrapScript } from '../scripts/host-bootstrap.mjs';
 
 function pngHeader(width, height) {
 	const header = Buffer.alloc(33);
@@ -80,11 +79,12 @@ test('resolves config from invoking CWD and selectively stages nested entry, ful
 	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
 	assert.equal(result.output, path.join(value.appRoot, 'build/com.example.staging/chrome'));
 	assert.equal(result.manifest.side_panel.default_path, 'panels/side.html');
+	assert.deepEqual(result.manifest.host_permissions, ['https://app.example.test/*']);
 	assert.deepEqual(await fs.readFile(path.join(value.webRoot, 'admin/index.html')), value.entry);
 	const stagedEntry = await fs.readFile(path.join(result.output, 'admin/index.html'), 'utf8');
-	assert.match(stagedEntry, /<script data-cocreate-host src="\.\.\/_cocreate\/host\.js"><\/script>/);
-	assert.ok(stagedEntry.indexOf('data-cocreate-host') < stagedEntry.indexOf('/dist/main.js'));
-	assert.equal(await fs.readFile(path.join(result.output, '_cocreate/host.js'), 'utf8'), createHostBootstrapScript('app.example.test'));
+	assert.equal(stagedEntry, value.entry.toString());
+	assert.doesNotMatch(stagedEntry, /CoCreateConfig|data-cocreate-host|_cocreate\/host\.js/);
+	await assert.rejects(fs.access(path.join(result.output, '_cocreate/host.js')), { code: 'ENOENT' });
 	for (const [relative, bytes] of value.distribution)
 		assert.deepEqual(await fs.readFile(path.join(result.output, 'dist', relative)), bytes, relative);
 	for (const relative of ['dist/icons/16.png', 'extension/worker.js', 'panels/side.html', 'popup/index.html',
@@ -97,7 +97,7 @@ test('resolves config from invoking CWD and selectively stages nested entry, ful
 	assert.doesNotMatch(await fs.readFile(path.join(result.output, 'admin/index.html'), 'utf8'), /data-cocreate-apps|_cocreate\/apps\.js/);
 	await assert.rejects(fs.access(path.join(result.output, 'unrelated.js')), { code: 'ENOENT' });
 	assert.equal((await fs.readFile(path.join(value.webRoot, 'admin/index.html'))).equals(value.entry), true);
-	assert.equal(result.files, 16);
+	assert.equal(result.files, 15);
 });
 
 test('stages the application PWA service worker and selected icons at the extension root and dist path', async t => {
@@ -158,17 +158,16 @@ test('repeated staging removes stale assets and preserves byte-identical distrib
 	const value = await fixture(t);
 	const first = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
 	const distBefore = await fs.readFile(path.join(first.output, 'dist/chunks/lazy.js'));
-	const hostScriptBefore = await fs.readFile(path.join(first.output, '_cocreate/host.js'));
 	await fs.writeFile(path.join(first.output, 'obsolete-generated.js'), 'stale');
 	const second = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
 	assert.deepEqual(await fs.readFile(path.join(second.output, 'dist/chunks/lazy.js')), distBefore);
-	assert.deepEqual(await fs.readFile(path.join(second.output, '_cocreate/host.js')), hostScriptBefore);
-	assert.equal((await fs.readFile(path.join(second.output, 'admin/index.html'), 'utf8')).match(/data-cocreate-host/g)?.length, 1);
+	assert.deepEqual(await fs.readFile(path.join(second.output, 'admin/index.html')), value.entry);
+	await assert.rejects(fs.access(path.join(second.output, '_cocreate/host.js')), { code: 'ENOENT' });
 	await assert.rejects(fs.access(path.join(second.output, 'obsolete-generated.js')), { code: 'ENOENT' });
 	assert.equal(second.files, first.files);
 });
 
-test('missing host preserves Chrome preparation behavior without a host script', async t => {
+test('missing host omits host permissions and does not alter the packaged entry', async t => {
 	const value = await fixture(t, { host: '' });
 	const home = path.join(value.appRoot, 'empty-home');
 	await fs.mkdir(home);
@@ -180,8 +179,10 @@ console.log(result.output);`;
 	});
 	assert.equal(run.status, 0, run.stderr);
 	const output = run.stdout.trim();
+	const manifest = JSON.parse(await fs.readFile(path.join(output, 'manifest.json'), 'utf8'));
+	assert.equal(manifest.host_permissions, undefined);
 	await assert.rejects(fs.access(path.join(output, '_cocreate/host.js')), { code: 'ENOENT' });
-	assert.doesNotMatch(await fs.readFile(path.join(output, 'admin/index.html'), 'utf8'), /data-cocreate-host/);
+	assert.deepEqual(await fs.readFile(path.join(output, 'admin/index.html')), value.entry);
 });
 
 test('fails for missing required distribution and refuses output under webDir', async t => {

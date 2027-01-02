@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import Config from '@cocreate/config';
 import { generateChromeManifest, resolveChromeManifest } from '../scripts/chrome/manifest.mjs';
@@ -145,6 +146,31 @@ test('isolates resolved host values between consuming applications', async t => 
 	const secondResult = await resolveChromeManifest({ configPath: second.configPath });
 	assert.deepEqual(firstResult.manifest.host_permissions, ['https://first.example.test/*']);
 	assert.deepEqual(secondResult.manifest.host_permissions, ['https://second.example.test/*']);
+});
+
+test('resolves branch-specific hosts for Chrome permissions in the consuming application context', async t => {
+	const branchHosts = { main: 'main.example.test', dev: 'dev.example.test:8443', test: 'wss://test.example.test' };
+	const manifestUrl = new URL('../scripts/chrome/manifest.mjs', import.meta.url).href;
+	for (const [branch, expected] of [
+		['main', ['https://main.example.test/*']],
+		['dev', ['https://dev.example.test:8443/*']],
+		['test', ['https://test.example.test/*']],
+		['unmapped', null]
+	]) {
+		const value = await fixture(t, { host: { $branch: branchHosts } });
+		const home = path.join(value.appRoot, 'empty-home');
+		await fs.mkdir(home);
+		const initialized = spawnSync('git', ['init', '--quiet', '-b', branch, value.appRoot], { encoding: 'utf8' });
+		assert.equal(initialized.status, 0, initialized.stderr);
+		const source = `import { resolveChromeManifest } from ${JSON.stringify(manifestUrl)};\n` +
+			`const result = await resolveChromeManifest({ configPath: ${JSON.stringify(value.configPath)} });\n` +
+			`console.log(JSON.stringify(result.manifest.host_permissions ?? null));`;
+		const result = spawnSync(process.execPath, ['--input-type=module', '--eval', source], {
+			cwd: value.appRoot, env: { ...process.env, HOME: home }, encoding: 'utf8'
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(JSON.parse(result.stdout.trim()), expected, branch);
+	}
 });
 
 test('uses package metadata when the local web manifest omits shared metadata', async t => {
