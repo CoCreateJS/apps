@@ -56,8 +56,8 @@ async function fixture(t, { icons, output = './generated artwork', appName = 'In
 	}));
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '1.2.3' }));
 	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), `module.exports = ${JSON.stringify({ apps: {
-		appId: 'app.cocreate.inventory', webDir: './web', entry: 'index.html'
-	} })};\n`);
+		id: 'app.cocreate.inventory', scope: './web'
+	}, host: 'app.cocreate.inventory' })};\n`);
 	const bundlePath = path.join(appRoot, 'native.js');
 	await fs.writeFile(bundlePath, 'native bridge fixture');
 	if (icons !== undefined) {

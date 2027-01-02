@@ -56,10 +56,13 @@ Configure Apps in the consuming application's existing `CoCreate.config.js`. The
 
 ```js
 module.exports = {
+	host: "app.example.com",
 	apps: {
-		appId: "com.example.app",
-		webDir: "./src",
-		output: "./dist"
+		scope: "./src/",
+		output: "./apps/",
+		android: {},
+		ios: {},
+		windows: {}
 	}
 };
 ```
@@ -70,9 +73,10 @@ Preparation reads shared metadata from the selected application configuration, i
 - Description: `apps.description` → `manifest.description` → `package.json.description` → resolved application name.
 - Version: `apps.version` → `package.json.version`.
 - Publisher display name: `apps.publisherDisplayName` → package author name.
-- Entry: `apps.entry` → manifest `start_url` → `index.html`. Without an explicit entry, Apps discovers the web manifest from `index.html`.
+- Application ID: `apps.id` → resolved host hostname plus `.app`.
+- Entry: `apps.start_url` → web manifest `start_url` → `index.html` inside `apps.scope`.
 
-Explicit values take precedence; invalid values produce an error instead of falling back.
+The top-level `host` and a valid web manifest are required. Explicit values take precedence; invalid values produce an error instead of falling back. Shared paths resolve from the consuming project root.
 
 For Chrome, the shared application normalizer supplies the source scope, launch URL, application identity, and output root. A consuming project can declare only the Chrome-specific object alongside its required top-level host:
 
@@ -83,7 +87,7 @@ module.exports = {
 };
 ```
 
-An explicit `apps.start_url` may be project-relative (for example, `./src/admin/index.html`) or relative to the configured source scope. The original `manifest.webmanifest` remains unchanged. Android, iOS, and Windows generators continue to use their existing configuration contract until their separate migrations.
+An explicit `apps.start_url` may be project-relative (for example, `./src/admin/index.html`) or relative to the configured source scope. The original source `manifest.webmanifest` remains unchanged; native preparation may augment only its staged copy with selected artwork declarations. Android, iOS, and Windows platform generators retain their legacy input contract until their separate migrations, so complete platform builds may temporarily require compatible legacy `apps.appId` and `apps.webDir` values.
 
 The web manifest supplies web artwork declarations. Platform-specific artwork also comes from the consuming app's `CoCreate.icons.js` inventory. Apps prepares and validates those resources; it does not invent artwork or compensate for the source image.
 
@@ -91,8 +95,8 @@ Capabilities describe native execute routes. Build commands select one platform 
 
 ```js
 apps: {
-	appId: "com.example.app",
-	webDir: "./src",
+	id: "app.example.com.app",
+	scope: "./src/",
 	capabilities: ["apps.android"],
 	nativeAuthorization: ["java.lang.Math", "java.lang.Math.max"]
 }

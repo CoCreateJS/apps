@@ -8,7 +8,7 @@ import { prepareApp } from '../scripts/prepare.mjs';
 
 const appsRoot = path.resolve(import.meta.dirname, '..');
 
-async function fixture(t, { apps = {}, manifest = { name: 'Manifest App', description: 'Manifest description' }, packageJSON = { version: '4.5.6' }, includeAppId = true } = {}) {
+async function fixture(t, { apps = {}, manifest = { name: 'Manifest App', description: 'Manifest description' }, packageJSON = { version: '4.5.6' }, includeId = true } = {}) {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-metadata-normalization-'));
 	t.after(() => fs.rm(directory, { recursive: true, force: true }));
 	const webDirectory = path.join(directory, 'site');
@@ -22,11 +22,11 @@ async function fixture(t, { apps = {}, manifest = { name: 'Manifest App', descri
 		const contents = typeof packageJSON === 'string' ? packageJSON : JSON.stringify(packageJSON);
 		await fs.writeFile(path.join(directory, 'package.json'), contents);
 	}
-	const appConfig = { webDir: './site', entry: 'index.html', ...apps };
-	if (includeAppId && apps.appId === undefined) appConfig.appId = 'app.cocreate.metadata';
-	if (!includeAppId) delete appConfig.appId;
+	const appConfig = { scope: './site', ...apps };
+	if (includeId && apps.id === undefined) appConfig.id = 'app.cocreate.metadata';
+	if (!includeId) delete appConfig.id;
 	const configPath = path.join(directory, 'CoCreate.config.js');
-	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: appConfig })};\n`);
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ host: 'app.cocreate.metadata', apps: appConfig })};\n`);
 	const bundlePath = path.join(directory, 'native.js');
 	await fs.writeFile(bundlePath, 'native bootstrap');
 	return { directory, webDirectory, configPath, bundlePath, outputDir: path.join(directory, 'prepared') };
@@ -37,10 +37,10 @@ async function prepare(value, { repoRoot = value.directory } = {}) {
 	return prepareApp({ configPath: value.configPath, repoRoot, bundlePath: value.bundlePath, outputDir: value.outputDir });
 }
 
-test('fully explicit metadata remains authoritative and does not require package.json', async t => {
+test('fully explicit metadata remains authoritative when a required web manifest exists', async t => {
 	const value = await fixture(t, {
 		apps: { name: 'Explicit app', version: '1.2.3', description: 'Explicit description', publisherDisplayName: 'Explicit publisher' },
-		manifest: null,
+		manifest: {},
 		packageJSON: '{ malformed package metadata'
 	});
 	const { manifest } = await prepare(value, { repoRoot: appsRoot });
@@ -160,7 +160,7 @@ test('explicit invalid metadata is rejected instead of replaced by defaults', as
 test('missing optional package metadata does not break explicit application metadata', async t => {
 	const value = await fixture(t, {
 		apps: { name: 'Explicit app', description: 'Explicit description', version: '1.2.3' },
-		manifest: null,
+		manifest: {},
 		packageJSON: null
 	});
 	const { manifest } = await prepare(value);
@@ -192,27 +192,17 @@ test('external configuration uses its adjacent package.json from an unrelated Ap
 	assert.equal(manifest.version, '7.6.5');
 });
 
-test('remote entries use explicit names and application package versions without fetching manifests', async t => {
+test('shared native preparation rejects remote starting URLs and legacy entry properties', async t => {
 	const value = await fixture(t);
 	await fs.writeFile(value.configPath, `module.exports = ${JSON.stringify({ apps: {
-		appId: 'app.cocreate.metadata', name: 'Remote app', entry: 'https://example.test/app/',
+		id: 'app.cocreate.metadata', name: 'Remote app', scope: './site', start_url: 'https://example.test/app/',
 		allowedOrigins: ['https://example.test']
-	} })};\n`);
-	const { manifest } = await prepare(value, { repoRoot: appsRoot });
-	assert.equal(manifest.name, 'Remote app');
-	assert.equal(manifest.version, '4.5.6');
-	assert.equal(manifest.entry, 'https://example.test/app/');
-	assert.equal(manifest.webManifest, undefined);
-
-	const unnamed = await fixture(t);
-	await fs.writeFile(unnamed.configPath, `module.exports = ${JSON.stringify({ apps: {
-		appId: 'app.cocreate.metadata', entry: 'https://example.test/app/',
-		allowedOrigins: ['https://example.test']
-	} })};\n`);
-	await assert.rejects(prepare(unnamed), /nonblank name/);
+	}, host: 'app.cocreate.metadata' })};\n`);
+	await assert.rejects(prepare(value, { repoRoot: appsRoot }), /apps.start_url must be a local URL path/);
 });
 
-test('native application ID remains required and is never inferred', async t => {
-	const value = await fixture(t, { includeAppId: false });
-	await assert.rejects(prepare(value), /requires appId/);
+test('native application ID defaults from the resolved host', async t => {
+	const value = await fixture(t, { includeId: false });
+	const { manifest } = await prepare(value);
+	assert.equal(manifest.appId, 'app.cocreate.metadata.app');
 });

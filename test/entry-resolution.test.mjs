@@ -71,7 +71,7 @@ test('preparation derives entry, injects bootstrap there, and preserves manifest
 	await write(webRoot, 'manifest.webmanifest', JSON.stringify(originalManifest));
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '2.1.0', author: 'CoCreate LLC' }));
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
-	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: { appId: 'app.cocreate.entryfixture', webDir: './src', output: './dist' } })};\n`);
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ host: 'app.cocreate.entryfixture', apps: { id: 'app.cocreate.entryfixture', scope: './src', output: './dist' } })};\n`);
 	const bundlePath = path.join(appRoot, 'native.js');
 	await fs.writeFile(bundlePath, 'bootstrap fixture');
 	const output = path.join(appRoot, 'prepared');

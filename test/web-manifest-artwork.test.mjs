@@ -39,9 +39,9 @@ async function fixture(t, { icons, manifest, manifestPath = 'manifest.webmanifes
 	const manifestLink = manifestPath ? `<link rel="manifest" href="${manifestPath}">` : '';
 	await fs.writeFile(path.join(webRoot, 'index.html'), `<html><head>${manifestLink}</head><body></body></html>`);
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '1.2.3' }));
-	const app = { appId: 'app.cocreate.manifestfixture', name: 'Manifest Fixture', version: '1.2.3', webDir: './web', entry: 'index.html' };
+	const app = { id: 'app.cocreate.manifestfixture', name: 'Manifest Fixture', version: '1.2.3', scope: './web' };
 	if (appIcon) app.icon = appIcon;
-	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), `module.exports = ${JSON.stringify({ apps: app })};\n`);
+	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), `module.exports = ${JSON.stringify({ host: 'app.cocreate.manifestfixture', apps: app })};\n`);
 	const outputDirectory = path.resolve(appRoot, output);
 	if (icons !== undefined) {
 		await fs.writeFile(path.join(appRoot, 'CoCreate.icons.js'), `module.exports = ${JSON.stringify({ source: './missing-master.png', output, icons })};\n`);
@@ -158,7 +158,7 @@ test('uses manifest-relative encoded URLs for nested manifests and external stag
 	const value = await fixture(t, {
 		output: './generated artwork',
 		manifestPath: 'nested/app manifest.webmanifest',
-		manifest: { name: 'Nested', icons: [] },
+		manifest: { name: 'Nested', start_url: '../index.html', icons: [] },
 		icons: [{ src: 'brand marks/mono mark.png', sizes: '64x64', type: 'image/png', purpose: 'monochrome' }]
 	});
 	await fs.writeFile(path.join(value.appRoot, 'CoCreate.icons.js'), `module.exports = ${JSON.stringify({
@@ -201,12 +201,11 @@ test('full 70-resource inventory yields only its canonical standard and maskable
 	assert.equal(configuredIcons.filter(icon => ['16x16.png', '32x32.png', '48x48.png'].includes(icon.src)).length, 3);
 });
 
-test('does not create a manifest or advertise absent resources', async t => {
+test('requires the source web manifest and advertises only available generated artwork', async t => {
 	const absent = await fixture(t, { manifestPath: null, icons: compatibleInventory.slice(0, 2) });
 	await fs.rm(path.join(absent.outputDirectory, '512x512.png'));
-	const preparedAbsent = await prepare(absent);
-	assert.equal(preparedAbsent.manifest.webManifest, undefined);
-	assert.equal(await fs.stat(path.join(preparedAbsent.output, 'manifest.webmanifest')).then(() => true, () => false), false);
+	await assert.rejects(prepare(absent), /required web manifest/);
+	await assert.rejects(fs.stat(path.join(absent.appRoot, 'prepared output')), { code: 'ENOENT' });
 
 	const missing = await fixture(t, {
 		icons: compatibleInventory.slice(0, 2), manifest: { name: 'Missing', custom: 'preserved' }

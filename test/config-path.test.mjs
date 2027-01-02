@@ -154,9 +154,9 @@ test('external preparation resolves app-relative paths from an unrelated invocat
 	const configPath = path.join(app, 'CoCreate.config.js');
 	await fs.mkdir(web, { recursive: true });
 	await fs.mkdir(unrelated);
-	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ apps: {
-		appId: 'com.example.external', name: 'External fixture', version: '2.1.0',
-		webDir: './web source', entry: 'index.html', capabilities: []
+	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ host: 'app.example.external', apps: {
+		id: 'com.example.external', name: 'External fixture', version: '2.1.0',
+		scope: './web source', capabilities: []
 	} })};\n`);
 	await fs.writeFile(path.join(web, 'index.html'), '<html><head><link rel="manifest" href="manifest.webmanifest"></head><body></body></html>');
 	await fs.writeFile(path.join(web, 'manifest.webmanifest'), JSON.stringify({ name: 'External fixture', icons: [] }));
@@ -201,22 +201,22 @@ test('preparation CLI rejects missing application configuration and malformed or
 	await fs.writeFile(malformed, 'export default { apps: ;');
 	result = run(malformed);
 	assert.notEqual(result.status, 0);
-	assert.match(result.stderr, /requires an apps object/);
+	assert.match(result.stderr, /Failed to load configuration|Unexpected token/);
 	const noApps = path.join(temp, 'no apps config.js');
-	await fs.writeFile(noApps, 'module.exports = { name: "not native app config" };');
+	await fs.writeFile(noApps, 'module.exports = { host: "app.no-apps.test", name: "not native app config" };');
 	result = run(noApps);
 	assert.notEqual(result.status, 0);
-	assert.match(result.stderr, /requires an apps object/);
+	assert.match(result.stderr, /must contain an apps object/);
 	const npmApp = path.join(temp, 'npm invocation app');
 	await fs.mkdir(npmApp);
-	await fs.writeFile(path.join(npmApp, 'CoCreate.config.js'), 'module.exports = { name: "web-only app" };');
+	await fs.writeFile(path.join(npmApp, 'CoCreate.config.js'), 'module.exports = { host: "app.web-only.test", name: "web-only app" };');
 	result = spawnSync('npm', ['--prefix', root, 'run', 'apps:prepare:assets'], {
 		cwd: npmApp,
 		env: { ...process.env, HOME: path.join(temp, 'empty home'), COCREATE_APPS_CONFIG: undefined },
 		encoding: 'utf8'
 	});
 	assert.notEqual(result.status, 0);
-	assert.match(result.stdout + result.stderr, /requires an apps object/);
+	assert.match(result.stdout + result.stderr, /must contain an apps object/);
 });
 
 test('platform dispatcher propagates an explicit external configuration without platform flags', async t => {

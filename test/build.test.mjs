@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
+import { resolveApplicationDefinition } from '../scripts/application-definition.mjs';
 import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
 import { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry } from '../scripts/ios/build-metadata.mjs';
 import { createAssetCatalog } from '../scripts/ios/prepare-icon.mjs';
@@ -38,9 +39,10 @@ test('webpack selects separate native entry/output and uploads only with explici
 test('app preparation copies assets, inserts native bootstrap first, and records a content digest', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-app-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  await fs.mkdir(path.join(temp, 'app')); await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head><script src="app.js"></script></head></html>');
+ await fs.writeFile(path.join(temp, 'app/manifest.webmanifest'), JSON.stringify({ name: 'Test', icons: [] }));
  await fs.writeFile(path.join(temp, 'app/app.js'), 'app'); await fs.writeFile(path.join(temp, 'native.js'), 'native bootstrap');
- const config = { appId: 'app.cocreate.test', name: 'Test', version: '1.0.0', webDir: './app', entry: 'index.html' };
- const configPath = path.join(temp, 'CoCreate.config.js'); await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+ const config = { id: 'app.cocreate.test', name: 'Test', version: '1.0.0', scope: './app' };
+ const configPath = path.join(temp, 'CoCreate.config.js'); await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ host: 'app.cocreate.test', apps: config }) + ';\n');
  const a = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  assert.equal(a.manifest.description, 'Test');
  assert.deepEqual(createIOSBuildSettings(a.manifest), {
@@ -61,8 +63,8 @@ test('app preparation copies assets, inserts native bootstrap first, and records
  assert.equal(await fs.readFile(path.join(a.output, '_cocreate/apps.js'), 'utf8'), 'native bootstrap');
  const b = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  assert.equal(a.manifest.assetsSha256, b.manifest.assetsSha256);
- config.entry = '../outside.html'; await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
- await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /within webDir/);
+	config.start_url = '../outside.html'; await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ host: 'app.cocreate.test', apps: config }) + ';\n');
+	await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /outside the application source scope/);
 });
 
 test('native preparation injects only the bridge and preserves compiled application files', async t => {
@@ -77,7 +79,7 @@ test('native preparation injects only the bridge and preserves compiled applicat
  await fs.writeFile(path.join(temp, 'package.json'), JSON.stringify({ name: 'app.host.fixture', version: '1.0.0' }));
  const configPath = path.join(temp, 'CoCreate.config.js');
  const host = 'wss://dev.example.test:8443';
- await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ host, apps: { appId: 'app.host.fixture', webDir: './src', entry: 'admin/index.html' } })};\n`);
+ await fs.writeFile(configPath, `module.exports = ${JSON.stringify({ host, apps: { id: 'app.host.fixture', scope: './src', start_url: './src/admin/index.html' } })};\n`);
  const prepared = await prepareApp({ configPath, repoRoot: root, bundlePath, outputDir: path.join(temp, 'prepared') });
  const html = await fs.readFile(path.join(prepared.output, 'admin/index.html'), 'utf8');
  assert.doesNotMatch(html, /CoCreateConfig|data-cocreate-host|_cocreate\/host\.js/);
@@ -90,6 +92,29 @@ test('native preparation injects only the bridge and preserves compiled applicat
  assert.equal(await fs.readFile(path.join(prepared.output, 'dist/CoCreate.js'), 'utf8'), 'compiled distribution stays unchanged');
  assert.equal(await fs.readFile(path.join(web, 'admin/index.html'), 'utf8'), entry);
 });
+
+test('shared native preparation resolves configuration once and accepts an existing normalized definition', async t => {
+	const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-definition-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
+	const source = path.join(temp, 'src'); await fs.mkdir(source);
+	await fs.writeFile(path.join(source, 'index.html'), '<html><head></head></html>');
+	await fs.writeFile(path.join(source, 'manifest.webmanifest'), JSON.stringify({ name: 'Definition fixture', icons: [] }));
+	await fs.writeFile(path.join(temp, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+	const configPath = path.join(temp, 'CoCreate.config.js');
+	await fs.writeFile(configPath, 'module.exports = { host: "app.native.definition", apps: { chrome: {}, android: {}, ios: {}, windows: {} } };\n');
+	const bundlePath = path.join(temp, 'native.js'); await fs.writeFile(bundlePath, 'native bridge');
+	const originalPrompt = Config.prompt;
+	let promptCalls = 0;
+	Config.prompt = async (...args) => { promptCalls++; return originalPrompt(...args); };
+	try {
+		const prepared = await prepareApp({ configPath, repoRoot: temp, bundlePath, outputDir: path.join(temp, 'first prepared') });
+		assert.equal(promptCalls, 1);
+		assert.equal(prepared.application.id, 'app.native.definition.app');
+		assert.deepEqual(prepared.manifest.capabilities, []);
+		const second = await prepareApp({ application: prepared.application, repoRoot: temp, bundlePath, outputDir: path.join(temp, 'second prepared') });
+		assert.equal(promptCalls, 1);
+		assert.equal(second.manifest.appId, prepared.application.id);
+	} finally { Config.prompt = originalPrompt; }
+});
 test('native bridge compilation is explicit, while preparation consumes an existing bundle', async t => {
  const packageJson = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
  assert.match(packageJson.scripts['build:native'], /webpack .*--env native=true/);
@@ -98,9 +123,10 @@ test('native bridge compilation is explicit, while preparation consumes an exist
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-bridge-lifecycle-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  const webDir = path.join(temp, 'web'); await fs.mkdir(webDir);
  await fs.writeFile(path.join(webDir, 'index.html'), '<html><head></head></html>');
+ await fs.writeFile(path.join(webDir, 'manifest.webmanifest'), JSON.stringify({ name: 'Bridge', icons: [] }));
  const configPath = path.join(temp, 'CoCreate.config.js');
- await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: {
-  appId: 'app.cocreate.bridge', name: 'Bridge', version: '1.0.0', webDir: './web', entry: 'index.html'
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ host: 'app.cocreate.bridge', apps: {
+  id: 'app.cocreate.bridge', name: 'Bridge', version: '1.0.0', scope: './web'
  } }) + ';\n');
  const missingBundle = path.join(temp, 'dist/native/CoCreate-apps.native.min.js');
  await assert.rejects(prepareApp({ configPath, repoRoot: temp }), error => {
@@ -119,11 +145,12 @@ test('app preparation normalizes shared metadata and validates configured artwor
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-metadata-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  await fs.mkdir(path.join(temp, 'app', 'images'), { recursive: true });
  await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head></head></html>');
+ await fs.writeFile(path.join(temp, 'app/manifest.webmanifest'), JSON.stringify({ name: 'Metadata', icons: [] }));
  await fs.writeFile(path.join(temp, 'app/images/icon.png'), 'image fixture');
  await fs.writeFile(path.join(temp, 'native.js'), 'native bootstrap');
- const config = { appId: 'app.cocreate.metadata', name: 'Metadata', version: '1.0.0', description: '  Shared fixture  ', publisher: 'CN=Example Publisher', publisherDisplayName: 'Example', icon: 'images/icon.png', webDir: './app', entry: 'index.html' };
+ const config = { id: 'app.cocreate.metadata', name: 'Metadata', version: '1.0.0', description: '  Shared fixture  ', publisher: 'CN=Example Publisher', publisherDisplayName: 'Example', icon: 'images/icon.png', scope: './app' };
  const configPath = path.join(temp, 'CoCreate.config.js');
- const saveConfig = async () => fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+ const saveConfig = async () => fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ host: 'app.cocreate.metadata', apps: config }) + ';\n');
  await saveConfig(); Config.clear();
  const prepared = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  assert.equal(prepared.manifest.description, 'Shared fixture');
@@ -582,8 +609,9 @@ test('iOS local build maps simulator, device, archive, configuration, and signin
  const bin = path.join(temp, 'bin'); const assets = path.join(temp, 'prepared web'); const source = path.join(temp, 'source web'); const appRoot = path.join(temp, 'consumer app'); const configPath = path.join(appRoot, 'CoCreate.config.js'); const capture = path.join(temp, 'xcode-args');
  const appId = `com.example.command${randomUUID().replaceAll('-', '')}`;
  await fs.mkdir(bin); await fs.mkdir(assets); await fs.mkdir(source); await fs.mkdir(appRoot, { recursive: true });
- await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: { appId, name: 'Command Fixture', version: '1.2.3', webDir: '../source web', entry: 'index.html' } }) + ';\n');
- await fs.writeFile(path.join(source, 'index.html'), '<html><head></head><body></body></html>');
+	await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ host: 'app.command.fixture', apps: { appId, id: appId, name: 'Command Fixture', version: '1.2.3', scope: '../source web' } }) + ';\n');
+	await fs.writeFile(path.join(source, 'index.html'), '<html><head></head><body></body></html>');
+	await fs.writeFile(path.join(source, 'manifest.webmanifest'), JSON.stringify({ name: 'Command Fixture', start_url: './index.html', icons: [] }));
  await fs.writeFile(path.join(assets, 'app.json'), JSON.stringify({ appId, name: 'Command Fixture', version: '1.2.3', entry: 'index.html', icon: 'assets/images/icons/1024x1024.png' }));
  await fs.writeFile(path.join(assets, 'index.html'), '<html><head></head><body></body></html>');
  const icon = Buffer.alloc(33); Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(icon);
@@ -879,10 +907,11 @@ test('documented iOS native example sends the shared Apps envelope and renders t
 test('app preparation preserves exact native authorization entries and defaults to deny', async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-native-auth-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  await fs.mkdir(path.join(temp, 'app')); await fs.writeFile(path.join(temp, 'app/index.html'), '<html><head></head></html>');
+ await fs.writeFile(path.join(temp, 'app/manifest.webmanifest'), JSON.stringify({ name: 'Test', icons: [] }));
  await fs.writeFile(path.join(temp, 'native.js'), 'native bootstrap');
- const config = { appId: 'app.cocreate.auth', name: 'Test', version: '1.0.0', webDir: './app', entry: 'index.html', nativeAuthorization: ['com.example.NativeFixture', 'com.example.NativeFixture.run', 'System.Math', 'System.Math.Max', 'NSString', 'NSString.stringWithString:', 'NSMutableArray.addObject:', 'UIViewController.presentViewController:animated:completion:'] };
+ const config = { id: 'app.cocreate.auth', name: 'Test', version: '1.0.0', scope: './app', nativeAuthorization: ['com.example.NativeFixture', 'com.example.NativeFixture.run', 'System.Math', 'System.Math.Max', 'NSString', 'NSString.stringWithString:', 'NSMutableArray.addObject:', 'UIViewController.presentViewController:animated:completion:'] };
  const configPath = path.join(temp, 'CoCreate.config.js');
- await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ host: 'app.cocreate.auth', apps: config }) + ';\n');
  Config.clear();
  const prepared = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
  const written = JSON.parse(await fs.readFile(path.join(prepared.output, 'app.json'), 'utf8'));
@@ -898,12 +927,12 @@ test('app preparation preserves exact native authorization entries and defaults 
   ['NSString.:description']
  ]) {
   config.nativeAuthorization = invalid;
-  await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+  await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ host: 'app.cocreate.auth', apps: config }) + ';\n');
   Config.clear();
   await assert.rejects(prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') }), /valid selector components/);
  }
  delete config.nativeAuthorization;
- await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ apps: config }) + ';\n');
+ await fs.writeFile(configPath, 'module.exports = ' + JSON.stringify({ host: 'app.cocreate.auth', apps: config }) + ';\n');
  Config.clear();
  Config.delete('apps.nativeAuthorization');
  const deniedByDefault = await prepareApp({ configPath, repoRoot: temp, bundlePath: path.join(temp, 'native.js') });
