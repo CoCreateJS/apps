@@ -53,20 +53,28 @@ test('distribution paths share apps.output defaults, relative and absolute roots
 test('distribution path CLI reads the selected external config and reports invalid output clearly', async t => {
 	const appRoot = await fixture(t, 'distribution cli');
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.mkdir(path.join(appRoot, 'src'), { recursive: true });
+	await fs.writeFile(path.join(appRoot, 'src/index.html'), '<html></html>');
+	await fs.writeFile(path.join(appRoot, 'src/manifest.webmanifest'), JSON.stringify({ name: 'CLI Fixture', start_url: 'index.html' }));
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '1.0.0' }));
 	const run = platform => spawnSync(process.execPath, [path.join(root, 'scripts/config-path.mjs'), '--distribution', platform], {
 		cwd: appRoot, env: { ...process.env, INIT_CWD: appRoot, COCREATE_APPS_CONFIG: configPath }, encoding: 'utf8'
 	});
-	await fs.writeFile(configPath, `module.exports = { apps: { appId: 'com.example.output', output: '../releases' } };\n`);
+	await fs.writeFile(configPath, `module.exports = { host: 'app.example.test', apps: { output: '../releases', chrome: {} } };\n`);
 	let result = run('ios');
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(result.stdout.trim(), path.join(path.dirname(appRoot), 'releases', 'ios'));
 	result = run('chrome');
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(result.stdout.trim(), path.join(path.dirname(appRoot), 'releases', 'chrome'));
-	await fs.writeFile(configPath, `module.exports = { apps: { appId: 'com.example.output', output: 17 } };\n`);
+	await fs.writeFile(configPath, `module.exports = { host: 'app.example.test', apps: { chrome: {} } };\n`);
+	result = run('chrome');
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), path.join(appRoot, 'apps', 'chrome'));
+	await fs.writeFile(configPath, `module.exports = { host: 'app.example.test', apps: { output: 17, chrome: {} } };\n`);
 	result = run('chrome');
 	assert.notEqual(result.status, 0);
-	assert.match(result.stderr, /apps\.output must be a nonempty filesystem path string/);
+	assert.match(result.stderr, /apps\.output must be a nonempty filesystem path/);
 });
 
 test('application-root CLI honors invoking, explicit, and environment configuration selection', async t => {

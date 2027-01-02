@@ -6,15 +6,15 @@ import { optionalText, packageAuthorName, resolveApplicationMetadata } from './a
 import { discoverWebManifest, readWebManifest, resolveAppEntry } from './web-manifest.mjs';
 
 const promptItems = {
-	apps: {},
+	apps: { prompt: false },
 	host: { prompt: 'Application backend host: ' },
-	'apps.scope': '', 'apps.start_url': '', 'apps.id': '', 'apps.output': '',
-	'apps.version': '', 'apps.name': '', 'apps.short_name': '', 'apps.description': '',
-	'apps.icons': [], 'apps.theme_color': '', 'apps.background_color': '', 'apps.display': '',
-	'apps.orientation': '', 'apps.categories': [], 'apps.publisher': '',
-	'apps.publisherDisplayName': '', 'apps.icon': '', 'apps.capabilities': [],
-	'apps.nativeAuthorization': [], 'apps.allowedOrigins': [],
-	'apps.chrome': {}, 'apps.android': {}, 'apps.ios': {}, 'apps.windows': {}
+	'apps.scope': { prompt: false }, 'apps.start_url': { prompt: false }, 'apps.id': { prompt: false }, 'apps.output': { prompt: false },
+	'apps.version': { prompt: false }, 'apps.name': { prompt: false }, 'apps.short_name': { prompt: false }, 'apps.description': { prompt: false },
+	'apps.icons': { prompt: false }, 'apps.theme_color': { prompt: false }, 'apps.background_color': { prompt: false }, 'apps.display': { prompt: false },
+	'apps.orientation': { prompt: false }, 'apps.categories': { prompt: false }, 'apps.publisher': { prompt: false },
+	'apps.publisherDisplayName': { prompt: false }, 'apps.icon': { prompt: false }, 'apps.capabilities': { prompt: false },
+	'apps.nativeAuthorization': { prompt: false }, 'apps.allowedOrigins': { prompt: false },
+	'apps.chrome': { prompt: false }, 'apps.android': { prompt: false }, 'apps.ios': { prompt: false }, 'apps.windows': { prompt: false }
 };
 
 function within(root, target) {
@@ -54,7 +54,7 @@ function decodedPath(pathname) {
 	}).join('/');
 }
 
-async function resolveConfiguredStart(scope, value) {
+async function resolveConfiguredStart(projectRoot, scope, value) {
 	if (typeof value !== 'string' || !value.trim() || /[\\\u0000-\u001f\u007f]/.test(value))
 		throw new Error('Apps: apps.start_url must be a nonempty local URL path.');
 	value = value.trim();
@@ -64,7 +64,9 @@ async function resolveConfiguredStart(scope, value) {
 	const suffix = suffixIndex < 0 ? '' : value.slice(suffixIndex);
 	if (!pathname) throw new Error('Apps: apps.start_url requires a path.');
 	const decoded = decodedPath(pathname);
-	const candidate = pathname.startsWith('/') ? path.resolve(scope, `.${decoded}`) : path.resolve(scope, decoded);
+	const projectCandidate = pathname.startsWith('/') ? undefined : path.resolve(projectRoot, decoded);
+	const candidate = pathname.startsWith('/') ? path.resolve(scope, `.${decoded}`)
+		: projectCandidate && within(scope, projectCandidate) ? projectCandidate : path.resolve(scope, decoded);
 	if (!within(scope, candidate)) throw new Error('Apps: Starting document is outside the application source scope.');
 	let real;
 	try { real = await fs.realpath(candidate); }
@@ -77,8 +79,8 @@ async function resolveConfiguredStart(scope, value) {
 	return resolveAppEntry(scope, `${path.relative(scope, real).split(path.sep).join('/')}${suffix}`);
 }
 
-async function initialEntry(scope, startURL) {
-	if (startURL !== undefined) return resolveConfiguredStart(scope, startURL);
+async function initialEntry(projectRoot, scope, startURL) {
+	if (startURL !== undefined) return resolveConfiguredStart(projectRoot, scope, startURL);
 	try {
 		const stat = await fs.stat(path.join(scope, 'index.html'));
 		if (!stat.isFile()) throw new Error(`Apps: Starting document "index.html" within "${scope}" is not a file.`);
@@ -140,7 +142,7 @@ export async function normalizeApplicationDefinition({ config, projectRoot = pro
 	}
 	if (!(await fs.stat(scope)).isDirectory()) throw new Error(`Apps: Application source scope "${scopeValue}" is not a directory.`);
 
-	const candidate = await initialEntry(scope, apps.start_url);
+	const candidate = await initialEntry(projectRoot, scope, apps.start_url);
 	const webManifest = await discoverManifest(scope, candidate);
 	let entry;
 	if (apps.start_url !== undefined) entry = candidate;
@@ -182,6 +184,7 @@ export async function normalizeApplicationDefinition({ config, projectRoot = pro
 		host: resolvedHost.host,
 		hostname: resolvedHost.hostname,
 		id: resolvedHost.id,
+		configPath: path.resolve(configPath),
 		projectRoot,
 		sourceScope: scope,
 		sourceScopeRelative: path.relative(projectRoot, scope) || '.',

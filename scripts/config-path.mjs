@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const defaultPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -107,11 +108,24 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
 			console.log(resolveAppPaths(args[2], { packageRoot: defaultPackageRoot }).appRoot);
 		} else if (args[0] === '--distribution') {
 			if (args.length !== 2 || !Object.hasOwn(distributionOverrides, args[1])) throw new Error('Usage: config-path.mjs --distribution <android|windows|ios|chrome>');
-			const { default: Config } = await import('@cocreate/config');
-			const appPaths = resolveAppPaths(undefined, { packageRoot: defaultPackageRoot });
-			const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
-			if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('CoCreate configuration requires an apps object.');
-			console.log(resolveAppDistributionPath(apps, args[1], { appRoot: appPaths.appRoot, override: process.env[distributionOverrides[args[1]]] }));
+			if (args[1] === 'chrome') {
+				const definitionUrl = new URL('./application-definition.mjs', import.meta.url).href;
+				const source = `import { resolveApplicationDefinition } from ${JSON.stringify(definitionUrl)};\n` +
+					`import { resolveAppDistributionPath } from ${JSON.stringify(new URL('./config-path.mjs', import.meta.url).href)};\n` +
+					`const application = await resolveApplicationDefinition({ packageRoot: ${JSON.stringify(defaultPackageRoot)} });\n` +
+					`console.log(resolveAppDistributionPath({ output: application.outputRoot }, 'chrome', { appRoot: application.projectRoot, override: process.env.COCREATE_CHROME_DIST_DIR }));`;
+				const result = spawnSync(process.execPath, ['--input-type=module', '--eval', source], {
+					cwd: process.env.INIT_CWD || process.cwd(), env: process.env, stdio: 'inherit'
+				});
+				if (result.error) throw result.error;
+				if (result.status !== 0) throw new Error(`Chrome distribution path resolution failed with exit code ${result.status}.`);
+			} else {
+				const { default: Config } = await import('@cocreate/config');
+				const appPaths = resolveAppPaths(undefined, { packageRoot: defaultPackageRoot });
+				const { apps } = await Config.prompt({ apps: {} }, false, false, appPaths.configPath);
+				if (!apps || typeof apps !== 'object' || Array.isArray(apps)) throw new Error('CoCreate configuration requires an apps object.');
+				console.log(resolveAppDistributionPath(apps, args[1], { appRoot: appPaths.appRoot, override: process.env[distributionOverrides[args[1]]] }));
+			}
 		} else {
 			if (args.length && (args.length !== 2 || args[0] !== '--config')) throw new Error('Usage: config-path.mjs [--config <application-config-path>]');
 			console.log(resolveAppConfigPath(args[1]));

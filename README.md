@@ -74,6 +74,17 @@ Preparation reads shared metadata from the selected application configuration, i
 
 Explicit values take precedence; invalid values produce an error instead of falling back.
 
+For Chrome, the shared application normalizer supplies the source scope, launch URL, application identity, and output root. A consuming project can declare only the Chrome-specific object alongside its required top-level host:
+
+```js
+module.exports = {
+	host: "dev.cocreatejs.com",
+	apps: { chrome: {} }
+};
+```
+
+An explicit `apps.start_url` may be project-relative (for example, `./src/admin/index.html`) or relative to the configured source scope. The original `manifest.webmanifest` remains unchanged. Android, iOS, and Windows generators continue to use their existing configuration contract until their separate migrations.
+
 The web manifest supplies web artwork declarations. Platform-specific artwork also comes from the consuming app's `CoCreate.icons.js` inventory. Apps prepares and validates those resources; it does not invent artwork or compensate for the source image.
 
 Capabilities describe native execute routes. Build commands select one platform explicitly; the optional `apps.platforms` object is reserved for platform-specific settings and does not select builds. Native authorization is separate and defaults to an empty set. Wildcards are not supported. For example, opt into Android and authorize only the exact members needed by an application:

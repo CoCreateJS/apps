@@ -84,7 +84,7 @@ test('explicit start_url overrides manifest start_url; directory entry selects i
 	const value = await fixture(t, { manifest: { name: 'Fixture', start_url: '/missing.html' } });
 	await fs.mkdir(path.join(value.source, 'launch'), { recursive: true });
 	await fs.writeFile(path.join(value.source, 'launch/index.html'), '<html><head></head></html>');
-	const result = await normalize(value, { start_url: 'launch/?view=compact#home' });
+	const result = await normalize(value, { start_url: './src/launch/?view=compact#home' });
 	assert.equal(result.start.path, 'launch/index.html');
 	assert.equal(result.start.url, 'launch/index.html?view=compact#home');
 });

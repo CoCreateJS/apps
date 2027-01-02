@@ -1,14 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Config from '@cocreate/config';
-import { resolveAppPaths } from '../config-path.mjs';
 import { loadArtworkConfig } from '../artwork-config.mjs';
-import { resolveApplicationMetadata } from '../application-metadata.mjs';
-import { discoverWebManifest, resolveAppEntry, resolveManifestResource, resolveWebAsset } from '../web-manifest.mjs';
+import { resolveApplicationDefinition } from '../application-definition.mjs';
+import { resolveManifestResource, resolveWebAsset } from '../web-manifest.mjs';
 
 const appsPackageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const appIdPattern = /^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/;
 const iconSizes = new Set([16, 32, 48, 128, 192, 256, 512]);
 export const defaultServiceWorkerPath = 'service-worker.js';
 const defaultChromeConfig = {
@@ -219,30 +216,27 @@ async function addCompatibleIcons(webRoot, webManifest) {
 	return Object.fromEntries([...selected.entries()].sort(([left], [right]) => left - right).map(([size, source]) => [String(size), source]));
 }
 
-export async function resolveChromeManifest({ configPath, cwd, packageRoot = appsPackageRoot } = {}) {
-	const appPaths = resolveAppPaths(configPath, { cwd, packageRoot });
-	const { apps, host } = await Config.prompt({ apps: {}, host: {} }, true, false, appPaths.configPath);
-	if (!apps || !isRecord(apps)) throw new Error('Application configuration requires an apps object.');
-	const config = apps;
-	if (typeof config.appId !== 'string' || !appIdPattern.test(config.appId)) throw new Error('App configuration requires a valid apps.appId.');
-	if (typeof config.webDir !== 'string' || !config.webDir.trim()) throw new Error('Packaged Chrome applications require apps.webDir.');
-	const appChrome = config.chrome === undefined ? {} : config.chrome;
+export async function resolveChromeManifest({ application, configPath, cwd, packageRoot = appsPackageRoot } = {}) {
+	application ??= await resolveApplicationDefinition({ configPath, cwd, packageRoot });
+	if (!application || typeof application !== 'object' || !application.projectRoot || !application.sourceScope || !application.webManifest || !application.start)
+		throw new Error('Chrome generation requires a normalized application definition.');
+	if (typeof application.host !== 'string' || !application.host.trim())
+		throw new Error('Chrome generation requires a resolved application host.');
+	const appChrome = application.platforms?.chrome ?? {};
 	if (!isRecord(appChrome)) throw new Error('apps.chrome must be an object when configured.');
 	const chromeConfig = {
 		...defaultChromeConfig,
 		...appChrome,
-		origin: resolveChromeOrigin(host),
+		origin: resolveChromeOrigin(application.host),
 		sidePanel: resolveSidePanelSettings(appChrome.sidePanel === undefined ? defaultChromeConfig.sidePanel : appChrome.sidePanel)
 	};
 	if (chromeConfig.manifest === undefined) chromeConfig.manifest = {};
 	if (!isRecord(chromeConfig.manifest)) throw new Error('apps.chrome.manifest must be an object.');
 
-	const webRoot = await fs.realpath(path.resolve(appPaths.appRoot, config.webDir));
-	const discovery = await resolveAppEntry(webRoot, config.entry);
-	const discoveryHTML = await fs.readFile(path.join(webRoot, discovery.path), 'utf8');
-	const webManifest = await discoverWebManifest(webRoot, discovery.path, discoveryHTML);
-	const resolvedEntry = await resolveAppEntry(webRoot, config.entry, webManifest);
-	const metadata = resolveApplicationMetadata(config, appPaths.configPath, webManifest);
+	const webRoot = application.sourceScope;
+	const webManifest = { path: application.webManifest.path, manifest: application.webManifest.contents };
+	const resolvedEntry = { path: application.start.path, entry: application.start.url };
+	const metadata = application.metadata;
 	const iconSources = await addCompatibleIcons(webRoot, webManifest);
 	const defaultIcons = Object.fromEntries(Object.keys(iconSources).map(size => [size, `dist/icons/${size}.png`]));
 	const defaults = {
@@ -273,24 +267,27 @@ export async function resolveChromeManifest({ configPath, cwd, packageRoot = app
 		.filter(([size]) => chromeConfig.manifest.icons?.[size] === undefined && manifest.icons?.[size] === defaultIcons[size])
 		.map(([size, source]) => [size, { source, path: defaultIcons[size] }]));
 	return {
+		application,
 		manifest,
 		chromeIcons,
 		chromeConfig: { origin: chromeConfig.origin, sidePanel: chromeConfig.sidePanel },
 		manifestOverrides: chromeConfig.manifest,
-		source: { webRoot, entryPath: resolvedEntry.path, webManifestPath: webManifest?.path },
-		app: { appId: config.appId, entry: resolvedEntry.entry, output: config.output, ...metadata },
-		appPaths
+		source: { webRoot, entryPath: resolvedEntry.path, webManifestPath: webManifest.path }
 	};
 }
 
-export async function generateChromeManifest({ configPath, cwd, packageRoot: selectedPackageRoot = appsPackageRoot, outputDir } = {}) {
-	const resolved = await resolveChromeManifest({ configPath, cwd, packageRoot: selectedPackageRoot });
-	const outputDirectory = path.resolve(resolved.appPaths.appRoot,
-		outputDir ?? process.env.COCREATE_CHROME_BUILD_DIR ?? path.join('build', resolved.app.appId, 'chrome'));
+async function writeChromeManifest(resolved, outputDirectory) {
 	await fs.mkdir(outputDirectory, { recursive: true });
 	const output = path.join(outputDirectory, 'manifest.json');
 	await fs.writeFile(output, JSON.stringify(resolved.manifest, null, 2) + '\n');
 	return { ...resolved, output };
+}
+
+export async function generateChromeManifest({ application, configPath, cwd, packageRoot: selectedPackageRoot = appsPackageRoot, outputDir } = {}) {
+	const resolved = await resolveChromeManifest({ application, configPath, cwd, packageRoot: selectedPackageRoot });
+	const outputDirectory = path.resolve(resolved.application.projectRoot,
+		outputDir ?? process.env.COCREATE_CHROME_BUILD_DIR ?? path.join('build', resolved.application.id, 'chrome'));
+	return writeChromeManifest(resolved, outputDirectory);
 }
 
 async function main() {

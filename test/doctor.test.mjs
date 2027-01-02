@@ -244,7 +244,17 @@ test('all platform doctors report apps.output while preserving platform-specific
 		collectAndroidDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
 		collectWindowsDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
 		collectIOSDiagnostics({ appRoot, app: configured, host: 'linux', run: successfulTools() }),
-		collectChromeDiagnostics({ appRoot, app: configured, host: 'linux', run: chromeRun })
+		collectChromeDiagnostics({
+			application: {
+				projectRoot: appRoot,
+				sourceScope: path.join(appRoot, 'src'),
+				outputRoot: path.resolve(appRoot, configured.output),
+				id: configured.appId,
+				host: 'app.example.test',
+				metadata: { version: configured.version }
+			},
+			host: 'linux', run: chromeRun
+		})
 	];
 	for (const [index, platform] of ['android', 'windows', 'ios', 'chrome'].entries()) {
 		const expected = path.join(path.dirname(appRoot), 'releases', platform);
@@ -255,7 +265,7 @@ test('all platform doctors report apps.output while preserving platform-specific
 	assert.equal(reports[3].readiness, 'missing-prerequisites');
 	assert.equal(reports[3].tools.pythonZip.available, true);
 	assert.equal(reports[3].tools.pythonZip.version, '3.12.3');
-	assert.ok(reports[3].missing.includes('apps.webDir is required'));
+	assert.equal(reports[3].missing.some(item => item.includes('apps.webDir')), false);
 	assert.ok(reports[3].missing.some(item => item.startsWith('compiled application distribution is missing')));
 	const override = path.join(appRoot, 'release override');
 	const report = collectWindowsDiagnostics({ appRoot, app: configured, host: 'linux', env: { COCREATE_WINDOWS_DIST_DIR: override }, run: successfulTools() });

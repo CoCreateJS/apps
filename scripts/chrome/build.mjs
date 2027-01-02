@@ -8,11 +8,11 @@ const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 export async function buildChromeDistribution({ configPath, cwd, packageRoot: selectedPackageRoot = packageRoot, outputDir, distributionDir, archiveTool, archiveRun } = {}) {
 	const prepared = await prepareChromeAssets({ configPath, cwd, packageRoot: selectedPackageRoot, outputDir });
-	const distributionDirectory = distributionDir ?? resolveAppDistributionPath(prepared.app, 'chrome', {
-		appRoot: prepared.appPaths.appRoot,
+	const distributionDirectory = distributionDir ?? resolveAppDistributionPath({ output: prepared.application.outputRoot }, 'chrome', {
+		appRoot: prepared.application.projectRoot,
 		override: process.env.COCREATE_CHROME_DIST_DIR
 	});
-	const archivePath = path.join(distributionDirectory, `${prepared.app.appId}-${prepared.app.version}.zip`);
+	const archivePath = path.join(distributionDirectory, `${prepared.application.id}-${prepared.application.metadata.version}.zip`);
 	const archive = await createChromeArchive({ sourceDirectory: prepared.output, archivePath, tool: archiveTool, runCommand: archiveRun });
 	return { ...prepared, distributionDirectory, archivePath: archive.archivePath, archiveBytes: archive.bytes };
 }

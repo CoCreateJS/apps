@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolveWebAsset } from '../web-manifest.mjs';
-import { generateChromeManifest, resolveChromeManifest } from './manifest.mjs';
+import { resolveChromeManifest } from './manifest.mjs';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -143,9 +143,9 @@ async function directoryMetrics(root) {
 
 export async function prepareChromeAssets({ configPath, cwd, packageRoot: selectedPackageRoot = packageRoot, outputDir } = {}) {
 	const resolved = await resolveChromeManifest({ configPath, cwd, packageRoot: selectedPackageRoot });
-	const applicationRoot = await fs.realpath(resolved.appPaths.appRoot);
+	const applicationRoot = resolved.application.projectRoot;
 	const destination = path.resolve(applicationRoot,
-		outputDir ?? process.env.COCREATE_CHROME_BUILD_DIR ?? path.join('build', resolved.app.appId, 'chrome'));
+		outputDir ?? process.env.COCREATE_CHROME_BUILD_DIR ?? path.join('build', resolved.application.id, 'chrome'));
 	if (destination === applicationRoot || !within(applicationRoot, destination) || within(resolved.source.webRoot, destination))
 		throw new Error('Chrome output must remain inside the application directory and outside webDir.');
 	const parent = path.dirname(destination);
@@ -155,11 +155,12 @@ export async function prepareChromeAssets({ configPath, cwd, packageRoot: select
 		throw new Error('Chrome output parent must remain inside the application directory and outside webDir.');
 	const staging = path.join(parent, `.chrome-stage-${randomUUID()}`);
 	const previous = path.join(parent, `.chrome-previous-${randomUUID()}`);
-	await fs.mkdir(staging, { recursive: true });
 	try {
-		const generated = await generateChromeManifest({ configPath, cwd, packageRoot: selectedPackageRoot, outputDir: staging });
+		await fs.mkdir(staging, { recursive: true });
+		const generated = { ...resolved, output: path.join(staging, 'manifest.json') };
+		await fs.writeFile(generated.output, JSON.stringify(generated.manifest, null, 2) + '\n');
 		const copied = new Set();
-		const entryPath = resolved.source.entryPath;
+		const entryPath = resolved.application.start.path;
 		const entrySource = path.join(resolved.source.webRoot, ...entryPath.split('/'));
 		const entryDestination = path.join(staging, ...entryPath.split('/'));
 		if (!within(resolved.source.webRoot, entrySource) || !within(staging, entryDestination))

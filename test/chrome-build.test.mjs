@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildChromeDistribution } from '../scripts/chrome/build.mjs';
 import { findPythonZipTool } from '../scripts/chrome/archive.mjs';
+import { resolveApplicationDefinition } from '../scripts/application-definition.mjs';
 import { collectChromeDiagnostics } from '../scripts/doctor.mjs';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
@@ -20,7 +21,7 @@ function pngHeader(width, height) {
 	return header;
 }
 
-async function appFixture(t, { output = undefined, includeDist = true, version = '2.4.1' } = {}) {
+async function appFixture(t, { id, output = undefined, host = 'app.example.test', includeDist = true, version = '2.4.1' } = {}) {
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-build-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const webRoot = path.join(appRoot, 'src');
@@ -43,8 +44,8 @@ async function appFixture(t, { output = undefined, includeDist = true, version =
 	}
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
 	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({
-		host: 'app.example.test',
-		apps: { appId: 'com.example.zip', webDir: './src', ...(output === undefined ? {} : { output }) }
+		host,
+		apps: { chrome: {}, ...(id === undefined ? {} : { id }), ...(output === undefined ? {} : { output }) }
 	})};\n`);
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'zip-fixture', version }));
 	return { appRoot, configPath, webRoot, js, serviceWorker };
@@ -67,8 +68,8 @@ function inspectArchive(archivePath, sourceDirectory) {
 test('builds ZIP at the default distribution path with root manifest and byte-identical staged files', async t => {
 	const value = await appFixture(t);
 	const result = await buildChromeDistribution({ configPath: value.configPath, packageRoot });
-	assert.equal(result.archivePath, path.join(value.appRoot, 'dist/chrome/com.example.zip-2.4.1.zip'));
-	assert.equal(path.basename(result.archivePath), 'com.example.zip-2.4.1.zip');
+	assert.equal(result.archivePath, path.join(value.appRoot, 'apps/chrome/app.example.test.app-2.4.1.zip'));
+	assert.equal(path.basename(result.archivePath), 'app.example.test.app-2.4.1.zip');
 	assert.equal(await fs.stat(path.join(result.output, 'manifest.json')).then(stat => stat.isFile()), true);
 	assert.equal(await fs.readFile(path.join(result.output, 'dist/main.js')).then(bytes => bytes.equals(value.js)), true);
 	const inspected = inspectArchive(result.archivePath, result.output);
@@ -88,7 +89,7 @@ test('builds ZIP at the default distribution path with root manifest and byte-id
 });
 
 test('uses configured output path, repeats without stale assets, and excludes stale staged files', async t => {
-	const value = await appFixture(t, { output: './release-artifacts' });
+	const value = await appFixture(t, { id: 'com.example.zip', output: './release-artifacts' });
 	const first = await buildChromeDistribution({ configPath: value.configPath, packageRoot });
 	assert.equal(first.archivePath, path.join(value.appRoot, 'release-artifacts/chrome/com.example.zip-2.4.1.zip'));
 	await fs.writeFile(path.join(first.output, 'obsolete.js'), 'stale');
@@ -101,11 +102,11 @@ test('uses configured output path, repeats without stale assets, and excludes st
 
 test('does not create an archive when preparation or archive generation fails', async t => {
 	const missing = await appFixture(t, { includeDist: false });
-	const expectedArchive = path.join(missing.appRoot, 'dist/chrome/com.example.zip-2.4.1.zip');
+	const expectedArchive = path.join(missing.appRoot, 'apps/chrome/app.example.test.app-2.4.1.zip');
 	await assert.rejects(buildChromeDistribution({ configPath: missing.configPath, packageRoot }), /Required application distribution directory is missing/);
 	await assert.rejects(fs.access(expectedArchive), { code: 'ENOENT' });
 	const archiveFailure = await appFixture(t);
-	const destination = path.join(archiveFailure.appRoot, 'dist/chrome/com.example.zip-2.4.1.zip');
+	const destination = path.join(archiveFailure.appRoot, 'apps/chrome/app.example.test.app-2.4.1.zip');
 	await assert.rejects(buildChromeDistribution({
 		configPath: archiveFailure.configPath,
 		packageRoot,
@@ -116,35 +117,33 @@ test('does not create an archive when preparation or archive generation fails', 
 });
 
 test('Chrome doctor reports ZIP prerequisites, build paths, output and normalized application host', async t => {
-	const value = await appFixture(t, { output: './release-artifacts' });
+	const value = await appFixture(t, { output: './release-artifacts', host: 'wss://app.example.test:8443' });
+	const application = await resolveApplicationDefinition({ configPath: value.configPath, cwd: value.appRoot, packageRoot });
 	const run = (command, args) => command === 'python3' && args.join(' ').includes('zipfile-ready')
 		? { status: 0, stdout: '3.12.3\nzipfile-ready\n', stderr: '' }
 		: { status: 127, stdout: '', stderr: '', error: { code: 'ENOENT' } };
 	const ready = collectChromeDiagnostics({
-		packageRoot, appRoot: value.appRoot, configPath: value.configPath,
-		env: {}, app: { appId: 'com.example.zip', version: '2.4.1', webDir: './src', output: './release-artifacts' },
-		applicationHost: 'wss://app.example.test:8443', run
+		packageRoot, application, env: {}, run
 	});
 	assert.equal(ready.readiness, 'ready-for-zip-build');
 	assert.equal(ready.tools.pythonZip.available, true);
 	assert.equal(ready.compiledDistribution.status, 'available');
-	assert.equal(ready.archive.path, path.join(value.appRoot, 'release-artifacts/chrome/com.example.zip-2.4.1.zip'));
+	assert.equal(ready.archive.path, path.join(value.appRoot, 'release-artifacts/chrome/app.example.test.app-2.4.1.zip'));
 	assert.equal(ready.origin.status, 'valid');
 	assert.equal(ready.origin.value, 'https://app.example.test:8443');
 	assert.deepEqual(ready.warnings, []);
 	const missing = collectChromeDiagnostics({
 		packageRoot, appRoot: value.appRoot,
-		env: {}, app: { appId: 'com.example.zip', version: '2.4.1', webDir: './src' },
+		env: {}, application: { ...application, host: '' },
 		run: () => ({ status: 127, stdout: '', stderr: '', error: { code: 'ENOENT' } })
 	});
 	assert.equal(missing.readiness, 'missing-prerequisites');
 	assert.equal(missing.tools.pythonZip.available, false);
 	assert.match(missing.missing.join(' '), /Python 3/);
 	assert.equal(missing.origin.status, 'not-configured');
-	assert.match(missing.warnings[0], /top-level host is not configured/);
+	assert.match(missing.missing.join(' '), /required top-level host is not configured/);
 	const invalidHost = collectChromeDiagnostics({
-		packageRoot, appRoot: value.appRoot, env: {}, app: { appId: 'com.example.zip', version: '2.4.1', webDir: './src' },
-		applicationHost: 'ftp://app.example.test', run
+		packageRoot, appRoot: value.appRoot, env: {}, application: { ...application, host: 'ftp://app.example.test' }, run
 	});
 	assert.equal(invalidHost.origin.status, 'invalid');
 	assert.match(invalidHost.missing.join(' '), /configured host must be a valid hostname/);

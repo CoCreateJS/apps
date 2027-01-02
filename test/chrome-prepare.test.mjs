@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import Config from '@cocreate/config';
 import { prepareChromeAssets } from '../scripts/chrome/prepare.mjs';
 
 function pngHeader(width, height) {
@@ -68,7 +69,7 @@ async function fixture(t, { chrome = {}, host = 'app.example.test', includeDist 
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
 	await fs.writeFile(configPath, `module.exports = ${JSON.stringify({
 		host,
-		apps: { appId: 'com.example.staging', webDir: './src', chrome: { manifest: extraResources, ...chrome } }
+		apps: { id: 'com.example.staging', scope: './src/', chrome: { manifest: extraResources, ...chrome } }
 	})};\n`);
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'chrome-staging-fixture', version: '1.2.3' }));
 	return { appRoot, webRoot, configPath, entry, distribution, serviceWorkerBytes };
@@ -76,6 +77,7 @@ async function fixture(t, { chrome = {}, host = 'app.example.test', includeDist 
 
 test('resolves config from invoking CWD and selectively stages nested entry, full dist, artwork, and local manifest resources', async t => {
 	const value = await fixture(t);
+	const sourceManifest = await fs.readFile(path.join(value.webRoot, 'manifest.webmanifest'));
 	const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
 	assert.equal(result.output, path.join(value.appRoot, 'build/com.example.staging/chrome'));
 	assert.equal(result.manifest.side_panel.default_path, 'panels/side.html');
@@ -93,6 +95,8 @@ test('resolves config from invoking CWD and selectively stages nested entry, ful
 	await assert.rejects(fs.access(path.join(result.output, 'chrome')), { code: 'ENOENT' });
 	await assert.rejects(fs.access(path.join(result.output, 'assets/icons/16x16.png')), { code: 'ENOENT' });
 	assert.equal(await fs.readFile(path.join(result.output, 'extension/worker.js'), 'utf8'), 'self.workerOwned = true;\n');
+	assert.deepEqual(await fs.readFile(path.join(result.output, 'manifest.webmanifest')), sourceManifest);
+	assert.deepEqual(await fs.readFile(path.join(value.webRoot, 'manifest.webmanifest')), sourceManifest);
 	assert.match(await fs.readFile(path.join(result.output, 'manifest.json'), 'utf8'), /"service_worker": "extension\/worker.js"/);
 	assert.doesNotMatch(await fs.readFile(path.join(result.output, 'admin/index.html'), 'utf8'), /data-cocreate-apps|_cocreate\/apps\.js/);
 	await assert.rejects(fs.access(path.join(result.output, 'unrelated.js')), { code: 'ENOENT' });
@@ -167,7 +171,19 @@ test('repeated staging removes stale assets and preserves byte-identical distrib
 	assert.equal(second.files, first.files);
 });
 
-test('missing host omits host permissions and does not alter the packaged entry', async t => {
+test('one Chrome preparation resolves the shared definition once', async t => {
+	const value = await fixture(t);
+	const originalPrompt = Config.prompt;
+	let promptCalls = 0;
+	Config.prompt = async (...args) => { promptCalls++; return originalPrompt(...args); };
+	try {
+		const result = await prepareChromeAssets({ cwd: value.appRoot, packageRoot: process.cwd() });
+		assert.equal(result.application.id, 'com.example.staging');
+		assert.equal(promptCalls, 1);
+	} finally { Config.prompt = originalPrompt; }
+});
+
+test('a missing required host prevents Chrome preparation', async t => {
 	const value = await fixture(t, { host: '' });
 	const home = path.join(value.appRoot, 'empty-home');
 	await fs.mkdir(home);
@@ -175,14 +191,11 @@ test('missing host omits host permissions and does not alter the packaged entry'
 const result = await prepareChromeAssets({ cwd: process.cwd(), packageRoot: ${JSON.stringify(process.cwd())} });
 console.log(result.output);`;
 	const run = (await import('node:child_process')).spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
-		cwd: value.appRoot, env: { ...process.env, HOME: home }, encoding: 'utf8'
+		cwd: value.appRoot, input: '\n', env: { ...process.env, HOME: home }, encoding: 'utf8'
 	});
-	assert.equal(run.status, 0, run.stderr);
-	const output = run.stdout.trim();
-	const manifest = JSON.parse(await fs.readFile(path.join(output, 'manifest.json'), 'utf8'));
-	assert.equal(manifest.host_permissions, undefined);
-	await assert.rejects(fs.access(path.join(output, '_cocreate/host.js')), { code: 'ENOENT' });
-	assert.deepEqual(await fs.readFile(path.join(output, 'admin/index.html')), value.entry);
+	assert.notEqual(run.status, 0);
+	assert.match(run.stderr, /Required configuration "host"/);
+	await assert.rejects(fs.access(path.join(value.appRoot, 'build/com.example.staging/chrome')), { code: 'ENOENT' });
 });
 
 test('fails for missing required distribution and refuses output under webDir', async t => {

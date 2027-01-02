@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import Config from '@cocreate/config';
+import { resolveApplicationDefinition } from '../scripts/application-definition.mjs';
 import { generateChromeManifest, resolveChromeManifest } from '../scripts/chrome/manifest.mjs';
 
 test.beforeEach(() => Config.clear());
@@ -19,7 +20,7 @@ function pngHeader(width, height) {
 	return header;
 }
 
-async function fixture(t, { apps = {}, host, packageMetadata = {}, webManifest = {}, artwork = true, serviceWorker = true } = {}) {
+async function fixture(t, { apps = {}, host = 'app.example.test', packageMetadata = {}, webManifest = {}, artwork = true, serviceWorker = true } = {}) {
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-chrome-manifest-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const webRoot = path.join(appRoot, 'src');
@@ -39,7 +40,7 @@ async function fixture(t, { apps = {}, host, packageMetadata = {}, webManifest =
 		...webManifest
 	}));
 	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ name: 'package-application', description: 'Package description', version: '2.1.0', ...packageMetadata }));
-	const configuration = { apps: { appId: 'com.example.chrome', webDir: './src', ...apps }, ...(host === undefined ? {} : { host }) };
+	const configuration = { apps: { ...apps }, host };
 	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), `module.exports = ${JSON.stringify(configuration)};\n`);
 	if (artwork) {
 		const output = path.join(webRoot, 'assets/icons');
@@ -53,9 +54,10 @@ async function fixture(t, { apps = {}, host, packageMetadata = {}, webManifest =
 test('generates a default MV3 manifest from resolved app metadata, entry, and compatible artwork', async t => {
 	const { appRoot, configPath } = await fixture(t);
 	const result = await resolveChromeManifest({ configPath });
-	assert.equal(result.app.name, 'Manifest Application');
-	assert.equal(result.app.description, 'Manifest description');
-	assert.equal(result.app.version, '2.1.0');
+	assert.equal(result.application.metadata.name, 'Manifest Application');
+	assert.equal(result.application.metadata.description, 'Manifest description');
+	assert.equal(result.application.metadata.version, '2.1.0');
+	assert.equal(result.application.id, 'app.example.test.app');
 	assert.equal(result.manifest.manifest_version, 3);
 	assert.equal(result.manifest.name, 'Manifest Application');
 	assert.equal(result.manifest.description, 'Manifest description');
@@ -84,7 +86,7 @@ test('generates a default MV3 manifest from resolved app metadata, entry, and co
 		assert.notEqual(result.chromeConfig.origin, 'https://com.example.chrome', 'appId is not used to infer a host permission');
 	} else assert.equal(result.manifest.host_permissions, undefined);
 	const generated = await generateChromeManifest({ configPath });
-	assert.equal(generated.output, path.join(appRoot, 'build/com.example.chrome/chrome/manifest.json'));
+	assert.equal(generated.output, path.join(appRoot, 'build/app.example.test.app/chrome/manifest.json'));
 	assert.deepEqual(JSON.parse(await fs.readFile(generated.output, 'utf8')), generated.manifest);
 	await assert.rejects(fs.access(path.join(path.dirname(generated.output), 'service-worker.js')), { code: 'ENOENT' });
 });
@@ -100,7 +102,9 @@ test('resolves explicit Chrome API configuration separately and recursively merg
 				sidePanel: { openPanelOnActionClick: false },
 				manifest: {
 					name: 'Chrome Display Name',
+					key: 'existing-store-key',
 					action: { default_popup: 'popup.html' },
+					externally_connectable: { matches: ['https://example.test/*'] },
 					permissions: ['storage'],
 					side_panel: { default_path: 'panel/index.html' }
 				}
@@ -108,9 +112,11 @@ test('resolves explicit Chrome API configuration separately and recursively merg
 		}
 	});
 	const result = await resolveChromeManifest({ configPath });
-	assert.equal(result.app.name, 'Configured Application');
-	assert.equal(result.app.description, 'Configured description');
+	assert.equal(result.application.metadata.name, 'Configured Application');
+	assert.equal(result.application.metadata.description, 'Configured description');
 	assert.equal(result.manifest.name, 'Chrome Display Name');
+	assert.equal(result.manifest.key, 'existing-store-key');
+	assert.deepEqual(result.manifest.externally_connectable, { matches: ['https://example.test/*'] });
 	assert.equal(result.manifest.description, 'Configured description');
 	assert.equal(result.manifest.version, '3.2.1');
 	assert.deepEqual(result.manifest.action, { default_title: 'Configured Application', default_popup: 'popup.html' });
@@ -148,6 +154,16 @@ test('isolates resolved host values between consuming applications', async t => 
 	assert.deepEqual(secondResult.manifest.host_permissions, ['https://second.example.test/*']);
 });
 
+test('uses one supplied normalized definition without prompting or resolving shared values again', async t => {
+	const value = await fixture(t, { apps: { scope: './src/', id: 'custom.application.id' } });
+	const application = await resolveApplicationDefinition({ configPath: value.configPath, cwd: value.appRoot });
+	const result = await resolveChromeManifest({ application });
+	assert.equal(result.application, application);
+	assert.equal(result.application.id, 'custom.application.id');
+	assert.equal(result.manifest.side_panel.default_path, 'admin/index.html');
+	assert.deepEqual(result.manifest.host_permissions, ['https://app.example.test/*']);
+});
+
 test('resolves branch-specific hosts for Chrome permissions in the consuming application context', async t => {
 	const branchHosts = { main: 'main.example.test', dev: 'dev.example.test:8443', test: 'wss://test.example.test' };
 	const manifestUrl = new URL('../scripts/chrome/manifest.mjs', import.meta.url).href;
@@ -155,7 +171,7 @@ test('resolves branch-specific hosts for Chrome permissions in the consuming app
 		['main', ['https://main.example.test/*']],
 		['dev', ['https://dev.example.test:8443/*']],
 		['test', ['https://test.example.test/*']],
-		['unmapped', null]
+		['unmapped', ['https://prompted.example.test/*']]
 	]) {
 		const value = await fixture(t, { host: { $branch: branchHosts } });
 		const home = path.join(value.appRoot, 'empty-home');
@@ -166,10 +182,13 @@ test('resolves branch-specific hosts for Chrome permissions in the consuming app
 			`const result = await resolveChromeManifest({ configPath: ${JSON.stringify(value.configPath)} });\n` +
 			`console.log(JSON.stringify(result.manifest.host_permissions ?? null));`;
 		const result = spawnSync(process.execPath, ['--input-type=module', '--eval', source], {
-			cwd: value.appRoot, env: { ...process.env, HOME: home }, encoding: 'utf8'
+			cwd: value.appRoot, input: branch === 'unmapped' ? 'prompted.example.test\n' : undefined,
+			env: { ...process.env, HOME: home }, encoding: 'utf8'
 		});
 		assert.equal(result.status, 0, result.stderr);
-		assert.deepEqual(JSON.parse(result.stdout.trim()), expected, branch);
+		if (branch === 'unmapped') assert.match(result.stdout, /Application backend host:/);
+		const output = result.stdout.trim().replace(/^Application backend host:\s*/, '');
+		assert.deepEqual(JSON.parse(output), expected, branch);
 	}
 });
 
@@ -185,10 +204,10 @@ test('uses package metadata when the local web manifest omits shared metadata', 
 
 test('rejects invalid configured hosts, API settings, metadata, and manifest overrides', async t => {
 	for (const [configuration, pattern] of [
-		[{ host: 'ftp://example.test' }, /must use HTTP, HTTPS, WS, or WSS/],
+		[{ host: 'ftp://example.test' }, /Configured host/],
 		[{ host: 'https://example.test/path' }, /without credentials, path, query, or fragment/],
 		[{ host: 'https://example.test', apps: { chrome: { manifest: { host_permissions: [] } } } }, /host_permissions must include/],
-		[{ host: 'one.example.test,two.example.test' }, /one host for Chrome resource URLs/],
+		[{ host: 'one.example.test,two.example.test' }, /Configured host is ambiguous/],
 		[{ apps: { chrome: { sidePanel: { openPanelOnActionClick: 'yes' } } } }, /must be a boolean/],
 		[{ apps: { version: '2.1.0-beta' } }, /not valid for a Chrome extension manifest/],
 		[{ apps: { chrome: { manifest: { manifest_version: 2 } } } }, /manifest_version must be 3/],
