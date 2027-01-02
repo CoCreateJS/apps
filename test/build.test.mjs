@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import Config from '@cocreate/config';
 import { prepareApp } from '../scripts/prepare.mjs';
+import { resolveAndroidBuild } from '../scripts/android/build.mjs';
 import { resolveApplicationDefinition } from '../scripts/application-definition.mjs';
 import { createWindowsPackageMetadata } from '../scripts/windows/package-metadata.mjs';
 import { createIOSBuildSettings, createIOSBuildPaths, writeIOSBuildSettings, resolveLocalEntry } from '../scripts/ios/build-metadata.mjs';
@@ -251,14 +252,13 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  const scriptDir = path.join(repo, 'scripts/android');
  const configPath = path.join(application, 'CoCreate.config.js');
  await fs.mkdir(bin, { recursive: true }); await fs.mkdir(path.join(javaHome, 'bin'), { recursive: true });
- await fs.mkdir(path.dirname(configPath), { recursive: true }); await fs.writeFile(configPath, 'module.exports = { apps: { appId: "app.cocreate.test", output: "./releases" } };\n');
+	await fs.mkdir(path.dirname(configPath), { recursive: true }); await fs.writeFile(configPath, 'module.exports = { host: "android.example.test", apps: { id: "app.cocreate.test", output: "./releases" } };\n');
  await fs.mkdir(prepared, { recursive: true }); await fs.writeFile(path.join(prepared, 'app.json'), JSON.stringify({ appId: 'app.cocreate.test', version: '1.0.0' }));
  await fs.mkdir(preparedRelative, { recursive: true }); await fs.writeFile(path.join(preparedRelative, 'app.json'), JSON.stringify({ appId: 'app.cocreate.test', version: '1.0.0' }));
  await fs.mkdir(android, { recursive: true }); await fs.mkdir(scriptDir, { recursive: true });
  await fs.symlink(path.join(root, 'node_modules'), path.join(repo, 'node_modules'), 'dir');
  await fs.copyFile(path.join(root, 'scripts/android/build.sh'), path.join(scriptDir, 'build.sh'));
  await fs.copyFile(path.join(root, 'scripts/android/env.sh'), path.join(scriptDir, 'env.sh'));
- await fs.copyFile(path.join(root, 'scripts/config-path.mjs'), path.join(repo, 'scripts/config-path.mjs'));
  await fs.copyFile(path.join(root, 'scripts/stage-template.mjs'), path.join(repo, 'scripts/stage-template.mjs'));
  await fs.copyFile(path.join(root, 'scripts/android/prepare-launcher-artwork.mjs'), path.join(scriptDir, 'prepare-launcher-artwork.mjs'));
  await fs.mkdir(path.join(android, 'gradle/wrapper'), { recursive: true });
@@ -274,29 +274,29 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  await fs.mkdir(path.join(android, '.gradle/cache'), { recursive: true }); await fs.writeFile(path.join(android, '.gradle/cache/package-only'), 'must not stage');
  await fs.mkdir(path.join(android, 'app/build'), { recursive: true }); await fs.writeFile(path.join(android, 'app/build/package-only'), 'must not stage');
  const argsLog = path.join(temp, 'gradle args.log'); const npmLog = path.join(temp, 'npm calls.log');
- const prepareLog = path.join(temp, 'prepare calls.log');
  const artworkLog = path.join(temp, 'artwork paths.log'); const artworkUsedLog = path.join(temp, 'gradle artwork paths.log');
  await fs.writeFile(npmLog, '');
  const writeTool = async (name, body, destination = bin) => {
   const file = path.join(destination, name); await fs.writeFile(file, `#!/bin/sh\n${body}\n`); await fs.chmod(file, 0o755);
  };
  await writeTool('npm', 'printf "%s\\n" "$*" >> "$NPM_LOG"');
-	await writeTool('node', 'if [ "$1" = "$PREPARE_ARTWORK_SCRIPT" ]; then printf "%s\\n" "$3" >> "$ARTWORK_LOG"; mkdir -p -- "$3"; printf artwork > "$3/generated-resource.xml"; elif [ "$1" = "scripts/prepare.mjs" ]; then printf "%s\\n" "$*" >> "$PREPARE_LOG"; printf "%s\\n" "$PREPARED_OUTPUT"; else exec "$REAL_NODE" "$@"; fi');
+	await writeTool('node', 'if [ "$1" = "$PREPARE_ARTWORK_SCRIPT" ]; then printf "%s\\n" "$3" >> "$ARTWORK_LOG"; mkdir -p -- "$3"; printf artwork > "$3/generated-resource.xml"; else exec "$REAL_NODE" "$@"; fi');
  await writeTool('java', 'exit 0', path.join(javaHome, 'bin'));
  await writeTool('javac', 'echo "javac 17.0.10"', path.join(javaHome, 'bin'));
 	await fs.writeFile(path.join(android, 'gradlew'), '#!/bin/sh\nset -eu\nartwork=\nfor arg in "$@"; do case "$arg" in -PappsArtwork=*) artwork="${arg#-PappsArtwork=}" ;; esac; done\ntest -n "$artwork"\ntest -f "$artwork/generated-resource.xml"\nprintf "%s\\n" "$artwork" >> "$ARTWORK_USED_LOG"\nprintf "%s\\0" "$@" > "$GRADLE_ARGS"\nif [ "${GRADLE_FAIL:-0}" = 1 ]; then exit 1; fi\ncase "$*" in *assembleDebug*) mkdir -p app/build/outputs/apk/debug; printf apk > app/build/outputs/apk/debug/app-debug.apk ;; *bundleRelease*) mkdir -p app/build/outputs/bundle/release; printf aab > app/build/outputs/bundle/release/app-release.aab ;; esac\n');
  await fs.chmod(path.join(android, 'gradlew'), 0o755);
-	const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, JAVA_HOME: javaHome, ANDROID_SDK_ROOT: path.join(temp, 'Android SDK with spaces'), PREPARED_OUTPUT: prepared, COCREATE_APPS_CONFIG: configPath, REPO_ROOT: repo, REAL_NODE: process.execPath, PREPARE_LOG: prepareLog, PREPARE_ARTWORK_SCRIPT: path.join(scriptDir, 'prepare-launcher-artwork.mjs'), GRADLE_ARGS: argsLog, NPM_LOG: npmLog, ARTWORK_LOG: artworkLog, ARTWORK_USED_LOG: artworkUsedLog };
- const run = (variant, extra = {}) => spawnSync('/bin/bash', [path.join(scriptDir, 'build.sh'), variant], { cwd: temp, env: { ...env, ...extra }, encoding: 'utf8' });
+	const defaultBuild = path.join(application, 'build/app.cocreate.test/android');
+	const defaultDistribution = path.join(application, 'releases/android');
+	const env = { ...process.env, PATH: `${bin}:/usr/bin:/bin`, JAVA_HOME: javaHome, ANDROID_SDK_ROOT: path.join(temp, 'Android SDK with spaces'), COCREATE_APPS_ASSETS: prepared, COCREATE_ANDROID_BUILD_DIR: defaultBuild, COCREATE_APPS_ANDROID_DIST_DIRECTORY: defaultDistribution, COCREATE_ANDROID_DIST_DIR: path.join(temp, 'legacy output ignored'), REPO_ROOT: repo, REAL_NODE: process.execPath, PREPARE_ARTWORK_SCRIPT: path.join(scriptDir, 'prepare-launcher-artwork.mjs'), GRADLE_ARGS: argsLog, NPM_LOG: npmLog, ARTWORK_LOG: artworkLog, ARTWORK_USED_LOG: artworkUsedLog };
+	const run = (variant, extra = {}) => spawnSync('/bin/bash', [path.join(scriptDir, 'build.sh'), variant], { cwd: temp, env: { ...env, ...extra }, encoding: 'utf8' });
  let result = run('debug');
  assert.equal(result.status, 0, result.stderr);
-	assert.ok((await fs.readFile(prepareLog, 'utf8')).includes(`scripts/prepare.mjs --config ${configPath}`));
  let args = (await fs.readFile(argsLog)).toString().split('\0').filter(Boolean);
  assert.deepEqual(args.slice(0, 2), ['--no-daemon', `-PappsAssets=${prepared}`]);
  assert.match(args[2], /^-PappsArtwork=/);
  assert.equal(args[3], ':app:assembleDebug');
  const debugArtwork = args[2].slice('-PappsArtwork='.length);
-	const workspace = path.join(application, 'build/app.cocreate.test/android');
+	const workspace = defaultBuild;
 	assert.equal(path.dirname(debugArtwork), path.join(workspace, 'app/build/generated'));
 	assert.equal(await fs.readFile(path.join(workspace, 'settings.gradle'), 'utf8'), 'rootProject.name = "Fixture"\n');
 	assert.equal((await fs.stat(path.join(workspace, 'gradlew'))).mode & 0o111, 0o111);
@@ -311,10 +311,10 @@ test('Android build forwards prepared assets and isolated generated artwork to G
 	await fs.writeFile(path.join(android, 'app/src/main/java/com/example/Main.java'), 'class Main { /* current */ }\n');
  assert.match(path.basename(debugArtwork), /^native-artwork\./);
  await assert.rejects(fs.stat(debugArtwork), { code: 'ENOENT' });
- result = run('release', { COCREATE_APPS_ASSETS: path.relative(repo, preparedRelative) });
+	result = run('release', { COCREATE_APPS_ASSETS: preparedRelative });
  assert.equal(result.status, 0, result.stderr);
  args = (await fs.readFile(argsLog)).toString().split('\0').filter(Boolean);
- assert.deepEqual(args.slice(0, 2), ['--no-daemon', `-PappsAssets=${preparedRelative}`]);
+	assert.deepEqual(args.slice(0, 2), ['--no-daemon', `-PappsAssets=${preparedRelative}`]);
  assert.match(args[2], /^-PappsArtwork=/);
  assert.equal(args[3], ':app:bundleRelease');
  const releaseArtwork = args[2].slice('-PappsArtwork='.length);
@@ -328,7 +328,7 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  await assert.rejects(fs.stat(releaseArtwork), { code: 'ENOENT' });
  assert.deepEqual((await fs.readFile(artworkLog, 'utf8')).trim().split('\n'), (await fs.readFile(artworkUsedLog, 'utf8')).trim().split('\n'));
  assert.equal((await fs.readFile(npmLog, 'utf8')).trim(), '', 'ordinary Android packaging must not compile the native bridge');
- result = run('debug', { COCREATE_APPS_ASSETS: prepared, GRADLE_FAIL: '1' });
+	result = run('debug', { COCREATE_APPS_ASSETS: prepared, GRADLE_FAIL: '1' });
  assert.notEqual(result.status, 0);
  args = (await fs.readFile(argsLog)).toString().split('\0').filter(Boolean);
  const failedArtwork = args[2].slice('-PappsArtwork='.length);
@@ -337,7 +337,7 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  assert.equal((await fs.readFile(artworkLog, 'utf8')).trim().split('\n').length, 3);
  assert.deepEqual((await fs.readFile(artworkLog, 'utf8')).trim().split('\n'), (await fs.readFile(artworkUsedLog, 'utf8')).trim().split('\n'));
 	const overrideBuild = path.join(temp, 'custom Android workspace'); const overrideDist = path.join(temp, 'custom Android output');
-	result = run('debug', { COCREATE_APPS_ASSETS: prepared, COCREATE_ANDROID_BUILD_DIR: overrideBuild, COCREATE_ANDROID_DIST_DIR: overrideDist });
+	result = run('debug', { COCREATE_APPS_ASSETS: prepared, COCREATE_ANDROID_BUILD_DIR: overrideBuild, COCREATE_APPS_ANDROID_DIST_DIRECTORY: overrideDist });
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(await fs.readFile(path.join(overrideDist, 'app-debug.apk'), 'utf8'), 'apk');
 	assert.equal(await fs.readFile(path.join(overrideBuild, 'app/src/main/java/com/example/Main.java'), 'utf8'), 'class Main { /* current */ }\n');
@@ -346,6 +346,67 @@ test('Android build forwards prepared assets and isolated generated artwork to G
  assert.notEqual(result.status, 0);
  assert.match(result.stderr, /Prepared Android app assets are missing or invalid/);
 });
+
+test('Android build resolution normalizes once, prepares with the shared definition, and uses apps.output', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-normalized-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	await fs.mkdir(path.join(appRoot, 'src/admin'), { recursive: true });
+	await fs.writeFile(path.join(appRoot, 'src/admin/index.html'), '<html><head></head><body>Android app</body></html>');
+	await fs.writeFile(path.join(appRoot, 'src/manifest.webmanifest'), JSON.stringify({ name: 'Android Fixture', start_url: 'admin/index.html', icons: [] }));
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '2.3.4' }));
+	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), 'module.exports = { host: "android.example.test", apps: { android: {} } };\n');
+	const originalPrompt = Config.prompt;
+	let promptCalls = 0;
+	Config.prompt = async (...args) => { promptCalls++; return originalPrompt(...args); };
+	try {
+		const context = await resolveAndroidBuild({ cwd: appRoot, root, env: { ...process.env, COCREATE_ANDROID_DIST_DIR: path.join(appRoot, 'legacy output') } });
+		assert.equal(promptCalls, 1);
+		assert.equal(context.application.host, 'android.example.test');
+		assert.equal(context.application.id, 'android.example.test.app');
+		assert.equal(context.application.start.url, 'admin/index.html');
+		assert.equal(context.preparedPath, path.join(appRoot, 'build/android.example.test.app/web'));
+		assert.equal(context.buildDirectory, path.join(appRoot, 'build/android.example.test.app/android'));
+		assert.equal(context.distributionDirectory, path.join(appRoot, 'apps/android'));
+		const prepared = JSON.parse(await fs.readFile(path.join(context.preparedPath, 'app.json'), 'utf8'));
+		assert.equal(prepared.appId, context.application.id);
+		assert.equal(prepared.version, '2.3.4');
+		assert.equal(prepared.entry, 'admin/index.html');
+		await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), 'module.exports = { host: "android.example.test", apps: { id: "android-bad.example", android: {} } };\n');
+		await assert.rejects(resolveAndroidBuild({ cwd: appRoot, root, env: {} }), /valid dot-separated Android package name/);
+	} finally { Config.prompt = originalPrompt; }
+});
+
+test('Android build CLI resolves branch configuration from the selected project when called through the platform dispatcher', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-cli-context-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	await fs.mkdir(path.join(appRoot, 'src/admin'), { recursive: true });
+	await fs.writeFile(path.join(appRoot, 'src/admin/index.html'), '<html><head></head><body>Android app</body></html>');
+	await fs.writeFile(path.join(appRoot, 'src/manifest.webmanifest'), JSON.stringify({ name: 'Android Fixture', start_url: 'admin/index.html', icons: [] }));
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '2.3.4' }));
+	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), 'module.exports = { host: { $branch: { dev: "dev.android.example.test", main: "android.example.test" } }, apps: { android: {} } };\n');
+	assert.equal(spawnSync('git', ['init', '-b', 'dev', appRoot], { encoding: 'utf8' }).status, 0);
+	const prepared = path.join(appRoot, 'prepared');
+	await fs.mkdir(prepared);
+	await fs.writeFile(path.join(prepared, 'app.json'), JSON.stringify({ appId: 'dev.android.example.test.app', version: '2.3.4' }));
+	const fakeBin = path.join(appRoot, 'bin');
+	await fs.mkdir(fakeBin);
+	const bashLog = path.join(appRoot, 'bash-context.json');
+	await fs.writeFile(path.join(fakeBin, 'bash'), `#!/usr/bin/env node\nconst fs = require('node:fs'); fs.writeFileSync(process.env.ANDROID_BASH_CONTEXT, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), assets: process.env.COCREATE_APPS_ASSETS, workspace: process.env.COCREATE_ANDROID_BUILD_DIR, distribution: process.env.COCREATE_APPS_ANDROID_DIST_DIRECTORY }));\n`);
+	await fs.chmod(path.join(fakeBin, 'bash'), 0o755);
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/android/build.mjs'), 'debug'], {
+		cwd: root,
+		env: { ...process.env, INIT_CWD: root, COCREATE_APPS_CONFIG: path.join(appRoot, 'CoCreate.config.js'), COCREATE_APPS_ASSETS: prepared, ANDROID_BASH_CONTEXT: bashLog, PATH: `${fakeBin}${path.delimiter}${process.env.PATH}` },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const context = JSON.parse(await fs.readFile(bashLog, 'utf8'));
+	assert.equal(context.cwd, appRoot);
+	assert.equal(context.assets, prepared);
+	assert.equal(context.workspace, path.join(appRoot, 'build/dev.android.example.test.app/android'));
+	assert.equal(context.distribution, path.join(appRoot, 'apps/android'));
+	assert.deepEqual(context.args, [path.join(root, 'scripts/android/build.sh'), 'debug']);
+});
+
 test('project discovery ignores internal Xcode workspaces and rejects ambiguity', { skip: process.platform === 'win32' }, async t => {
  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-ios-')); t.after(() => fs.rm(temp, { recursive: true, force: true }));
  await fs.mkdir(path.join(temp, 'App.xcodeproj/project.xcworkspace'), { recursive: true });

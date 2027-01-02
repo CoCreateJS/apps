@@ -32,27 +32,20 @@ if [[ ! -x "$ANDROID_PROJECT/gradlew" ]]; then
 	exit 1
 fi
 
-COCREATE_APPS_CONFIG="$(node "$REPO_ROOT/scripts/config-path.mjs")"
-export COCREATE_APPS_CONFIG
-APP_ROOT="$(node --input-type=module -e 'import { pathToFileURL } from "node:url"; const { resolveAppPaths } = await import(pathToFileURL(process.argv[2])); console.log(resolveAppPaths(process.argv[3], { packageRoot: process.argv[4] }).appRoot)' _resolve_app_paths "$REPO_ROOT/scripts/config-path.mjs" "$COCREATE_APPS_CONFIG" "$REPO_ROOT")"
-
-if [[ -z "${COCREATE_APPS_ASSETS:-}" ]]; then
-	COCREATE_APPS_ASSETS="$(cd -- "$REPO_ROOT" && node scripts/prepare.mjs --config "$COCREATE_APPS_CONFIG")"
-fi
-if [[ "$COCREATE_APPS_ASSETS" != /* ]]; then
-	COCREATE_APPS_ASSETS="$REPO_ROOT/$COCREATE_APPS_ASSETS"
+if [[ -z "${COCREATE_APPS_ASSETS:-}" || -z "${COCREATE_ANDROID_BUILD_DIR:-}" || -z "${COCREATE_APPS_ANDROID_DIST_DIRECTORY:-}" ]]; then
+	echo "Android build requires prepared assets and resolved workspace and distribution paths from scripts/android/build.mjs." >&2
+	exit 1
 fi
 if [[ ! -d "$COCREATE_APPS_ASSETS" || ! -f "$COCREATE_APPS_ASSETS/app.json" ]]; then
 	echo "Prepared Android app assets are missing or invalid: $COCREATE_APPS_ASSETS (expected app.json)." >&2
-	echo "Run npm run apps:prepare or set COCREATE_APPS_ASSETS to a prepared web directory." >&2
+	echo "Run the Android build command from the consuming application project or set COCREATE_APPS_ASSETS to matching prepared assets." >&2
 	exit 1
 fi
 COCREATE_APPS_ASSETS="$(cd -- "$COCREATE_APPS_ASSETS" && pwd -P)"
 
 APP_ID="$(node -e 'const app = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); if (typeof app.appId !== "string" || !/^[A-Za-z]\w*(?:\.[A-Za-z]\w*)+$/.test(app.appId)) throw new Error("Prepared app.json has an invalid appId."); process.stdout.write(app.appId)' "$COCREATE_APPS_ASSETS/app.json")"
-BUILD_WORKSPACE="${COCREATE_ANDROID_BUILD_DIR:-$APP_ROOT/build/$APP_ID/android}"
-DIST_DIRECTORY="$(node "$REPO_ROOT/scripts/config-path.mjs" --distribution android)"
-if [[ "$BUILD_WORKSPACE" != /* ]]; then BUILD_WORKSPACE="$APP_ROOT/$BUILD_WORKSPACE"; fi
+BUILD_WORKSPACE="$COCREATE_ANDROID_BUILD_DIR"
+DIST_DIRECTORY="$COCREATE_APPS_ANDROID_DIST_DIRECTORY"
 node "$REPO_ROOT/scripts/stage-template.mjs" "$ANDROID_PROJECT" "$BUILD_WORKSPACE"
 
 mkdir -p -- "$BUILD_WORKSPACE/app/build/generated"

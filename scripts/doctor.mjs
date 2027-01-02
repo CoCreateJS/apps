@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import Config from '@cocreate/config';
-import { resolveAppPaths, resolveAppVersion, resolveAppDistributionPath } from './config-path.mjs';
+import { resolveAppConfigPath, resolveAppPaths, resolveAppVersion, resolveAppDistributionPath } from './config-path.mjs';
 import { createIOSBuildSettings } from './ios/build-metadata.mjs';
 import { discoverWebManifest, resolveAppEntry } from './web-manifest.mjs';
 import { findPythonZipTool } from './chrome/archive.mjs';
@@ -119,7 +119,7 @@ function appPathsReport(appPaths, app, env, platform) {
 	const preparedDirectory = env.COCREATE_APPS_ASSETS ? path.resolve(packageRoot, env.COCREATE_APPS_ASSETS) :
 		(app && appIdPattern.test(app.appId || '') ? path.join(appRoot, 'build', app.appId, 'web') : null);
 	const defaults = {
-		android: ['COCREATE_ANDROID_BUILD_DIR', 'COCREATE_ANDROID_DIST_DIR', 'android'],
+		android: ['COCREATE_ANDROID_BUILD_DIR', undefined, 'android'],
 		windows: ['COCREATE_WINDOWS_BUILD_DIR', 'COCREATE_WINDOWS_DIST_DIR', 'windows'],
 		ios: ['COCREATE_IOS_BUILD_DIR', 'COCREATE_IOS_DIST_DIR', 'ios'],
 		chrome: ['COCREATE_CHROME_BUILD_DIR', 'COCREATE_CHROME_DIST_DIR', 'chrome']
@@ -127,7 +127,7 @@ function appPathsReport(appPaths, app, env, platform) {
 	const [buildKey, distKey, name] = defaults[platform];
 	const buildWorkspace = app && appIdPattern.test(app.appId || '') ?
 		resolveFrom(appRoot, env[buildKey], path.join(appRoot, 'build', app.appId, name)) : null;
-	const distributionDirectory = resolveAppDistributionPath(app, platform, { appRoot, override: env[distKey] });
+	const distributionDirectory = resolveAppDistributionPath(app, platform, { appRoot, override: distKey ? env[distKey] : undefined });
 	return {
 		packageRoot,
 		appRoot,
@@ -139,7 +139,11 @@ function appPathsReport(appPaths, app, env, platform) {
 	};
 }
 
-export function collectAndroidDiagnostics({ packageRoot = root, appRoot = packageRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app, run = runCommand } = {}) {
+export function collectAndroidDiagnostics({ packageRoot = root, appRoot = packageRoot, configPath, host = process.platform, architecture = process.arch, env = process.env, app, application, applicationError, run = runCommand } = {}) {
+	if (application) {
+		appRoot = application.projectRoot;
+		app = { appId: application.id, name: application.metadata.name, version: application.metadata.version, output: application.outputRoot };
+	}
 	const template = packageResources(packageRoot, 'android');
 	const java = probe(run, env.JAVA_HOME ? path.join(env.JAVA_HOME, 'bin', `java${host === 'win32' ? '.exe' : ''}`) : 'java', ['-version']);
 	const javac = probe(run, env.JAVA_HOME ? path.join(env.JAVA_HOME, 'bin', `javac${host === 'win32' ? '.exe' : ''}`) : 'javac', ['-version']);
@@ -157,7 +161,7 @@ export function collectAndroidDiagnostics({ packageRoot = root, appRoot = packag
 	};
 	const paths = appPathsReport({ packageRoot, appRoot, configPath }, app, env, 'android');
 	const preparedReady = preparedAssetsReady(paths);
-	const missing = [!template.bridgeAvailable && !preparedReady && `compiled bridge is missing at ${template.bridgePath}; run npm run build:native from the Apps package before preparing`, template.templateStatus !== 'available' && `Android template resources are missing: ${template.missingTemplateResources.join(', ')}`, !['linux', 'darwin'].includes(host) && 'Android packaging requires Linux or macOS', (!app || !appIdPattern.test(app.appId || '')) && 'application metadata requires a valid apps.appId', !jdk17 && 'JDK 17 is required (set JAVA_HOME or run apps:android:setup)', !sdk.available && `Android SDK API 35 and build tools are required under ${sdkRoot}`, !preparedReady && `prepared application assets are not ready at ${paths.preparedAssets.path || path.join(appRoot, 'build/<appId>/web')} (run cocreate-apps prepare)`].filter(Boolean);
+	const missing = [applicationError && `Application configuration is invalid: ${applicationError}`, !template.bridgeAvailable && !preparedReady && `compiled bridge is missing at ${template.bridgePath}; run npm run build:native from the Apps package before preparing`, template.templateStatus !== 'available' && `Android template resources are missing: ${template.missingTemplateResources.join(', ')}`, !['linux', 'darwin'].includes(host) && 'Android packaging requires Linux or macOS', (!app || !appIdPattern.test(app.appId || '')) && 'normalized application identity is not a valid Android applicationId', !jdk17 && 'JDK 17 is required (set JAVA_HOME or run apps:android:setup)', !sdk.available && `Android SDK API 35 and build tools are required under ${sdkRoot}`, !preparedReady && `prepared application assets are not ready at ${paths.preparedAssets.path || path.join(appRoot, 'build/<appId>/web')} (run cocreate-apps prepare)`].filter(Boolean);
 	return { host: { os: host, architecture }, package: { ...template, bridgeStatus: template.bridgeAvailable ? 'available' : preparedReady ? 'missing; supplied prepared assets remain usable' : 'missing' }, paths, templateDirectory: template.templateDirectory, buildWorkspace: paths.buildWorkspace.path, distributionDirectory: paths.distribution.path, stagedProject: Boolean(paths.buildWorkspace.path && fs.existsSync(path.join(paths.buildWorkspace.path, 'gradlew'))), tools: { java, javac, jdk17, adb, sdk }, readiness: missing.length ? 'missing-prerequisites' : 'ready-for-gradle-build', missing };
 }
 
@@ -353,6 +357,40 @@ export function collectChromeDiagnostics({ packageRoot = root, application, host
 
 async function main() {
 	if (!tools[platform]) { console.error('Usage: node scripts/doctor.mjs android|ios|windows|chrome'); process.exit(2); }
+	if (platform === 'android') {
+		const configPath = resolveAppConfigPath();
+		let application;
+		let applicationError;
+		try { application = await resolveApplicationDefinition({ configPath, packageRoot: root }); }
+		catch (error) { applicationError = error.message; }
+		const appRoot = application?.projectRoot ?? path.dirname(configPath);
+		const platformReport = collectAndroidDiagnostics({ packageRoot: root, appRoot, configPath, application, applicationError });
+		const report = {
+			target: platform,
+			configuration: {
+				status: application ? 'available' : 'invalid',
+				path: configPath,
+				metadata: application ? {
+					host: application.host,
+					appId: appIdPattern.test(application.id) ? 'valid' : 'invalid',
+					name: 'valid', version: 'valid', entry: 'valid', resolvedEntry: application.start.url
+				} : { application: 'invalid', error: applicationError }
+			},
+			packageRoot: root,
+			appRoot,
+			readOnly: true,
+			host: process.platform,
+			projectDirectory: platformReport.package.templateDirectory,
+			projectPresent: platformReport.package.templateStatus === 'available',
+			appConfiguration: Boolean(application),
+			tools: { java: platformReport.tools.java.output.split('\n')[0], adb: platformReport.tools.adb.output.split('\n')[0] },
+			signing: 'Not inspected; configure on the Android build host.',
+			android: platformReport
+		};
+		console.log(JSON.stringify(report, null, 2));
+		if (applicationError) process.exitCode = 1;
+		return;
+	}
 	if (platform === 'chrome') {
 		const application = await resolveApplicationDefinition({ packageRoot: root });
 		const platformReport = collectChromeDiagnostics({ packageRoot: root, application });
@@ -432,9 +470,20 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	try { await main(); }
-	catch (error) {
-		console.error(`Apps doctor failed: ${error.message}`);
-		process.exitCode = 1;
+	const invocationRoot = process.env.COCREATE_APPS_CONFIG
+		? path.dirname(path.resolve(process.env.COCREATE_APPS_CONFIG))
+		: process.env.INIT_CWD;
+	if (platform === 'android' && invocationRoot && path.resolve(invocationRoot) !== process.cwd()) {
+		const result = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], {
+			cwd: invocationRoot, env: process.env, stdio: 'inherit'
+		});
+		if (result.error) { console.error(`Apps doctor failed: ${result.error.message}`); process.exitCode = 1; }
+		else process.exitCode = result.status ?? 1;
+	} else {
+		try { await main(); }
+		catch (error) {
+			console.error(`Apps doctor failed: ${error.message}`);
+			process.exitCode = 1;
+		}
 	}
 }

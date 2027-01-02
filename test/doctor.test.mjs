@@ -205,13 +205,17 @@ test('existing iOS doctor CLI remains JSON-compatible on Linux', () => {
 test('Android doctor distinguishes the package template from application-owned outputs', async t => {
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-doctor-')); t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
-	await fs.writeFile(configPath, 'module.exports = { apps: { appId: "com.example.androiddoctor" } };\n');
+	await fs.mkdir(path.join(appRoot, 'src'), { recursive: true });
+	await fs.writeFile(path.join(appRoot, 'src/index.html'), '<html><head></head></html>');
+	await fs.writeFile(path.join(appRoot, 'src/manifest.webmanifest'), JSON.stringify({ name: 'Android Doctor', start_url: 'index.html' }));
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+	await fs.writeFile(configPath, 'module.exports = { host: "android.doctor.test", apps: { android: {} } };\n');
 	const result = spawnSync(process.execPath, ['scripts/doctor.mjs', 'android'], { encoding: 'utf8', env: { ...process.env, COCREATE_APPS_CONFIG: configPath } });
 	assert.equal(result.status, 0, result.stderr);
 	const report = JSON.parse(result.stdout);
 	assert.equal(report.android.templateDirectory, path.join(root, 'src/native/android'));
-	assert.equal(report.android.buildWorkspace, path.join(appRoot, 'build/com.example.androiddoctor/android'));
-	assert.equal(report.android.distributionDirectory, path.join(appRoot, 'dist/android'));
+	assert.equal(report.android.buildWorkspace, path.join(appRoot, 'build/android.doctor.test.app/android'));
+	assert.equal(report.android.distributionDirectory, path.join(appRoot, 'apps/android'));
 	assert.equal(report.android.stagedProject, false);
 });
 
@@ -277,12 +281,18 @@ test('invalid apps.output produces a descriptive doctor diagnostic', async t => 
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-invalid-dist-doctor-'));
 	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
 	const configPath = path.join(appRoot, 'CoCreate.config.js');
-	await fs.writeFile(configPath, 'module.exports = { apps: { appId: "com.example.invalidoutput", output: 42 } };\n');
+	await fs.mkdir(path.join(appRoot, 'src'), { recursive: true });
+	await fs.writeFile(path.join(appRoot, 'src/index.html'), '<html><head></head></html>');
+	await fs.writeFile(path.join(appRoot, 'src/manifest.webmanifest'), JSON.stringify({ name: 'Invalid Output', start_url: 'index.html' }));
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+	await fs.writeFile(configPath, 'module.exports = { host: "android.invalid.test", apps: { output: 42, android: {} } };\n');
 	const result = spawnSync(process.execPath, [path.join(root, 'scripts/doctor.mjs'), 'android'], {
 		cwd: appRoot, env: { ...process.env, COCREATE_APPS_CONFIG: configPath }, encoding: 'utf8'
 	});
 	assert.notEqual(result.status, 0);
-	assert.match(result.stderr, /Apps doctor failed: apps\.output must be a nonempty filesystem path string/);
+	const report = JSON.parse(result.stdout);
+	assert.equal(report.configuration.status, 'invalid');
+	assert.match(report.android.missing.join('\n'), /Application configuration is invalid: Apps: apps\.output must be a nonempty filesystem path/);
 	assert.equal(fsSync.existsSync(path.join(appRoot, 'dist')), false);
 });
 
@@ -291,13 +301,14 @@ test('platform diagnostics report package and external application ownership wit
 	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-doctor-consumer-'));
 	t.after(async () => { await fs.rm(packageRoot, { recursive: true, force: true }); await fs.rm(appRoot, { recursive: true, force: true }); });
 	const env = { COCREATE_ANDROID_BUILD_DIR: 'custom/android-build', COCREATE_ANDROID_DIST_DIR: 'release/android', COCREATE_APPS_ASSETS: 'custom/prepared' };
-	const report = collectAndroidDiagnostics({ packageRoot, appRoot, configPath: path.join(appRoot, 'CoCreate.config.js'), host: 'linux', app, env, run: successfulTools() });
+	const configured = { ...app, output: '../releases' };
+	const report = collectAndroidDiagnostics({ packageRoot, appRoot, configPath: path.join(appRoot, 'CoCreate.config.js'), host: 'linux', app: configured, env, run: successfulTools() });
 	assert.equal(report.package.packageRoot, packageRoot);
 	assert.equal(report.package.templateDirectory, path.join(packageRoot, 'src/native/android'));
 	assert.equal(report.paths.appRoot, appRoot);
 	assert.equal(report.paths.preparedAssets.path, path.join(packageRoot, 'custom/prepared'));
 	assert.equal(report.paths.buildWorkspace.path, path.join(appRoot, 'custom/android-build'));
-	assert.equal(report.paths.distribution.path, path.join(appRoot, 'release/android'));
+	assert.equal(report.paths.distribution.path, path.join(path.dirname(appRoot), 'releases/android'));
 	for (const directory of ['custom/android-build', 'release/android', 'custom/prepared']) assert.equal(fsSync.existsSync(path.join(appRoot, directory)), false);
 });
 
@@ -328,6 +339,68 @@ test('distribution reporting distinguishes absent, empty, and generated artifact
 	report = collectAndroidDiagnostics({ appRoot, app, host: 'linux', env: {}, run: successfulTools() });
 	assert.equal(report.paths.distribution.status, 'artifacts-present');
 	assert.deepEqual(report.paths.distribution.artifacts, ['app-debug.apk']);
+});
+
+test('Android doctor resolves the shared application definition and apps.output', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-doctor-normalized-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	await fs.mkdir(path.join(appRoot, 'src/admin'), { recursive: true });
+	await fs.writeFile(path.join(appRoot, 'src/admin/index.html'), '<html><head></head></html>');
+	await fs.writeFile(path.join(appRoot, 'src/manifest.webmanifest'), JSON.stringify({ name: 'Normalized Doctor', start_url: 'admin/index.html' }));
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.writeFile(configPath, 'module.exports = { host: "android.doctor.test", apps: { output: "./release output", android: {} } };\n');
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/doctor.mjs'), 'android'], {
+		cwd: appRoot,
+		env: { ...process.env, COCREATE_APPS_CONFIG: configPath, COCREATE_ANDROID_DIST_DIR: path.join(appRoot, 'legacy output') },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const report = JSON.parse(result.stdout);
+	assert.equal(report.configuration.status, 'available');
+	assert.equal(report.configuration.metadata.appId, 'valid');
+	assert.equal(report.configuration.metadata.resolvedEntry, 'admin/index.html');
+	assert.equal(report.android.paths.preparedAssets.path, path.join(appRoot, 'build/android.doctor.test.app/web'));
+	assert.equal(report.android.paths.buildWorkspace.path, path.join(appRoot, 'build/android.doctor.test.app/android'));
+	assert.equal(report.android.paths.distribution.path, path.join(appRoot, 'release output/android'));
+	for (const directory of ['build/android.doctor.test.app', 'release output', 'legacy output'])
+		assert.equal(fsSync.existsSync(path.join(appRoot, directory)), false, 'doctor must not create application paths');
+});
+
+test('Android doctor CLI resolves branch configuration from the selected project when called through the platform dispatcher', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-doctor-context-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	await fs.mkdir(path.join(appRoot, 'src/admin'), { recursive: true });
+	await fs.writeFile(path.join(appRoot, 'src/admin/index.html'), '<html><head></head></html>');
+	await fs.writeFile(path.join(appRoot, 'src/manifest.webmanifest'), JSON.stringify({ name: 'Doctor Fixture', start_url: 'admin/index.html' }));
+	await fs.writeFile(path.join(appRoot, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+	await fs.writeFile(path.join(appRoot, 'CoCreate.config.js'), 'module.exports = { host: { $branch: { dev: "dev.android.example.test", main: "android.example.test" } }, apps: { android: {} } };\n');
+	assert.equal(spawnSync('git', ['init', '-b', 'dev', appRoot], { encoding: 'utf8' }).status, 0);
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/doctor.mjs'), 'android'], {
+		cwd: root,
+		env: { ...process.env, INIT_CWD: root, COCREATE_APPS_CONFIG: path.join(appRoot, 'CoCreate.config.js') },
+		encoding: 'utf8'
+	});
+	assert.equal(result.status, 0, result.stderr);
+	const report = JSON.parse(result.stdout);
+	assert.equal(report.configuration.metadata.host, 'dev.android.example.test');
+	assert.equal(report.configuration.metadata.resolvedEntry, 'admin/index.html');
+	assert.equal(report.android.distributionDirectory, path.join(appRoot, 'apps/android'));
+});
+
+test('Android doctor reports shared configuration failures separately from toolchain failures', async t => {
+	const appRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'apps-android-doctor-invalid-'));
+	t.after(() => fs.rm(appRoot, { recursive: true, force: true }));
+	const configPath = path.join(appRoot, 'CoCreate.config.js');
+	await fs.writeFile(configPath, 'module.exports = { host: "https://bad host", apps: { id: "com.example.invalid", android: {} } };\n');
+	const result = spawnSync(process.execPath, [path.join(root, 'scripts/doctor.mjs'), 'android'], {
+		cwd: appRoot, env: { ...process.env, COCREATE_APPS_CONFIG: configPath }, encoding: 'utf8'
+	});
+	assert.equal(result.status, 1);
+	const report = JSON.parse(result.stdout);
+	assert.equal(report.configuration.status, 'invalid');
+	assert.match(report.android.missing.join('\n'), /Application configuration is invalid: Apps: Configured host must be a valid hostname/);
+	assert.equal(typeof report.android.tools.jdk17, 'boolean', 'toolchain checks remain independent of application configuration validation');
 });
 
 test('iOS remote diagnostics remain unverified without connecting or requiring an Apps checkout', async t => {

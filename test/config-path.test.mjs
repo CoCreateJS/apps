@@ -67,10 +67,16 @@ test('distribution path CLI reads the selected external config and reports inval
 	result = run('chrome');
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(result.stdout.trim(), path.join(path.dirname(appRoot), 'releases', 'chrome'));
+	result = run('android');
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), path.join(path.dirname(appRoot), 'releases', 'android'));
 	await fs.writeFile(configPath, `module.exports = { host: 'app.example.test', apps: { chrome: {} } };\n`);
 	result = run('chrome');
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(result.stdout.trim(), path.join(appRoot, 'apps', 'chrome'));
+	result = run('android');
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(result.stdout.trim(), path.join(appRoot, 'apps', 'android'));
 	await fs.writeFile(configPath, `module.exports = { host: 'app.example.test', apps: { output: 17, chrome: {} } };\n`);
 	result = run('chrome');
 	assert.notEqual(result.status, 0);
