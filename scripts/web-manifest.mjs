@@ -148,6 +148,20 @@ export async function resolvePreparedArtwork(root, resource, options = {}) {
 }
 
 // A limited HTML scanner for static manifest links; skip comments and raw text.
+export async function readWebManifest(root, from, reference) {
+	const manifestPath = await resolveWebAsset(root, from, reference);
+	let manifest;
+	try { manifest = JSON.parse(await fs.readFile(path.join(root, manifestPath), 'utf8')); }
+	catch (error) {
+		if (error instanceof SyntaxError)
+			throw new Error(`Web manifest "${manifestPath}" is malformed JSON: ${error.message}`);
+		throw error;
+	}
+	if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+		throw new Error('Web manifest must be a JSON object.');
+	return { path: manifestPath, manifest };
+}
+
 export async function discoverWebManifest(root, entry, html) {
  const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|template|noscript)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<(link|base)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
  let href, base = false;
@@ -168,11 +182,7 @@ export async function discoverWebManifest(root, entry, html) {
  }
  if (href === undefined) return undefined;
  if (base || href.includes('&')) throw new Error('Manifest discovery requires a static href without HTML entities or a base URL.');
- const manifestPath = await resolveWebAsset(root, entry, href);
- const manifest = JSON.parse(await fs.readFile(path.join(root, manifestPath), 'utf8'));
- if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
-  throw new Error('Web manifest must be a JSON object.');
- return { path: manifestPath, manifest };
+	return readWebManifest(root, entry, href);
 }
 
 async function pngDimensions(filePath) {
